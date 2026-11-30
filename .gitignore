@@ -1,0 +1,27 @@
+# Local data and dependencies
+.local/
+runtime/
+logs/
+node_modules/
+dist/
+coverage/
+__pycache__/
+.venv/
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+*.pfx
+*.p12
+*.sqlite
+*.sqlite3
+*.db
+*.log
+.claude/
+.dsh/
+.mcp.json
+*.local.json
+.DS_Store
+Thumbs.db
+
