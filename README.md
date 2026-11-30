@@ -13,6 +13,8 @@ DCO is a personal-first, potentially open-source extension for DeepSeek Harness 
 ## Sources of truth
 `tasks/registry.json` is the canonical task status; `STATUS.md` is a derived summary. Approved decisions live in `docs/decisions/`. GitHub issues and chats are for discussion, not independent status tracking. Local evidence must be linked to a task, commit and environment; upload only sanitized, authorized material.
 
+The development repository is public under ADR-0003. Review every commit or connector upload for public disclosure; only sanitized investigation reports may be included. The project remains personal-first and no open-source license has been chosen.
+
 No API purchases, credential extraction, production configuration changes or third-party installation are authorized by this bootstrap.
 
 ## Scope update

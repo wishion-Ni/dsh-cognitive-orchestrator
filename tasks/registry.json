@@ -14,7 +14,8 @@
         "Project instructions and development roles established",
         "Registry validation and baseline evidence recorded",
         "No production mutation or added API charges",
-        "ADR-0002 and account resource policy recorded; user confirms ChatGPT Project setup"
+        "ADR-0002 and account resource policy recorded; user confirms ChatGPT Project setup",
+        "ADR-0003 public repository decision and sanitized disclosure controls recorded"
       ],
       "evidence": [
         "docs/evidence/DCO-001.md"
