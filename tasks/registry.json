@@ -96,7 +96,7 @@
       "id": "DCO-004",
       "phase": "1 gate",
       "title": "Select MVP architecture",
-      "status": "ready",
+      "status": "in_progress",
       "depends_on": [
         "DCO-002",
         "DCO-003"
@@ -109,7 +109,11 @@
         "Live integration blocked if authorization unknown",
         "Independent DSH runtime scope and portable handoff contracts"
       ],
-      "evidence": [],
+      "evidence": [
+        "docs/evidence/DCO-004.md",
+        "docs/design/DCO-004-MVP_ARCHITECTURE.md",
+        "docs/decisions/ADR-0004.md"
+      ],
       "review": null
     }
   ]
