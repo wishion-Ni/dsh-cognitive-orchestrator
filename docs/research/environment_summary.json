@@ -1,0 +1,440 @@
+{
+  "schema_version": 1,
+  "task": "DCO-003",
+  "title": "Local capability and authorization audit",
+  "generated_at": "2026-11-30",
+  "baseline_commit": "dd8f1fb525c486a617363c5961152e5b56ee7aed",
+  "scope": [
+    "installed DSH and DeepSeek capabilities",
+    "Claude Code installation and non-interactive interfaces",
+    "account authorization, entitlement and billing blockers",
+    "Windows permission isolation",
+    "independent DSH test-profile feasibility",
+    "comparison of integration paths"
+  ],
+  "out_of_scope": [
+    "architecture selection (DCO-004)",
+    "third-party project survey (DCO-002)",
+    "live Claude or other additional model invocation",
+    "credential reading, export or decryption",
+    "production DSH profile mutation"
+  ],
+  "evidence_classes": {
+    "O": "observed in this session on this machine",
+    "D": "documented claim from installed DSH packages or official Claude Code documentation",
+    "I": "inference from observations",
+    "U": "unknown or blocked"
+  },
+  "environment": {
+    "os_family": "windows",
+    "os_build": "10.0.26200",
+    "arch": "x64",
+    "agent_shell": "Windows PowerShell 5.1 (Desktop)",
+    "wsl": {
+      "status": "not_installed",
+      "evidence": "O"
+    },
+    "windows_sandbox_or_hyperv": {
+      "status": "unverified",
+      "evidence": "U"
+    },
+    "git_remote_write": {
+      "status": "unavailable",
+      "evidence": "O",
+      "detail": "git ls-remote and a push dry-run both failed; authentication details withheld"
+    }
+  },
+  "dsh": {
+    "distribution": "desktop_electron_app",
+    "app_version": "0.2.2-rc.5",
+    "cli_package": {
+      "name": "@deepseek-ai/dsh",
+      "version": "0.2.2-rc.5"
+    },
+    "electron": "44.7.0",
+    "bundled_node": "24.21.0",
+    "bundled_pnpm": "11.28.5",
+    "bundled_python": "3.12.14",
+    "active_profile": "desktop",
+    "profile_bundles": [
+      "@deepseek-ai/dsh-base",
+      "@deepseek-ai/dsh-web-app"
+    ],
+    "profile_third_party_dependencies": 0,
+    "mounted_plugin_entries": 205,
+    "default_model": {
+      "provider": "[REDACTED_ACCOUNT_ROUTE]",
+      "model": "deepseek-flash",
+      "reasoning_effort": "high"
+    },
+    "launcher_options_observed": [
+      "--profile",
+      "--from-default-profile",
+      "--patch",
+      "--dump-config",
+      "--dump-config-schema",
+      "--dump-default-config",
+      "plugin"
+    ],
+    "evidence": "O"
+  },
+  "capabilities": [
+    {
+      "id": "dsh.profile_composition",
+      "name": "Profile as ordered bundle/patch stack",
+      "status": "available",
+      "evidence": "O",
+      "detail": "cordis.yml is an empty root; bundles, cordis.patch.yml and --patch overlays compose the tree"
+    },
+    {
+      "id": "dsh.plugin_manager",
+      "name": "Native plugin and bundle management",
+      "status": "available",
+      "evidence": "O",
+      "detail": "205 mounted entries; mutations require wider permission and were not attempted"
+    },
+    {
+      "id": "dsh.agent_presets",
+      "name": "Declarative agent presets",
+      "status": "available",
+      "evidence": "O",
+      "detail": "registry active; shipped standard, ptc, minimal, cordis; default standard"
+    },
+    {
+      "id": "dsh.skills",
+      "name": "Skill catalog and loader",
+      "status": "available",
+      "evidence": "O",
+      "detail": "6 skills exposed to this session, including dsh-doc and office skills"
+    },
+    {
+      "id": "dsh.workflow",
+      "name": "Scripted multi-agent workflow",
+      "status": "available",
+      "evidence": "O",
+      "detail": "JavaScript workflows in a sandboxed Node process with agent, parallel, pipeline, phase and log hooks"
+    },
+    {
+      "id": "dsh.mcp",
+      "name": "MCP client bridge",
+      "status": "available_not_configured",
+      "evidence": "O",
+      "detail": "manager and client mounted; no MCP server configured and no MCP tool exposed"
+    },
+    {
+      "id": "dsh.subagent_local",
+      "name": "In-process spawn and fork subagents",
+      "status": "available",
+      "evidence": "O",
+      "detail": "continuable children with durable sessions; managed names, depth, capacity and cancellation"
+    },
+    {
+      "id": "dsh.subagent_external",
+      "name": "External one-shot subagent backends",
+      "status": "documented",
+      "evidence": "D",
+      "detail": "ACP, DSH SDK, Codex and Claude Code execute once and accept no follow-up input"
+    },
+    {
+      "id": "dsh.subagent_claude_code_bundle",
+      "name": "@deepseek-ai/dsh-subagent-claude-code",
+      "status": "official_not_installed",
+      "evidence": "O",
+      "detail": "catalog availability missing; install target 0.2.2-rc.5; published MIT package depending on @anthropic-ai/claude-agent-sdk 0.3.263"
+    },
+    {
+      "id": "dsh.subagent_codex_bundle",
+      "name": "@deepseek-ai/dsh-subagent-codex",
+      "status": "official_not_installed",
+      "evidence": "O",
+      "detail": "catalog availability missing; out of DCO runtime scope"
+    },
+    {
+      "id": "dsh.headless",
+      "name": "One-shot headless runner",
+      "status": "shipped_not_enabled",
+      "evidence": "O",
+      "detail": "dsh --profile headless <task>; JSON event stream; session-id continuation; approval policy ask or never"
+    },
+    {
+      "id": "dsh.sdk_profiles",
+      "name": "DSH SDK and ACP stdio profiles",
+      "status": "shipped_not_enabled",
+      "evidence": "O",
+      "detail": "sdk-app, sdk-minimal and acp-app bundles present and disabled"
+    },
+    {
+      "id": "dsh.usage_observability",
+      "name": "Token metering and telemetry",
+      "status": "available",
+      "evidence": "O",
+      "detail": "token-meter, OTel session telemetry and session stats mounted; exact per-run figures not captured for this audit"
+    }
+  ],
+  "claude_code": {
+    "installed": true,
+    "version": "2.1.331",
+    "distribution": "bundled_in_desktop_app_payload",
+    "on_path": false,
+    "version_query": {
+      "command": "claude --version",
+      "exit_code": 0,
+      "output": "2.1.331 (Claude Code)",
+      "evidence": "O"
+    },
+    "help_surface": {
+      "lines": 309,
+      "flags_present": [
+        "--print",
+        "--output-format",
+        "--input-format",
+        "--json-schema",
+        "--resume",
+        "--continue",
+        "--session-id",
+        "--permission-mode",
+        "--allowedTools",
+        "--disallowedTools",
+        "--max-budget-usd",
+        "--mcp-config",
+        "--settings",
+        "--bare",
+        "--add-dir",
+        "--agents",
+        "--worktree",
+        "--verbose"
+      ],
+      "flags_documented_not_listed": [
+        "--max-turns"
+      ],
+      "evidence": "O"
+    },
+    "documented_capabilities": {
+      "non_interactive_execution": "claude -p with exit codes and stdin piping",
+      "structured_output": "--output-format json and --json-schema with structured_output field",
+      "streaming": "--output-format stream-json, optional partial messages",
+      "sessions": "--continue, --resume, --session-id, .jsonl transcripts",
+      "permissions": "permission modes, allow and deny rules, --permission-prompts none, permission-prompt tool",
+      "bounds": "--max-turns and --max-budget-usd",
+      "cancellation": "SIGINT ends the turn; SIGTERM exits 143 with an unfinished turn; SDK interrupt()",
+      "usage": "per-step usage, per-model modelUsage, cumulative total_cost_usd as client-side estimates",
+      "credential_isolation": "CLAUDE_CONFIG_DIR separates settings, history and login",
+      "evidence": "D"
+    },
+    "windows_sandbox": {
+      "available": false,
+      "detail": "built-in sandbox runs on macOS, Linux and WSL2 only; native Windows commands run unsandboxed",
+      "evidence": "D"
+    }
+  },
+  "authorization": {
+    "personal_claude": {
+      "status": "unknown",
+      "evidence": "U",
+      "detail": "account identity, plan and signed-in resource were deliberately not queried"
+    },
+    "organization_claude": {
+      "status": "blocked",
+      "evidence": "U",
+      "detail": "separate trust and billing domain; authorization not established and use remains blocked"
+    },
+    "supported_auth_routes": [
+      "claude.ai subscription OAuth",
+      "Claude Console account with or without API key",
+      "Amazon Bedrock",
+      "Google Cloud Agent Platform",
+      "Microsoft Foundry",
+      "Claude apps gateway",
+      "Anthropic profile or Workload Identity Federation",
+      "apiKeyHelper"
+    ],
+    "non_interactive_subscription_automation": {
+      "status": "blocked",
+      "evidence": "D",
+      "detail": "Agent SDK guidance forbids third-party products offering claude.ai login or rate limits without approval and directs to API keys; applicability to a personal local orchestrator is unresolved"
+    },
+    "incremental_charge": {
+      "status": "unknown_blocked",
+      "evidence": "U",
+      "detail": "plan limits, overage and usage-credit behaviour are account-specific and were not verified"
+    }
+  },
+  "cost": {
+    "subscription_route": "included within plan limits; overage or usage credits possible but unverified",
+    "api_key_route": "billable per token; conflicts with the zero-additional-charge rule",
+    "reported_cost_fields": [
+      "total_cost_usd",
+      "modelUsage",
+      "usage"
+    ],
+    "cost_fields_authoritative": false,
+    "detail": "cost fields are client-side estimates from a bundled price table and can drift from the bill"
+  },
+  "isolation": {
+    "dsh_windows": {
+      "mechanism": "restricted token with capability SID, low integrity label and workspace ACL grant",
+      "enforcement": "write-restricted; reported as full or partial",
+      "reads_confined": false,
+      "network_confined": false,
+      "observed": "workspace-write succeeded; reads outside the workspace succeeded; out-of-policy write needed an approval prompt",
+      "provisioning_defect": "initial sandbox ACL provisioning failed because the workspace DACL lacked WRITE_OWNER for the signed-in user; one approved repair added a full-control allow entry and verification passed",
+      "evidence": "O"
+    },
+    "claude_code_windows": {
+      "shell_sandbox": "unavailable on native Windows",
+      "confinement": "policy-level only via tools, permission modes and working directories",
+      "evidence": "D"
+    },
+    "p2_to_p4_readiness": {
+      "status": "insufficient_on_native_windows",
+      "evidence": "I",
+      "detail": "requires a separate OS user, Windows Sandbox, container or VM"
+    }
+  },
+  "test_profile": {
+    "dsh": {
+      "feasible": true,
+      "mechanism": [
+        "redirect DSH_HOME to an isolated root",
+        "dsh --profile <name> --from-default-profile <template>",
+        "optional --patch overlays"
+      ],
+      "isolates": [
+        "profiles",
+        "sessions",
+        "credentials",
+        "storage"
+      ],
+      "does_not_isolate": [
+        "Windows user identity",
+        "kernel and filesystem view"
+      ],
+      "executed": false,
+      "evidence": "D"
+    },
+    "claude_code": {
+      "feasible": true,
+      "mechanism": "CLAUDE_CONFIG_DIR per account or context",
+      "isolates": [
+        "settings",
+        "history",
+        "login"
+      ],
+      "does_not_isolate": [
+        "Windows user identity"
+      ],
+      "executed": false,
+      "evidence": "D"
+    },
+    "stronger_boundary": "separate Windows user account, Windows Sandbox, container or VM"
+  },
+  "integration_paths": [
+    {
+      "id": "native_subagent_bundle",
+      "name": "DSH native external subagent via dsh-subagent-claude-code",
+      "status": "evaluated_not_selected",
+      "installed": false,
+      "one_shot": true,
+      "native_lifecycle": true,
+      "policy_risk": "high",
+      "cost_risk": "blocked"
+    },
+    {
+      "id": "cli_subprocess",
+      "name": "Claude Code CLI driven as a subprocess",
+      "status": "evaluated_not_selected",
+      "installed": true,
+      "one_shot": false,
+      "native_lifecycle": false,
+      "policy_risk": "high",
+      "cost_risk": "blocked"
+    },
+    {
+      "id": "agent_sdk",
+      "name": "Claude Agent SDK library",
+      "status": "evaluated_not_selected",
+      "installed": false,
+      "one_shot": false,
+      "native_lifecycle": false,
+      "policy_risk": "high",
+      "cost_risk": "blocked"
+    },
+    {
+      "id": "mcp_server",
+      "name": "Claude wrapped as an MCP server",
+      "status": "evaluated_not_selected",
+      "installed": false,
+      "one_shot": true,
+      "native_lifecycle": true,
+      "policy_risk": "high",
+      "cost_risk": "blocked"
+    },
+    {
+      "id": "official_api",
+      "name": "Anthropic Messages API",
+      "status": "evaluated_not_selected",
+      "installed": false,
+      "one_shot": false,
+      "native_lifecycle": false,
+      "policy_risk": "low",
+      "cost_risk": "violates_zero_added_cost"
+    }
+  ],
+  "blockers": [
+    {
+      "id": "B1",
+      "description": "Signed-in Claude account identity, ownership and plan unknown",
+      "class": "authorization",
+      "resolution": "user statement, or explicit authorization for a read-only auth status query"
+    },
+    {
+      "id": "B2",
+      "description": "Subscription-funded non-interactive delegation not established as permitted",
+      "class": "policy",
+      "resolution": "Anthropic permission, written confirmation of permitted personal use, or a decision to use API-key billing"
+    },
+    {
+      "id": "B3",
+      "description": "Incremental charge cannot be ruled out",
+      "class": "billing",
+      "resolution": "verified plan limits and overage setting, or explicit bounded-spend authorization"
+    },
+    {
+      "id": "B4",
+      "description": "Organization resource use blocked pending authorization",
+      "class": "authorization",
+      "resolution": "written organizational authorization and a supported auth route"
+    },
+    {
+      "id": "B5",
+      "description": "Native Windows isolation insufficient for P2-P4",
+      "class": "isolation",
+      "resolution": "separate OS user, Windows Sandbox, container or VM"
+    },
+    {
+      "id": "B6",
+      "description": "No GitHub write capability in this session",
+      "class": "delivery",
+      "resolution": "owner-operated push or connector upload after disclosure review"
+    }
+  ],
+  "unknowns": [
+    "whether the bundled desktop CLI is the intended long-term integration point",
+    "how dsh-subagent-claude-code authenticates and whether Agent SDK policy applies to it here",
+    "whether installing that bundle into a test profile is permitted and reproducible",
+    "Claude Code sandbox behaviour under WSL2 on this build",
+    "Windows Sandbox and Hyper-V availability",
+    "measured token usage and latency of any future Claude delegation",
+    "whether desktop app updates change the bundled CLI version"
+  ],
+  "non_actions": [
+    "no credential read, export or decryption",
+    "no Claude or other external model invocation",
+    "no API key request",
+    "no package installation",
+    "no production DSH profile modification",
+    "no API purchase or spend",
+    "no test profile created",
+    "no branch pushed and no pull request created"
+  ]
+}
