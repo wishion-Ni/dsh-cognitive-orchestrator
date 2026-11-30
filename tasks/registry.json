@@ -1,0 +1,90 @@
+{
+  "schema_version": 1,
+  "tasks": [
+    {
+      "id": "DCO-001",
+      "phase": "-2",
+      "title": "Project initialization",
+      "status": "accepted",
+      "depends_on": [],
+      "spec": "docs/operations/SETUP.md",
+      "acceptance": [
+        "User-selected constraints captured",
+        "User-selected public repo and independent local workspace confirmed",
+        "Project instructions and development roles established",
+        "Registry validation and baseline evidence recorded",
+        "No production mutation or added API charges",
+        "ADR-0002 and account resource policy recorded; user confirms ChatGPT Project setup",
+        "ADR-0003 public repository decision and sanitized disclosure controls recorded"
+      ],
+      "evidence": [
+        "docs/evidence/DCO-001.md"
+      ],
+      "review": {
+        "result": "pass",
+        "reviewer": "Independent ChatGPT review",
+        "reviewed_commit": "823440d009ddb6817634cb4355bb446fcdff63bb",
+        "review_id": 6113780971,
+        "reference": "https://github.com/wishion-Ni/dsh-cognitive-orchestrator/pull/1#pullrequestreview-6113780971",
+        "date": "2026-11-30"
+      }
+    },
+    {
+      "id": "DCO-002",
+      "phase": "-1",
+      "title": "Prior art and reuse assessment",
+      "status": "ready",
+      "depends_on": [
+        "DCO-001"
+      ],
+      "spec": "docs/research/PHASE_MINUS_1.md",
+      "acceptance": [
+        "Pinned source and license evidence",
+        "ADOPT/ADAPT/REFERENCE/BUILD/REJECT matrix",
+        "Three implementation options compared",
+        "Unknowns and risks explicit"
+      ],
+      "evidence": [],
+      "review": null
+    },
+    {
+      "id": "DCO-003",
+      "phase": "0",
+      "title": "Local capability and authorization audit",
+      "status": "ready",
+      "depends_on": [
+        "DCO-001"
+      ],
+      "spec": "docs/research/PHASE_0.md",
+      "acceptance": [
+        "Installed version and capabilities documented",
+        "Supported subscription auth decision or blocker",
+        "Test isolation strategy",
+        "No sensitive data or added API cost",
+        "Personal and organization entitlement, permitted purpose and zero-added-charge policy verified or explicitly blocked"
+      ],
+      "evidence": [],
+      "review": null
+    },
+    {
+      "id": "DCO-004",
+      "phase": "1 gate",
+      "title": "Select MVP architecture",
+      "status": "blocked",
+      "depends_on": [
+        "DCO-002",
+        "DCO-003"
+      ],
+      "spec": "docs/design/MVP_GATE.md",
+      "acceptance": [
+        "Approved architecture ADR",
+        "Minimal dependency and permission strategy",
+        "Evidence-based acceptance plan",
+        "Live integration blocked if authorization unknown",
+        "Independent DSH runtime scope and portable handoff contracts"
+      ],
+      "evidence": [],
+      "review": null
+    }
+  ]
+}
