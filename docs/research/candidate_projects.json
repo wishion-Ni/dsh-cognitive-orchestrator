@@ -1,0 +1,310 @@
+{
+  "schema_version": 1,
+  "task": "DCO-002",
+  "baseline": "dd8f1fb525c486a617363c5961152e5b56ee7aed",
+  "investigated_at": "2026-11-30",
+  "scope": "read-only static source and license investigation; no installations or live provider calls",
+  "decision_labels": [
+    "ADOPT",
+    "ADAPT",
+    "REFERENCE",
+    "BUILD",
+    "REJECT"
+  ],
+  "projects": [
+    {
+      "id": "DSH_NATIVE",
+      "repo": "deepseek-ai/deepseek-harness",
+      "decision": "ADAPT",
+      "license": "MIT",
+      "license_basis": "root LICENSE",
+      "source_paths": [
+        "packages/subagent/subagent-claude-code/src/index.ts",
+        "packages/subagent/subagent-claude-code/src/run.ts",
+        "packages/subagent/subagent-claude-code/src/process.ts",
+        "packages/sandbox/sandbox-windows-acl/src/runner.ts"
+      ],
+      "evidence": [
+        "https://github.com/deepseek-ai/deepseek-harness/blob/841f76d3c51966375ebed9b25512ebce4ac02079/packages/subagent/subagent-claude-code/src/index.ts#L37-L75",
+        "https://github.com/deepseek-ai/deepseek-harness/blob/841f76d3c51966375ebed9b25512ebce4ac02079/packages/subagent/subagent-claude-code/src/run.ts#L308-L376",
+        "https://github.com/deepseek-ai/deepseek-harness/blob/841f76d3c51966375ebed9b25512ebce4ac02079/packages/subagent/subagent-claude-code/src/process.ts#L40-L60",
+        "https://github.com/deepseek-ai/deepseek-harness/blob/841f76d3c51966375ebed9b25512ebce4ac02079/packages/sandbox/sandbox-windows-acl/src/runner.ts#L1-L43",
+        "https://github.com/deepseek-ai/deepseek-harness/blob/841f76d3c51966375ebed9b25512ebce4ac02079/packages/subagent/subagent-claude-code/tests/subagent-claude-code.spec.ts#L835-L1031"
+      ],
+      "notes": [
+        "One-shot Claude Agent SDK provider; profile-level permission mode; no parent context inheritance.",
+        "persistSession=false; current result projection exposes final text without a usage field.",
+        "Windows sandbox exists separately; Claude child sandbox composition not established.",
+        "Static test sources inspected; not executed."
+      ],
+      "commit": "841f76d3c51966375ebed9b25512ebce4ac02079",
+      "commit_date": "2026-11-28T11:40:37Z",
+      "branch": "master",
+      "repository_url": "https://github.com/deepseek-ai/deepseek-harness",
+      "license_evidence": "https://github.com/deepseek-ai/deepseek-harness/blob/841f76d3c51966375ebed9b25512ebce4ac02079/LICENSE",
+      "verification": "static_source_inspection",
+      "tests_executed": false
+    },
+    {
+      "id": "DSH_CC",
+      "repo": "dsh-cc/dsh-cc",
+      "decision": "REFERENCE",
+      "license": "Apache-2.0",
+      "license_basis": "root LICENSE; nested licenses require separate review",
+      "source_paths": [
+        "packages/interaction/permission-rules/src/task-grant.ts",
+        "packages/interaction/vwa-argument/src/review-runner.ts",
+        "packages/interaction/vwa-argument/src/review-run-store.ts"
+      ],
+      "evidence": [
+        "https://github.com/dsh-cc/dsh-cc/blob/f0fb100b80880493b124c4e5817bea4a633304a0/packages/interaction/permission-rules/src/task-grant.ts#L1-L13",
+        "https://github.com/dsh-cc/dsh-cc/blob/f0fb100b80880493b124c4e5817bea4a633304a0/packages/interaction/permission-rules/src/task-grant.ts#L41-L64",
+        "https://github.com/dsh-cc/dsh-cc/blob/f0fb100b80880493b124c4e5817bea4a633304a0/packages/interaction/vwa-argument/src/review-runner.ts#L196-L210",
+        "https://github.com/dsh-cc/dsh-cc/blob/f0fb100b80880493b124c4e5817bea4a633304a0/packages/interaction/vwa-argument/src/review-run-store.ts#L1-L14",
+        "https://github.com/dsh-cc/dsh-cc/blob/f0fb100b80880493b124c4e5817bea4a633304a0/packages/interaction/vwa-argument/tests/review-runner.spec.ts#L78-L140"
+      ],
+      "notes": [
+        "Session-scoped grants and frozen snapshot review are concrete implementations; external Claude enforcement remains unproven.",
+        "Repository version 0.9.6; node ^22.19 or >=24.",
+        "Review model adapter uses host LLM seam, not proven compatible with native Claude one-shot provider."
+      ],
+      "commit": "f0fb100b80880493b124c4e5817bea4a633304a0",
+      "commit_date": "2026-11-24T05:43:48Z",
+      "branch": "main",
+      "repository_url": "https://github.com/dsh-cc/dsh-cc",
+      "license_evidence": "https://github.com/dsh-cc/dsh-cc/blob/f0fb100b80880493b124c4e5817bea4a633304a0/LICENSE",
+      "verification": "static_source_inspection",
+      "tests_executed": false
+    },
+    {
+      "id": "PAL_MCP",
+      "repo": "BeehiveInnovations/pal-mcp-server",
+      "decision": "REFERENCE",
+      "license": "Apache-2.0",
+      "license_basis": "root LICENSE",
+      "source_paths": [
+        "conf/cli_clients/claude.json",
+        "clink/agents/base.py",
+        "clink/parsers/claude.py",
+        "tools/clink.py"
+      ],
+      "evidence": [
+        "https://github.com/BeehiveInnovations/pal-mcp-server/blob/7afc7c1cc96e23992c8f105f960132c657883bb1/conf/cli_clients/claude.json#L1-L22",
+        "https://github.com/BeehiveInnovations/pal-mcp-server/blob/7afc7c1cc96e23992c8f105f960132c657883bb1/clink/agents/base.py#L110-L134",
+        "https://github.com/BeehiveInnovations/pal-mcp-server/blob/7afc7c1cc96e23992c8f105f960132c657883bb1/clink/agents/base.py#L201-L204",
+        "https://github.com/BeehiveInnovations/pal-mcp-server/blob/7afc7c1cc96e23992c8f105f960132c657883bb1/clink/parsers/claude.py#L95-L115",
+        "https://github.com/BeehiveInnovations/pal-mcp-server/blob/7afc7c1cc96e23992c8f105f960132c657883bb1/tools/clink.py#L128-L146"
+      ],
+      "notes": [
+        "Claude config uses acceptEdits; readOnlyHint is not OS enforcement.",
+        "CLI parser extracts metadata; timeout kills direct subprocess in inspected path; no whole-tree proof.",
+        "Project declares Python >=3.9 and multiple provider dependencies."
+      ],
+      "commit": "7afc7c1cc96e23992c8f105f960132c657883bb1",
+      "commit_date": "2025-12-15T17:07:31Z",
+      "branch": "main",
+      "repository_url": "https://github.com/BeehiveInnovations/pal-mcp-server",
+      "license_evidence": "https://github.com/BeehiveInnovations/pal-mcp-server/blob/7afc7c1cc96e23992c8f105f960132c657883bb1/LICENSE",
+      "verification": "static_source_inspection",
+      "tests_executed": false
+    },
+    {
+      "id": "DSH_PRESET",
+      "repo": "Magica-Chen/dsh-preset-codex-claude",
+      "decision": "REFERENCE",
+      "license": "MIT",
+      "license_basis": "root LICENSE",
+      "source_paths": [
+        "cordis.patch.yml",
+        "package.json",
+        "bin/doctor.mjs",
+        "tests/doctor.test.mjs"
+      ],
+      "evidence": [
+        "https://github.com/Magica-Chen/dsh-preset-codex-claude/blob/14fe30011968274be8ea7fcb97e613d66c304962/cordis.patch.yml#L1-L12",
+        "https://github.com/Magica-Chen/dsh-preset-codex-claude/blob/14fe30011968274be8ea7fcb97e613d66c304962/cordis.patch.yml#L147-L209",
+        "https://github.com/Magica-Chen/dsh-preset-codex-claude/blob/14fe30011968274be8ea7fcb97e613d66c304962/package.json#L39-L45",
+        "https://github.com/Magica-Chen/dsh-preset-codex-claude/blob/14fe30011968274be8ea7fcb97e613d66c304962/bin/doctor.mjs#L194-L209"
+      ],
+      "notes": [
+        "Preset full Claude provider bypasses permissions; readonly label is not enforced read-only.",
+        "Doctor does not prove auth or effective permissions.",
+        "Package declares rc.3 range; compatibility with inspected DSH alpha not tested."
+      ],
+      "commit": "14fe30011968274be8ea7fcb97e613d66c304962",
+      "commit_date": "2026-10-27T02:17:30Z",
+      "branch": "main",
+      "repository_url": "https://github.com/Magica-Chen/dsh-preset-codex-claude",
+      "license_evidence": "https://github.com/Magica-Chen/dsh-preset-codex-claude/blob/14fe30011968274be8ea7fcb97e613d66c304962/LICENSE",
+      "verification": "static_source_inspection",
+      "tests_executed": false
+    },
+    {
+      "id": "ORCHESTRATOR_MCP",
+      "repo": "crAK1644/orchestrator-mcp",
+      "decision": "REFERENCE",
+      "license": "MIT",
+      "license_basis": "root LICENSE",
+      "source_paths": [
+        "orchestrator_mcp/consult/adapters/claude_cli.py",
+        "orchestrator_mcp/code/sandbox.py",
+        "tests/sandbox/test_escapes.py"
+      ],
+      "evidence": [
+        "https://github.com/crAK1644/orchestrator-mcp/blob/e14d6b1ebb64c32cb2805d254a377909b2aa68f2/orchestrator_mcp/consult/adapters/claude_cli.py#L88-L103",
+        "https://github.com/crAK1644/orchestrator-mcp/blob/e14d6b1ebb64c32cb2805d254a377909b2aa68f2/orchestrator_mcp/consult/adapters/claude_cli.py#L105-L145",
+        "https://github.com/crAK1644/orchestrator-mcp/blob/e14d6b1ebb64c32cb2805d254a377909b2aa68f2/orchestrator_mcp/consult/adapters/claude_cli.py#L353-L388",
+        "https://github.com/crAK1644/orchestrator-mcp/blob/e14d6b1ebb64c32cb2805d254a377909b2aa68f2/orchestrator_mcp/code/sandbox.py#L177-L192",
+        "https://github.com/crAK1644/orchestrator-mcp/blob/e14d6b1ebb64c32cb2805d254a377909b2aa68f2/tests/sandbox/test_escapes.py#L34-L80"
+      ],
+      "notes": [
+        "Native session resume and usage parsing are present in adapter source.",
+        "Sandbox selector covers macOS/Linux; native Windows path not established.",
+        "Tests inspected statically, not run."
+      ],
+      "commit": "e14d6b1ebb64c32cb2805d254a377909b2aa68f2",
+      "commit_date": "2026-10-08T20:34:57Z",
+      "branch": "main",
+      "repository_url": "https://github.com/crAK1644/orchestrator-mcp",
+      "license_evidence": "https://github.com/crAK1644/orchestrator-mcp/blob/e14d6b1ebb64c32cb2805d254a377909b2aa68f2/LICENSE",
+      "verification": "static_source_inspection",
+      "tests_executed": false
+    },
+    {
+      "id": "CLI_BRIDGE",
+      "repo": "JoaoBerne/cli-bridge-mcp",
+      "decision": "REFERENCE",
+      "license": "Apache-2.0",
+      "license_basis": "root LICENSE and NOTICE; obligations require separate review",
+      "source_paths": [
+        "src/cli_bridge/runner.py",
+        "src/cli_bridge/worktrees.py",
+        "src/cli_bridge/config.py"
+      ],
+      "evidence": [
+        "https://github.com/JoaoBerne/cli-bridge-mcp/blob/ee74f7a1c13e45eb2a4820e0372090505dc6ca5b/src/cli_bridge/runner.py#L105-L125",
+        "https://github.com/JoaoBerne/cli-bridge-mcp/blob/ee74f7a1c13e45eb2a4820e0372090505dc6ca5b/src/cli_bridge/worktrees.py#L1-L20",
+        "https://github.com/JoaoBerne/cli-bridge-mcp/blob/ee74f7a1c13e45eb2a4820e0372090505dc6ca5b/src/cli_bridge/config.py#L210-L221"
+      ],
+      "notes": [
+        "Windows taskkill path exists; worktree is not process sandbox.",
+        "Reject use of session-marker stripping or any bypass of product restrictions."
+      ],
+      "commit": "ee74f7a1c13e45eb2a4820e0372090505dc6ca5b",
+      "commit_date": "2026-10-13T09:21:33Z",
+      "branch": "main",
+      "repository_url": "https://github.com/JoaoBerne/cli-bridge-mcp",
+      "license_evidence": "https://github.com/JoaoBerne/cli-bridge-mcp/blob/ee74f7a1c13e45eb2a4820e0372090505dc6ca5b/LICENSE",
+      "verification": "static_source_inspection",
+      "tests_executed": false
+    },
+    {
+      "id": "SUPERPOWERS_DSH",
+      "repo": "LayneChai/superpowers-dsh",
+      "decision": "REFERENCE",
+      "license": "MIT declared",
+      "license_basis": "package.json metadata only; no root LICENSE found",
+      "source_paths": [
+        "package.json",
+        "skills/subagent-driven-development/SKILL.md"
+      ],
+      "evidence": [
+        "https://github.com/LayneChai/superpowers-dsh/blob/e7abc2341acee490b114a4f48f89cdac5ffd3558/package.json#L1-L5",
+        "https://github.com/LayneChai/superpowers-dsh/blob/e7abc2341acee490b114a4f48f89cdac5ffd3558/skills/subagent-driven-development/SKILL.md#L8-L12"
+      ],
+      "notes": [
+        "Task review workflow is a process reference, not proof of technical isolation.",
+        "Confirm license text and upstream provenance before copying."
+      ],
+      "commit": "e7abc2341acee490b114a4f48f89cdac5ffd3558",
+      "commit_date": "2026-11-08T05:18:45Z",
+      "branch": "main",
+      "repository_url": "https://github.com/LayneChai/superpowers-dsh",
+      "license_evidence": "https://github.com/LayneChai/superpowers-dsh/blob/e7abc2341acee490b114a4f48f89cdac5ffd3558/package.json",
+      "verification": "static_source_inspection",
+      "tests_executed": false
+    },
+    {
+      "id": "SUPERPOWERS",
+      "repo": "obra/superpowers",
+      "decision": "REFERENCE",
+      "license": "MIT",
+      "license_basis": "root LICENSE",
+      "source_paths": [
+        "LICENSE",
+        "skills/subagent-driven-development/SKILL.md"
+      ],
+      "evidence": [
+        "https://github.com/obra/superpowers/blob/22f0b463e7a5e579904dd6211a520321035526f7/skills/subagent-driven-development/SKILL.md#L8-L12"
+      ],
+      "notes": [
+        "Review workflow is a prompt/process pattern; verify independently."
+      ],
+      "commit": "22f0b463e7a5e579904dd6211a520321035526f7",
+      "commit_date": "2026-11-03T22:17:07Z",
+      "branch": "main",
+      "repository_url": "https://github.com/obra/superpowers",
+      "license_evidence": "https://github.com/obra/superpowers/blob/22f0b463e7a5e579904dd6211a520321035526f7/LICENSE",
+      "verification": "static_source_inspection",
+      "tests_executed": false
+    },
+    {
+      "id": "ROUTELLM",
+      "repo": "lm-sys/RouteLLM",
+      "decision": "REJECT",
+      "license": "Apache-2.0",
+      "license_basis": "root LICENSE",
+      "source_paths": [
+        "routellm/controller.py"
+      ],
+      "evidence": [
+        "https://github.com/lm-sys/RouteLLM/blob/0b64fdafe049e596a3f5657c219329f24af24198/routellm/controller.py#L79-L111"
+      ],
+      "notes": [
+        "Reject as direct runtime router: threshold completion routing does not enforce DCO authorization or permissions.",
+        "Use conceptual comparison only; no training or distillation."
+      ],
+      "commit": "0b64fdafe049e596a3f5657c219329f24af24198",
+      "commit_date": "2024-08-10T19:10:15Z",
+      "branch": "main",
+      "repository_url": "https://github.com/lm-sys/RouteLLM",
+      "license_evidence": "https://github.com/lm-sys/RouteLLM/blob/0b64fdafe049e596a3f5657c219329f24af24198/LICENSE",
+      "verification": "static_source_inspection",
+      "tests_executed": false
+    },
+    {
+      "id": "MCP_AGENTS",
+      "repo": "thomaswitt/mcp-agents",
+      "decision": "REFERENCE",
+      "license": "MIT declared",
+      "license_basis": "package.json metadata only; no root LICENSE found",
+      "source_paths": [
+        "package.json",
+        "server.js",
+        "test.sh"
+      ],
+      "evidence": [
+        "https://github.com/thomaswitt/mcp-agents/blob/59f9d82257ace2be156c1d35ae179cd318e35a51/server.js#L64-L74"
+      ],
+      "notes": [
+        "Contains external CLI scheduling and timeouts; scope and maintenance burden are substantial.",
+        "Resolve license text and dependency obligations before reuse."
+      ],
+      "commit": "59f9d82257ace2be156c1d35ae179cd318e35a51",
+      "commit_date": "2026-11-18T20:42:53Z",
+      "branch": "main",
+      "repository_url": "https://github.com/thomaswitt/mcp-agents",
+      "license_evidence": "https://github.com/thomaswitt/mcp-agents/blob/59f9d82257ace2be156c1d35ae179cd318e35a51/package.json",
+      "verification": "static_source_inspection",
+      "tests_executed": false
+    }
+  ],
+  "policy_sources": [
+    {
+      "name": "Anthropic Claude Code legal and compliance",
+      "url": "https://code.claude.com/docs/en/legal-and-compliance",
+      "accessed": "2026-11-30",
+      "conclusion": "Third-party product/SDK authentication differs from ordinary native use; this project must verify applicable authorization and zero incremental cost before live use."
+    }
+  ]
+}
