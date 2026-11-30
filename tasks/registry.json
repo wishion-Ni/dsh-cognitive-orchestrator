@@ -33,7 +33,7 @@
       "id": "DCO-002",
       "phase": "-1",
       "title": "Prior art and reuse assessment",
-      "status": "ready",
+      "status": "accepted",
       "depends_on": [
         "DCO-001"
       ],
@@ -44,14 +44,27 @@
         "Three implementation options compared",
         "Unknowns and risks explicit"
       ],
-      "evidence": [],
-      "review": null
+      "evidence": [
+        "docs/evidence/DCO-002.md",
+        "docs/research/PRIOR_ART_REPORT.md",
+        "docs/research/COMPONENT_REUSE_MATRIX.md",
+        "docs/research/candidate_projects.json",
+        "docs/evidence/DCO-002-003-ACCEPTANCE.md"
+      ],
+      "review": {
+        "result": "pass",
+        "reviewer": "Independent ChatGPT review",
+        "reviewed_commit": "9fb78821dc207f1d4914ea199829b067fcb0cc29",
+        "review_id": 6115120343,
+        "reference": "https://github.com/wishion-Ni/dsh-cognitive-orchestrator/pull/2#pullrequestreview-6115120343",
+        "date": "2026-11-30"
+      }
     },
     {
       "id": "DCO-003",
       "phase": "0",
       "title": "Local capability and authorization audit",
-      "status": "ready",
+      "status": "accepted",
       "depends_on": [
         "DCO-001"
       ],
@@ -63,14 +76,27 @@
         "No sensitive data or added API cost",
         "Personal and organization entitlement, permitted purpose and zero-added-charge policy verified or explicitly blocked"
       ],
-      "evidence": [],
-      "review": null
+      "evidence": [
+        "docs/evidence/DCO-003.md",
+        "docs/research/ENVIRONMENT_AUDIT.md",
+        "docs/research/environment_summary.json",
+        "docs/research/INTEGRATION_OPTIONS.md",
+        "docs/evidence/DCO-002-003-ACCEPTANCE.md"
+      ],
+      "review": {
+        "result": "pass",
+        "reviewer": "Independent ChatGPT review",
+        "reviewed_commit": "9c4565361504f197eda329803f4aa227bbf9aed2",
+        "review_id": 6115424519,
+        "reference": "https://github.com/wishion-Ni/dsh-cognitive-orchestrator/pull/3#pullrequestreview-6115424519",
+        "date": "2026-11-30"
+      }
     },
     {
       "id": "DCO-004",
       "phase": "1 gate",
       "title": "Select MVP architecture",
-      "status": "blocked",
+      "status": "ready",
       "depends_on": [
         "DCO-002",
         "DCO-003"
