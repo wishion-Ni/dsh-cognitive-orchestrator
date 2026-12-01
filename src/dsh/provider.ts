@@ -33,7 +33,7 @@ export function createDcoProvider(createController) {
       try {pending=controller.submit(proposal);} catch {throw Error('delegation denied');}
       const own=controller.snapshot().events.findLast(e=>e.type==='dispatch_intent');
       const isOwnAttempt=()=>{const state=controller.snapshot();return state.inFlight&&state.events.findLast(e=>e.type==='dispatch_intent')?.attemptId===own?.attemptId;};
-      let settled=false,disposePromise;
+      let settled=false,disposed=false,projectable=null,disposePromise;
       const onAbort=()=>{if(isOwnAttempt())controller.cancel();if(own)controller.fenceCandidate(own.logicalId,own.attemptId);};
       request.signal.addEventListener('abort',onAbort,{once:true});
       if(request.signal.aborted)onAbort();
@@ -41,7 +41,7 @@ export function createDcoProvider(createController) {
         settled=true;
         if(request.signal.aborted){onAbort();return {output:[],stopReason:'aborted'};}
         if(value.status==='completed'||value.status==='partial'){
-          try {const candidate=controller.projectCandidate(value.logicalId,value.attemptId);return {output:[{type:'text',text:JSON.stringify(candidate)}],stopReason:'completed'};}
+          try {const candidate=controller.projectCandidate(value.logicalId,value.attemptId);projectable={logicalId:value.logicalId,attemptId:value.attemptId};return {output:[{type:'text',text:JSON.stringify(candidate)}],stopReason:'completed'};}
           catch {return {output:[],diagnostic:'Candidate fenced or authorization changed.',stopReason:'error'};}
         }
         if(['cancelled','revoked','timeout'].includes(value.status))return {output:[],stopReason:'aborted'};
@@ -49,12 +49,17 @@ export function createDcoProvider(createController) {
       }).finally(()=>request.signal.removeEventListener('abort',onAbort));
       return {
         id:'dco-mock-'+randomUUID(),result,
+        projectAfterDispose() {
+          if(!disposed||!projectable)throw Error('candidate unavailable for publication');
+          if(request.signal.aborted){onAbort();throw Error('delegation cancelled before publication');}
+          return JSON.stringify(controller.projectCandidate(projectable.logicalId,projectable.attemptId));
+        },
         dispose() {
           if(!disposePromise)disposePromise=(async()=>{
             if(!settled)onAbort();
             await result;
             if(isOwnAttempt())throw Error('synthetic execution quiescence unknown');
-            metrics.disposed++;
+            metrics.disposed++;disposed=true;
           })();
           return disposePromise;
         },

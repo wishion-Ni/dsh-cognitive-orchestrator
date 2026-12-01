@@ -197,8 +197,9 @@ export class OfflineController {
   projectCandidate(logicalId,attemptId) {
     const r=this.#candidate(logicalId);
     if(r.attemptId!==attemptId||!['completed','partial'].includes(r.status))throw Error('candidate attempt or status mismatch');
-    if(Buffer.byteLength(r.result.text,'utf8')>8192)throw Error('candidate projection too large');
-    return {status:r.status,logicalId:r.logicalId,attemptId:r.attemptId,text:r.result.text,remaining:[...r.result.remaining],manifest:structuredClone(r.manifest),accepted:false};
+    const candidate={status:r.status,logicalId:r.logicalId,attemptId:r.attemptId,text:r.result.text,remaining:[...r.result.remaining],manifest:structuredClone(r.manifest),accepted:false};
+    if(Buffer.byteLength(JSON.stringify(candidate),'utf8')>8192)throw Error('candidate projection too large');
+    return candidate;
   }
   // Fence this exact candidate without advancing the generation of any newer active run.
   fenceCandidate(logicalId,attemptId) {

@@ -1,4 +1,5 @@
 # Local runtime state, unsanitized audits, research data and group-only content.
+.dco006-test-state/
 # These patterns reduce accidental inclusion; they do not classify content.
 .local/
 runtime/

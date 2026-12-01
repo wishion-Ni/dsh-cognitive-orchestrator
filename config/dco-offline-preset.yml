@@ -1,20 +1,19 @@
-
-# Candidate preset only: it is not enabled or installed by this file.
-# Mount only inside a separately isolated profile after no-network preflight.
-- id: preset-dco-offline
-  name: '@deepseek-ai/dsh-agent-preset'
-  config:
-    id: dco-offline
-    name: DCO offline synthetic
-    description: Synthetic-only controlled delegation; no real provider.
-    plugins:
-      - id: dco-delegate
-        name: '@deepseek-ai/dsh-tool-subagent'
-        config:
-          provider: dco
-          toolName: dco_delegate
-          maxDepth: provider-managed
-          modelSelection: false
-          modelDiscovery: false
-# Ordinary safe tools and skill provider must be explicitly composed after
-# effective tool inheritance is verified in the installed profile.
+[
+  {
+    "insert": [
+      {
+        "id": "dco-offline-preset",
+        "name": "cordis:agent-preset",
+        "config": {
+          "id": "dco-test",
+          "name": "DCO synthetic offline",
+          "plugins": [
+            {"id": "safe-workdir", "name": "cordis:safe-workdir", "config": {}},
+            {"id": "safe-skill", "name": "cordis:safe-skill", "config": {}},
+            {"id": "dco-thin", "name": "cordis:dco-thin", "config": {}}
+          ]
+        }
+      }
+    ]
+  }
+]
