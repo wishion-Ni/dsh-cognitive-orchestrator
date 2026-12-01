@@ -1,20 +1,23 @@
-
 import {randomUUID} from 'node:crypto';
 import {validateRequest} from '../contracts.ts';
 import {OfflineController} from '../run.ts';
 
-// This integration is synthetic-only. The factory is trusted host-side code,
-// never a model tool argument or a source of real credentials.
+// The parent object is bound by trusted host code, never by the model.
 export function createDcoProvider(createController) {
   if(typeof createController!=='function')throw Error('trusted synthetic controller factory required');
   const metrics={starts:0,controllers:0,disposed:0};
-  let controller;
+  let controller,parent;
+  function bindParent(agent) {
+    if(!agent||typeof agent!=='object'||parent)throw Error('exactly one trusted parent required');
+    parent=agent;
+  }
   const provider={
     name:'dco',
     capabilities:Object.freeze({agentOptions:false,agentPreset:false,outputSchema:false,depthLimit:false}),
     inheritsParentContext:false,
     async start(request) {
-      if(!request||!request.signal||request.signal.aborted)throw Error('cancelled before start');
+      if(!parent||request?.parent!==parent)throw Error('untrusted parent');
+      if(!request.signal||request.signal.aborted)throw Error('cancelled before start');
       if(!Array.isArray(request.prompt)||request.prompt.length!==1||request.prompt[0]?.type!=='text'||typeof request.prompt[0].text!=='string')throw Error('one JSON text block required');
       const text=request.prompt[0].text;
       if(Buffer.byteLength(text,'utf8')>8192)throw Error('request too large');
@@ -28,17 +31,21 @@ export function createDcoProvider(createController) {
       }
       let pending;
       try {pending=controller.submit(proposal);} catch {throw Error('delegation denied');}
-      const ownAttempt=controller.snapshot().events.findLast(e=>e.type==='dispatch_intent')?.attemptId;
-      const isOwnAttempt=()=>{const state=controller.snapshot();return state.inFlight&&state.events.findLast(e=>e.type==='dispatch_intent')?.attemptId===ownAttempt;};
+      const own=controller.snapshot().events.findLast(e=>e.type==='dispatch_intent');
+      const isOwnAttempt=()=>{const state=controller.snapshot();return state.inFlight&&state.events.findLast(e=>e.type==='dispatch_intent')?.attemptId===own?.attemptId;};
       let settled=false,disposePromise;
-      const onAbort=()=>{if(isOwnAttempt())controller.cancel();};
+      const onAbort=()=>{if(isOwnAttempt())controller.cancel();if(own)controller.fenceCandidate(own.logicalId,own.attemptId);};
       request.signal.addEventListener('abort',onAbort,{once:true});
       if(request.signal.aborted)onAbort();
       const result=Promise.resolve(pending).then(value=>{
         settled=true;
-        if(value.status==='completed')return {output:[{type:'text',text:JSON.stringify({status:'completed',logicalId:value.logicalId,attemptId:value.attemptId,manifest:value.manifest})}],stopReason:'completed'};
+        if(request.signal.aborted){onAbort();return {output:[],stopReason:'aborted'};}
+        if(value.status==='completed'||value.status==='partial'){
+          try {const candidate=controller.projectCandidate(value.logicalId,value.attemptId);return {output:[{type:'text',text:JSON.stringify(candidate)}],stopReason:'completed'};}
+          catch {return {output:[],diagnostic:'Candidate fenced or authorization changed.',stopReason:'error'};}
+        }
         if(['cancelled','revoked','timeout'].includes(value.status))return {output:[],stopReason:'aborted'};
-        return {output:[],diagnostic:'Synthetic delegation did not produce a verified candidate.',stopReason:'error'};
+        return {output:[{type:'text',text:JSON.stringify({status:value.status})}],diagnostic:'Synthetic delegation did not produce a verified candidate.',stopReason:'error'};
       }).finally(()=>request.signal.removeEventListener('abort',onAbort));
       return {
         id:'dco-mock-'+randomUUID(),result,
@@ -54,13 +61,13 @@ export function createDcoProvider(createController) {
       };
     },
   };
-  return {provider,metrics};
+  return {provider,metrics,bindParent};
 }
 
-// Cordis applies this plugin only with the host-injected factory; no real backend.
 export function createDcoProviderPlugin(createController) {
   const owned=createDcoProvider(createController);
   const apply=ctx=>ctx.subagents.registerProvider(owned.provider);
   apply.inject=['subagents'];
-  return {apply,provider:owned.provider,metrics:owned.metrics};
+  return {apply,...owned};
 }
+

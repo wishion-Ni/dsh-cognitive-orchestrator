@@ -54,7 +54,7 @@ export class OfflineController {
     const r=this.#records.findLast(x=>x.logicalId===logicalId);
     if(!r||(integrated&&!r.integrated))throw Error('candidate unavailable');
     this.#authorize(r.req);
-    if(r.generation!==this.#generation||r.manifest.revision!==this.#host.baseline||digest(r.result.text)!==r.manifest.sha256)throw Error('candidate stale or fenced');
+    if(r.fenced||r.generation!==this.#generation||r.manifest.revision!==this.#host.baseline||digest(r.result.text)!==r.manifest.sha256)throw Error('candidate stale or fenced');
     if(r.reviewTarget){const target=this.#candidate(r.reviewTarget.logicalId,true);if(canonical(this.#target(target))!==canonical(r.reviewTarget))throw Error('review target stale');}
     return r;
   }
@@ -192,6 +192,18 @@ export class OfflineController {
     if(!job||!['stopped','unknown_in_flight'].includes(job.phase)||!job.settled||quiescence!=='confirmed'||effects!=='none'||!this.#backend.isQuiescent())throw Error('reconciliation requires uncertain or stopped settled run and confirmed mock quiescence');
     if(job.timer)clearTimeout(job.timer);this.#generation++;this.#current=null;this.#unknownUsage++;
     this.#logical.set(job.identity,{id:job.logicalId,retryable:false,allocated:true});this.#events.push({type:'synthetic_reconciled_usage_unknown',logicalId:job.logicalId,attemptId:job.attemptId});
+  }
+  // Host-side disclosure checks the same immutable inputs, grant, revision and generation as integration.
+  projectCandidate(logicalId,attemptId) {
+    const r=this.#candidate(logicalId);
+    if(r.attemptId!==attemptId||!['completed','partial'].includes(r.status))throw Error('candidate attempt or status mismatch');
+    if(Buffer.byteLength(r.result.text,'utf8')>8192)throw Error('candidate projection too large');
+    return {status:r.status,logicalId:r.logicalId,attemptId:r.attemptId,text:r.result.text,remaining:[...r.result.remaining],manifest:structuredClone(r.manifest),accepted:false};
+  }
+  // Fence this exact candidate without advancing the generation of any newer active run.
+  fenceCandidate(logicalId,attemptId) {
+    const r=this.#records.findLast(x=>x.logicalId===logicalId&&x.attemptId===attemptId);
+    if(!r)return false; r.fenced=true; return true;
   }
   integrate(logicalId) {
     const r=this.#candidate(logicalId);if(r.status!=='completed')throw Error('no completed candidate');

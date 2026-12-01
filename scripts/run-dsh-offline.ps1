@@ -5,6 +5,16 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $workspace = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
+function Assert-NoReparseAncestors([string]$Path) {
+  $current=[IO.Path]::GetFullPath($Path)
+  while($current) {
+    $item=Get-Item -LiteralPath $current -Force
+    if($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Reparse point in test state ancestry; refusing startup or cleanup.' }
+    $parent=[IO.Directory]::GetParent($current)
+    if($null -eq $parent) { break }; $current=$parent.FullName
+  }
+}
+Assert-NoReparseAncestors $workspace
 $hostPath = [IO.Path]::GetFullPath((Join-Path $workspace $HostScript))
 $testPrefix = [IO.Path]::GetFullPath((Join-Path $workspace 'tests/dsh-offline')) + [IO.Path]::DirectorySeparatorChar
 if (-not $hostPath.StartsWith($testPrefix,[StringComparison]::OrdinalIgnoreCase) -or -not (Test-Path -LiteralPath $hostPath -PathType Leaf)) { throw 'Host test must be an existing DCO offline test.' }
@@ -15,8 +25,10 @@ $guard = Join-Path $workspace 'tests/dsh-offline/network-guard.cjs'
 if (-not (Test-Path -LiteralPath $guard -PathType Leaf)) { throw 'Offline guard missing.' }
 $stateBase = [IO.Path]::GetFullPath((Join-Path $workspace '.dco006-test-state'))
 [IO.Directory]::CreateDirectory($stateBase) | Out-Null
+Assert-NoReparseAncestors $stateBase
 $state = Join-Path $stateBase ('run-' + [guid]::NewGuid().ToString('N'))
-[IO.Directory]::CreateDirectory($state) | Out-Null
+New-Item -Path $state -ItemType Directory -ErrorAction Stop | Out-Null
+Assert-NoReparseAncestors $state
 try {
   $psi = [Diagnostics.ProcessStartInfo]::new()
   $psi.FileName=$exe; $psi.UseShellExecute=$false; $psi.CreateNoWindow=$true
@@ -34,10 +46,14 @@ try {
   $outTask.Result | Write-Output; $errTask.Result | Write-Output
   if($process.ExitCode -ne 0){throw ('Offline host test failed with exit code '+$process.ExitCode)}
 } finally {
+  Assert-NoReparseAncestors $state
   $actual=(Resolve-Path -LiteralPath $state).Path
   $base=(Resolve-Path -LiteralPath $stateBase).Path
   $parent=[IO.Path]::GetDirectoryName($actual)
   $item=Get-Item -LiteralPath $actual -Force
   if($parent -ne $base -or [IO.Path]::GetFileName($actual) -notmatch '^run-[a-f0-9]{32}$' -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'Unsafe rollback target; state was retained.' }
+  $links=@(Get-ChildItem -LiteralPath $actual -Recurse -Force | Where-Object { $_.Attributes -band [IO.FileAttributes]::ReparsePoint })
+  if($links.Count -ne 0) { throw 'Reparse point inside disposable state; state was retained.' }
   Remove-Item -LiteralPath $actual -Recurse -Force
 }
+
