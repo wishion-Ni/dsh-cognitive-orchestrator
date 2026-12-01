@@ -127,7 +127,7 @@
       "id": "DCO-005",
       "phase": "1 implementation",
       "title": "Minimal offline cognitive core",
-      "status": "ready",
+      "status": "in_progress",
       "depends_on": [
         "DCO-004"
       ],

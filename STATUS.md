@@ -8,7 +8,7 @@ Generated from `tasks/registry.json`. This is not a second task registry.
 | DCO-002 | -1 | Prior art and reuse assessment | accepted | DCO-001 |
 | DCO-003 | 0 | Local capability and authorization audit | accepted | DCO-001 |
 | DCO-004 | 1 gate | Select MVP architecture | accepted | DCO-002, DCO-003 |
-| DCO-005 | 1 implementation | Minimal offline cognitive core | ready | DCO-004 |
+| DCO-005 | 1 implementation | Minimal offline cognitive core | in_progress | DCO-004 |
 | DCO-006 | 2 host integration | DSH native integration with offline fake provider | blocked | DCO-005 |
 | DCO-007 | 3 activation gate | Real provider authorization and safety admission | blocked | DCO-006 |
 | DCO-008 | 4 evaluation | Collaboration quality and resource economy benchmark | blocked | DCO-007 |
