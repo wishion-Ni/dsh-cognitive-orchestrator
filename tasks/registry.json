@@ -168,7 +168,9 @@
         "Usage mapping, source/coverage, cache/skill behavior and rollback verified or explicit blocker",
         "Separate isolated-profile authorization; no real provider calls or production changes"
       ],
-      "evidence": [],
+      "evidence": [
+        "docs/evidence/DCO-006.md"
+      ],
       "review": null
     },
     {
