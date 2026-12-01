@@ -10,9 +10,9 @@ Node.js 24.22.3 was used. Node 24 executes erasable TypeScript syntax directly u
 From the repository root:
 
     node --version
-    node --test tests/core.test.ts tests/network-guard.test.ts
+    node --test tests/core.test.ts tests/network-guard.test.ts tests/remediation.test.ts
 
-Expected: Node v24.22.3 (or a separately verified compatible Node 24), 36 tests passed, zero failed or skipped, exit code 0. The network guard intercepts socket/DNS/fetch during a synthetic fixture; it is not an operating-system network boundary.
+Expected: Node v24.22.3 (or a separately verified compatible Node 24), 53 tests passed, zero failed or skipped, exit code 0. The network guard intercepts socket/DNS/fetch during a synthetic fixture; it is not an operating-system network boundary.
 
 ## Minimal programmatic flow
 
@@ -34,3 +34,21 @@ Review requires a different synthetic reviewer, matching revision and criteria; 
 Usage includes source, timestamp, coverage, input/output/reasoning and separately labelled estimated/actual amounts. Unknown values use null; reasoning is already part of output. No subscription quota or actual invoice is inferred. DSH contextBreakdown is heuristic and tokenMeter is a replay estimate; neither is a billing source.
 
 Do not use this module for live dispatch. DCO-006 integration, provider authentication/terms/billing, Windows containment, durable dispatch/reconciliation, real model use and benchmarks remain separately gated.
+
+## Review reserve and pinned candidate
+
+A review-mode request is discretionary unless the trusted synthetic host explicitly authorizes the reserved slice for an already integrated candidate and the exact review request:
+
+    const reviewRequest = { ...request, mode: 'review' };
+    const reviewAuthorizationId =
+      controller.authorizeRequiredReview(candidate.logicalId, reviewRequest);
+    const control = {
+      override: false, reason: '', retryLogicalId: null, reviewAuthorizationId
+    };
+    const reviewerRun = await controller.submit(reviewRequest, control);
+
+Authorization is single-use and binds candidate logical/attempt IDs, artifact ID, SHA-256, revision, criteria and the normalized request. The mock receives a bounded, hash-checked snapshot of authorized synthetic inputs and the candidate text. The reviewer record must include the candidate's revision, logicalId, attemptId, artifactId, sha256, reviewer, criteria and verdict. A reviewer result for another candidate cannot authorize acceptance. The host and reviewer are synthetic trusted interfaces; this does not establish human authentication.
+
+Synthetic reconciliation is permitted only for an already settled stopped/unknown run with confirmed mock quiescence. Running calls cannot be reconciled. Dispatch intent is recorded before the mock start; only an explicit before-send result releases unused counters, whereas an exception retains the reservation and blocks further dispatch. An active deadline timer keeps a standalone pending call alive until it settles or is stopped.
+
+Only reported/actual complete token observations with both input and output can release the synthetic resource reservation. Partial, unknown or estimated measurements keep it. This tracks local synthetic reservations, not monetary caps, invoices, real subscription quota or external process effects.
