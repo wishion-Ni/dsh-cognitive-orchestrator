@@ -127,7 +127,7 @@
       "id": "DCO-005",
       "phase": "1 implementation",
       "title": "Minimal offline cognitive core",
-      "status": "review_ready",
+      "status": "accepted",
       "depends_on": [
         "DCO-004"
       ],
@@ -143,13 +143,20 @@
       "evidence": [
         "docs/evidence/DCO-005.md"
       ],
-      "review": null
+      "review": {
+        "result": "pass",
+        "reviewer": "Independent ChatGPT review",
+        "reviewed_commit": "cfe8f7eddc331b68b22ce9a2a3c58d409c82fc98",
+        "review_id": 6127052675,
+        "reference": "https://github.com/wishion-Ni/dsh-cognitive-orchestrator/pull/5#pullrequestreview-6127052675",
+        "date": "2026-12-01"
+      }
     },
     {
       "id": "DCO-006",
       "phase": "2 host integration",
       "title": "DSH native integration with offline fake provider",
-      "status": "blocked",
+      "status": "ready",
       "depends_on": [
         "DCO-005"
       ],
