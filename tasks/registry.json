@@ -156,7 +156,7 @@
       "id": "DCO-006",
       "phase": "2 host integration",
       "title": "DSH native integration with offline fake provider",
-      "status": "in_progress",
+      "status": "blocked",
       "depends_on": [
         "DCO-005"
       ],
@@ -169,7 +169,8 @@
         "Separate isolated-profile authorization; no real provider calls or production changes"
       ],
       "evidence": [
-        "docs/evidence/DCO-006.md"
+        "docs/evidence/DCO-006.md",
+        "docs/research/DCO-006-PUBLICATION_BOUNDARY.md"
       ],
       "review": null
     },
