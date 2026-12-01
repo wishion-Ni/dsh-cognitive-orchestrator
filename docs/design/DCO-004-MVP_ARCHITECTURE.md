@@ -1,6 +1,6 @@
 # DCO-004 — MVP architecture and acceptance plan
 
-Status: proposed revision 3 (targeted review remediation), not accepted or implemented
+Status: accepted revision 3 (design only, not implemented); reviewed 40ea28d599d8069d1ca7d3f1839333198733333a
 Baseline: 7310e0b7825657216814c247336b021b783f3f26
 Inputs: [prior art](../research/PRIOR_ART_REPORT.md), [reuse matrix](../research/COMPONENT_REUSE_MATRIX.md), [local audit](../research/ENVIRONMENT_AUDIT.md), [integration options](../research/INTEGRATION_OPTIONS.md), [joint acceptance](../evidence/DCO-002-003-ACCEPTANCE.md).
 
@@ -167,4 +167,4 @@ Four core arms: native DSH disabled (DeepSeek alone), DCO enabled/direct, human-
 | R14 | optional session resume deferred; durable intent/reconciliation required before real dispatch |
 | R15–R17 | independent runtime, resource ownership, portable versioned contracts |
 
-DCO-004 acceptance requires owner-approved ADR, independent engineering review, consistent registry and explicit activation blockers. The proposal does not itself accept DCO-004 or authorize implementation.
+DCO-004 acceptance is recorded in ADR-0004 and the evidence record. Implementation authorization and empirical gates remain task-specific.

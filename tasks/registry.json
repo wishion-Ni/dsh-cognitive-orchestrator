@@ -96,7 +96,7 @@
       "id": "DCO-004",
       "phase": "1 gate",
       "title": "Select MVP architecture",
-      "status": "in_progress",
+      "status": "accepted",
       "depends_on": [
         "DCO-002",
         "DCO-003"
@@ -114,6 +114,109 @@
         "docs/design/DCO-004-MVP_ARCHITECTURE.md",
         "docs/decisions/ADR-0004.md"
       ],
+      "review": {
+        "result": "pass",
+        "reviewer": "Independent Codex engineering review",
+        "reviewed_commit": "40ea28d599d8069d1ca7d3f1839333198733333a",
+        "review_id": 6126423187,
+        "reference": "https://github.com/wishion-Ni/dsh-cognitive-orchestrator/pull/4#pullrequestreview-6126423187",
+        "date": "2026-12-01"
+      }
+    },
+    {
+      "id": "DCO-005",
+      "phase": "1 implementation",
+      "title": "Minimal offline cognitive core",
+      "status": "ready",
+      "depends_on": [
+        "DCO-004"
+      ],
+      "spec": "docs/implementation/DCO-005.md",
+      "acceptance": [
+        "M1a strict authority contracts, immutable inputs, budget and single-run semantics",
+        "M1b deterministic mock closed loop, evidence and handoff",
+        "Offline tests cover denied and concurrent requests, unknown outcomes, retry identity, cancellation and acceptance fences",
+        "Routine path has zero additional model/adapter calls and no DCO state",
+        "Usage sources, coverage and unknown values explicit; no double counting",
+        "Reproducible tests and pinned independent review; no live provider, added API spend or production changes"
+      ],
+      "evidence": [],
+      "review": null
+    },
+    {
+      "id": "DCO-006",
+      "phase": "2 host integration",
+      "title": "DSH native integration with offline fake provider",
+      "status": "blocked",
+      "depends_on": [
+        "DCO-005"
+      ],
+      "spec": "docs/implementation/DCO-006.md",
+      "acceptance": [
+        "DSH 0.2.2-rc.5 exact seam and effective preset inventory verified",
+        "Fixed delegate tool and compact skill; ordinary safe tools retained",
+        "Fake bypass and lifecycle tests, offline scripted request assembly and direct-path overhead",
+        "Usage mapping, source/coverage, cache/skill behavior and rollback verified or explicit blocker",
+        "Separate isolated-profile authorization; no real provider calls or production changes"
+      ],
+      "evidence": [],
+      "review": null
+    },
+    {
+      "id": "DCO-007",
+      "phase": "3 activation gate",
+      "title": "Real provider authorization and safety admission",
+      "status": "blocked",
+      "depends_on": [
+        "DCO-006"
+      ],
+      "spec": "docs/implementation/DCO-007.md",
+      "acceptance": [
+        "Applicable resource entitlement, permitted purpose, supported authentication and no incremental charges verified",
+        "Version-specific exclusive mediation and scope-appropriate containment independently verified",
+        "Durable dispatch intent, single-writer recovery, reconciliation and cancellation verified",
+        "Explicit owner authorization per resource and scope before any bounded live smoke test",
+        "No credential handling, quota evasion, unauthorized spend or production changes; unresolved gate blocks activation"
+      ],
+      "evidence": [],
+      "review": null
+    },
+    {
+      "id": "DCO-008",
+      "phase": "4 evaluation",
+      "title": "Collaboration quality and resource economy benchmark",
+      "status": "blocked",
+      "depends_on": [
+        "DCO-007"
+      ],
+      "spec": "docs/implementation/DCO-008.md",
+      "acceptance": [
+        "Separately authorized matched native-disabled, enabled-direct, human-selected and adaptive comparison",
+        "Independent quality/defect grading with failure and rework included",
+        "Per-provider usage and monetary/quota/time vector with source, coverage and uncertainty",
+        "Fast-path overhead measured, cold/warm cache and tail effects reported",
+        "Provisional targets calibrated; limitations and unavailable arms explicit"
+      ],
+      "evidence": [],
+      "review": null
+    },
+    {
+      "id": "DCO-009",
+      "phase": "5 deployment",
+      "title": "Personal environment deployment and maintenance",
+      "status": "blocked",
+      "depends_on": [
+        "DCO-008"
+      ],
+      "spec": "docs/implementation/DCO-009.md",
+      "acceptance": [
+        "Owner-approved deployment scope and resources",
+        "Verified install/update/disable/uninstall and rollback in isolated profile",
+        "Production changes separately authorized with recovery plan",
+        "Operational security, resource guardrails and evidence documented",
+        "Pinned independent deployment review and no unauthorized charges"
+      ],
+      "evidence": [],
       "review": null
     }
   ]
