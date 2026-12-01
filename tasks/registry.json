@@ -127,7 +127,7 @@
       "id": "DCO-005",
       "phase": "1 implementation",
       "title": "Minimal offline cognitive core",
-      "status": "in_progress",
+      "status": "review_ready",
       "depends_on": [
         "DCO-004"
       ],
@@ -140,7 +140,9 @@
         "Usage sources, coverage and unknown values explicit; no double counting",
         "Reproducible tests and pinned independent review; no live provider, added API spend or production changes"
       ],
-      "evidence": [],
+      "evidence": [
+        "docs/evidence/DCO-005.md"
+      ],
       "review": null
     },
     {
