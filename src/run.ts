@@ -148,7 +148,8 @@ export class OfflineController {
   #finish(job,result) {
     if(job.timer)clearTimeout(job.timer);
     if(this.#current!==job){
-      this.#generation++;this.#quarantine.push({logicalId:job.logicalId,attemptId:job.attemptId,reason:'late_after_reconciliation'});
+      // The old attempt was already fenced; do not invalidate a newer run.
+      this.#quarantine.push({logicalId:job.logicalId,attemptId:job.attemptId,reason:'late_after_reconciliation'});
       this.#settle(job,{status:'quarantined',logicalId:job.logicalId,attemptId:job.attemptId});return;
     }
     try { validateResult(result); result=structuredClone(result); } catch { result=null; }

@@ -10,9 +10,9 @@ Node.js 24.22.3 was used. Node 24 executes erasable TypeScript syntax directly u
 From the repository root:
 
     node --version
-    node --test tests/core.test.ts tests/network-guard.test.ts tests/remediation.test.ts
+    node --test tests/core.test.ts tests/network-guard.test.ts tests/remediation.test.ts tests/race.test.ts
 
-Expected: Node v24.22.3 (or a separately verified compatible Node 24), 53 tests passed, zero failed or skipped, exit code 0. The network guard intercepts socket/DNS/fetch during a synthetic fixture; it is not an operating-system network boundary.
+Expected: Node v24.22.3 (or a separately verified compatible Node 24), 54 tests passed, zero failed or skipped, exit code 0. The network guard intercepts socket/DNS/fetch during a synthetic fixture; it is not an operating-system network boundary.
 
 ## Minimal programmatic flow
 
