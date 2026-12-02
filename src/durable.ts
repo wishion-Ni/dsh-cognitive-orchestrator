@@ -7,14 +7,23 @@ import {OfflineController} from './run.ts';
 
 // This root is supplied only by the trusted synthetic host, never model input.
 // A changed/replaced root is an operator trust-boundary violation, not recovery.
+export function validateDurablePacket(packet,pin) {
+  for(const k of ['taskId','resourceId','provider','adapterVersion','grantId','baseline','deadline'])if(packet[k]!==pin[k])throw Error('durable packet binding mismatch: '+k);
+  if(canonical([...packet.effectiveScope].sort())!==canonical([...packet.request.requestedScope].sort()))throw Error('durable packet scope mismatch');
+  for(const scope of packet.effectiveScope)if(!pin.grantScopes.includes(scope)||!pin.capabilityScopes.includes(scope))throw Error('durable packet scope denied');
+  if(canonical(Object.keys(packet.inputHashes).sort())!==canonical([...packet.request.inputRefs].sort()))throw Error('durable packet input refs mismatch');
+  for(const [ref,hash] of Object.entries(packet.inputHashes))if(!Object.hasOwn(pin.inputHashes,ref)||pin.inputHashes[ref]!==hash)throw Error('durable packet input hash mismatch');
+  return true;
+}
 export class DurableOfflineCoordinator {
-  #lock;#db;#catalog;#controller;#binding;#budget;#closed=false;#pending=null;#fault;#verify;#processId=randomUUID();#last=null;
+  #lock;#db;#catalog;#controller;#binding;#pin;#budget;#closed=false;#pending=null;#fault;#verify;#processId=randomUUID();#last=null;
   constructor(directory,options,fault=null,verify=null,mode='resume') {
     if(!['create','resume'].includes(mode))throw Error('explicit create or resume required');
-    if(![null,'exit_after_intent','begin_fail','not_sent_fail','settle_fail','cancel_fail'].includes(fault))throw Error('invalid synthetic fault');
+    if(![null,'exit_after_intent','begin_fail','not_sent_fail','settle_fail','cancel_fail','reconcile_fail'].includes(fault))throw Error('invalid synthetic fault');
     if(verify!==null&&typeof verify!=='function')throw Error('invalid trusted verifier');this.#fault=fault;this.#verify=verify;
     if(!options||options.host?.provider!=='mock'||options.host?.classification!=='synthetic'||options.capability?.mockOnly!==true)throw Error('synthetic mock only');
     validateGrant(options.grant);validateCapability(options.capability);validateBudget(options.budget);
+    this.#pin=structuredClone({taskId:options.host.taskId,resourceId:options.host.resourceId,provider:options.host.provider,adapterVersion:options.host.adapterVersion,grantId:options.grant.id,baseline:options.host.baseline,deadline:options.budget.deadline,grantScopes:options.grant.scopes,capabilityScopes:options.capability.scopes,inputHashes:options.grant.inputHashes});
     const root=resolve(directory);if(mode==='create')mkdirSync(root,{recursive:true});
     if(!existsSync(root)||lstatSync(root).isSymbolicLink()||realpathSync(root)!==root)throw Error('trusted root unavailable or aliased');
     const key=digest({taskId:options.host.taskId}),location='task-'+key.slice(0,24),path=join(root,location),catalogPath=join(root,'catalog.sqlite'),rootMark=join(root,'catalog.initialized');
@@ -68,6 +77,7 @@ export class DurableOfflineCoordinator {
   #match(s,p){const x=s.items.find(v=>v.coreProcessId===this.#processId&&v.coreLogicalId===p.logicalId&&v.coreAttemptId===p.attemptId);if(!x)throw Error('exact attempt unavailable');return x;}
   #begin(p,{identity,reserved,isRetry}){
     if(reserved||isRetry||p.request.mode==='review')throw Error('durable review/retry unsupported');if(this.#fault==='begin_fail')throw Error('synthetic journal failure');
+    validateDurablePacket(p,this.#pin);
     const logicalId='logical-'+randomUUID(),attemptId='attempt-'+randomUUID();
     this.#tx(s=>{if(s.items.some(x=>['intent','unknown_in_flight','cancelled'].includes(x.phase)))throw Error('unresolved attempt');if(s.items.some(x=>x.identity===identity))throw Error('duplicate logical request');if(s.attempts>=this.#budget.maxAttempts-this.#budget.reviewReserve||s.delegations>=this.#budget.maxDelegations-this.#budget.reviewReserve)throw Error('budget or review reserve exceeded');s.attempts++;s.delegations++;s.reservations++;s.items.push({logicalId,attemptId,identity,phase:'intent',usage:'unknown',usageTokens:null,coreLogicalId:p.logicalId,coreAttemptId:p.attemptId,coreProcessId:this.#processId});});
     this.#last={logicalId,attemptId};if(this.#fault==='exit_after_intent')process.exit(73);
@@ -79,10 +89,11 @@ export class DurableOfflineCoordinator {
   }
   #cancel(p){if(this.#fault==='cancel_fail')throw Error('synthetic cancellation journal failure');this.#tx(s=>{const x=this.#match(s,p);if(x.phase!=='intent')throw Error('stale cancellation');x.phase='cancelled';});}
   snapshot(){this.#open();return structuredClone(this.#read());} mockCalls(){this.#open();return this.#controller.snapshot().providerCalls;}
+  budget(){this.#open();const s=this.#read();return Object.freeze({attempts:s.attempts,delegations:s.delegations,reservations:s.reservations,unknownUsage:s.unknownUsage,remainingAttempts:this.#budget.maxAttempts-this.#budget.reviewReserve-s.attempts,remainingDelegations:this.#budget.maxDelegations-this.#budget.reviewReserve-s.delegations});}
   // The journal is already attached to this exact controller before it can dispatch.
   controller(){this.#open();return this.#controller;}
   submit(req){this.#open();this.#last=null;const p=this.#controller.submit(req),record=this.#last;if(!record)throw Error('missing durable intent');const result=Promise.resolve(p).then(v=>({logicalId:record.logicalId,attemptId:record.attemptId,status:v.status}));this.#pending=result;return result.finally(()=>{if(this.#pending===result)this.#pending=null;});}
   cancel(){this.#open();return this.#controller.cancel();}resolveMock(v){this.#open();return this.#controller.resolveMock(v);}
-  reconcile({attemptId,quiescence,effects,evidence}){this.#open();if(quiescence!=='confirmed'||effects!=='none'||!this.#verify||this.#verify({attemptId,evidence})!==true)throw Error('independent synthetic evidence required');const x=this.#read().items.find(v=>v.attemptId===attemptId);if(!x||!['intent','unknown_in_flight','cancelled'].includes(x.phase))throw Error('attempt not reconcilable');if(this.#controller.snapshot().inFlight)this.#controller.reconcileSynthetic({quiescence,effects});else if(x.phase==='intent')throw Error('active intent requires core reconciliation');this.#tx(s=>{const v=s.items.find(y=>y.attemptId===attemptId);if(!v||!['intent','unknown_in_flight','cancelled'].includes(v.phase))throw Error('stale reconciliation');v.phase='reconciled';s.unknownUsage++;});}
+  reconcile({attemptId,quiescence,effects,evidence}){this.#open();if(quiescence!=='confirmed'||effects!=='none'||!this.#verify||this.#verify({attemptId,evidence})!==true)throw Error('independent synthetic evidence required');const x=this.#read().items.find(v=>v.attemptId===attemptId);if(!x||!['intent','unknown_in_flight','cancelled'].includes(x.phase))throw Error('attempt not reconcilable');if(this.#controller.snapshot().inFlight)this.#controller.reconcileSynthetic({quiescence,effects});else if(x.phase==='intent')throw Error('active intent requires core reconciliation');if(this.#fault==='reconcile_fail')throw Error('synthetic reconciliation write failure');this.#tx(s=>{const v=s.items.find(y=>y.attemptId===attemptId);if(!v||!['intent','unknown_in_flight','cancelled'].includes(v.phase))throw Error('stale reconciliation');v.phase='reconciled';s.unknownUsage++;});}
   close(){this.#open();if(this.#pending||this.#controller.snapshot().inFlight)throw Error('backend quiescence required before close');this.#closed=true;this.#db.close();this.#catalog.close();this.#lock.exec('ROLLBACK');this.#lock.close();}
 }

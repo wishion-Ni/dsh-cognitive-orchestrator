@@ -17,10 +17,11 @@ exports.createSyntheticLauncher=async function(script,scenario='success',options
     ['compaction','retry','disableDco','observeResult'].some(k=>options[k]!==undefined&&typeof options[k]!=='boolean')||
     (options.retryAction!==undefined&&!['revoke','expire','cancel'].includes(options.retryAction))||
     (options.resultAction!==undefined&&!['revoke-execution','revoke-release','expire','cancel'].includes(options.resultAction))||
-    (options.durableFault!==undefined&&!['none','begin_fail','settle_fail','cancel_fail'].includes(options.durableFault)))throw Error('invalid launcher options');
+    (options.durableFault!==undefined&&!['none','begin_fail','settle_fail','cancel_fail','expiry','expiry_not_sent_fail','baseline'].includes(options.durableFault)))throw Error('invalid launcher options');
   const compactionConfig=options.compaction?Object.freeze({auto:false,summarizationProvider:'dco-scripted',summarizationModel:'synthetic',maxTokens:512}):null;
   const durableRoot=path.join(process.env.DSH_HOME,'db-'+crypto.randomUUID().slice(0,8));
   const root=new Context(),f=fixture(scenario);let controller,durable,factoryError=null,authority,agent,handle,closed=false,config='fixed-synthetic-v1',now=10,markStarted,purpose='coordinator',busy=false;
+  if(['expiry','expiry_not_sent_fail'].includes(options.durableFault)){let checks=0;f.options.clock=()=>++checks===1?f.now.value:Date.parse('2027-01-01T00:00:00.000Z');}
   const mockStarted=new Promise(resolve=>{markStarted=resolve;});
   const calls=[],retryObserved=[],resultObserved=[];let handoffs=0;
   try {
@@ -28,7 +29,7 @@ exports.createSyntheticLauncher=async function(script,scenario='success',options
     await root.plugin(mod('dsh-tool-executor-native'),{});
     if(options.compaction||options.retry)await root.plugin(mod('dsh-token-meter').default,{});
     await root.plugin(mod('dsh-skill-filesystem'),{includeDefaultRoots:false,customSkillDirs:options.disableDco?[]:[path.join(process.cwd(),'skills')],watch:false});
-    const owned=createDcoProvider(()=>{try{if(options.durableFault!==undefined){const {DurableOfflineCoordinator}=require('../../src/durable.ts');durable=new DurableOfflineCoordinator(durableRoot,f.options,options.durableFault==='none'?null:options.durableFault,({evidence})=>evidence==='fixture-confirmed','create');controller=durable.controller();}else controller=new OfflineController(f.options);markStarted();return controller;}catch(e){factoryError=String(e.message);throw e;}});
+    const owned=createDcoProvider(()=>{try{if(options.durableFault!==undefined){const {DurableOfflineCoordinator}=require('../../src/durable.ts');const fault=['none','expiry','baseline'].includes(options.durableFault)?null:options.durableFault==='expiry_not_sent_fail'?'not_sent_fail':options.durableFault;durable=new DurableOfflineCoordinator(durableRoot,f.options,fault,({evidence})=>evidence==='fixture-confirmed','create');controller=durable.controller();if(options.durableFault==='baseline')controller.changeBaseline('synthetic-changed-revision');}else controller=new OfflineController(f.options);markStarted();return controller;}catch(e){factoryError=String(e.message);throw e;}});
     if(options.observeResult)root.on('tools/result',(exec,result)=>{
       if(exec.name!=='dco_delegate')return;
       resultObserved.push({content:structuredClone(result.content),receipts:authority.receipts(),

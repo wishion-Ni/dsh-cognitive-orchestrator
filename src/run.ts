@@ -62,6 +62,7 @@ export class OfflineController {
   #target(r) { return {logicalId:r.logicalId,attemptId:r.attemptId,artifactId:r.manifest.artifactId,sha256:r.manifest.sha256,revision:r.manifest.revision}; }
   // Trusted host explicitly binds a reserved review to one candidate and one exact request.
   authorizeRequiredReview(logicalId,reviewRequest) {
+    if(this.#journal)throw Error('durable review unsupported');
     const r=this.#candidate(logicalId,true),req=this.#normalize(reviewRequest);
     if(r.status!=='completed'||req.mode!=='review'||canonical(req.acceptanceCriteria)!==canonical([...r.criteria].sort()))throw Error('review authorization mismatch');
     const {hashes,size}=this.#authorize(req);if(size+Buffer.byteLength(r.result.text,'utf8')>this.#budget.maxContextBytes)throw Error('review context exceeded');
@@ -110,6 +111,19 @@ export class OfflineController {
     const answer=new Promise(resolve=>{job.resolve=resolve;});
     // Intent is recorded before start crosses the mock boundary.
     this.#events.push({type:'dispatch_intent',logicalId,attemptId});
+    if(this.#journal){
+      try{
+        const current=this.#authorize(req);
+        if(gen!==this.#generation||packet.baseline!==this.#host.baseline||canonical(current.hashes)!==canonical(packet.inputHashes)||canonical(current.contents)!==canonical(packet.inputContents))throw Error('authorization changed after durable intent');
+      }catch{
+        try{this.#journal.notSent(packet);}catch{this.#markUnknown(job,'durable_not_sent_settlement_failed');return answer;}
+        this.#current=null;this.#attempts--;if(reserved)this.#reviewAttempts--;this.#reservations--;
+        if(needsAllocation){this.#delegations--;if(reserved)this.#reviewDelegations--;}
+        this.#logical.set(identity,{id:logicalId,retryable:true,allocated:!needsAllocation});
+        this.#events.push({type:'pre_dispatch_failure',logicalId,attemptId});
+        this.#settle(job,{status:'pre_dispatch_failure',logicalId,attemptId});return answer;
+      }
+    }
     let handle;
     try { handle=this.#backend.start(packet); } catch {
       if(reviewGrant)reviewGrant.used=true;
@@ -240,11 +254,13 @@ export class OfflineController {
     r.integrated=true;return {integrated:true,accepted:false,manifest:r.manifest};
   }
   independentReview(logicalId,rr) {
+    if(this.#journal)throw Error('durable independent review unsupported');
     const r=this.#candidate(logicalId,true);
     validateReview(rr);if(canonical([...rr.criteria].sort())!==canonical([...r.criteria].sort()))throw Error('criteria mismatch');
     const out=review(r.manifest,rr,this.#host.implementer,this.#target(r));r.review=out;return out;
   }
   acceptByHost(logicalId,revision) {
+    if(this.#journal)throw Error('durable acceptance unsupported');
     const r=this.#candidate(logicalId,true);
     if(!r.review||r.review.verdict!=='PASS'||revision!==r.manifest.revision)throw Error('independent acceptance unavailable');
     review(r.manifest,r.review,this.#host.implementer,this.#target(r));
@@ -252,6 +268,7 @@ export class OfflineController {
     this.#accepted.push({...this.#target(r),reviewer:r.review.reviewer});return {accepted:true,revision};
   }
   handoff(logicalId,missingCapability) {
+    if(this.#journal)throw Error('durable handoff unsupported');
     const r=this.#candidate(logicalId);
     if(!r.result.remaining.length)throw Error('no remaining work');
     return handoff(logicalId,[r.manifest.sha256],[...r.result.remaining],missingCapability,this.#budget.maxAttempts-this.#attempts);

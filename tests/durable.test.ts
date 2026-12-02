@@ -5,7 +5,7 @@ import {tmpdir} from 'node:os';
 import {join,sep} from 'node:path';
 import {spawn,spawnSync} from 'node:child_process';
 import {DatabaseSync} from 'node:sqlite';
-import {DurableOfflineCoordinator} from '../src/durable.ts';
+import {DurableOfflineCoordinator,validateDurablePacket} from '../src/durable.ts';
 import {fixture} from '../fixtures/synthetic.ts';
 import {syntheticResult} from '../src/providers/mock.ts';
 import {canonical,digest} from '../src/contracts.ts';
@@ -111,4 +111,40 @@ test('failed cancellation persistence never releases a late candidate or reserva
  const p=root();try{const f=fixture('manual'),d=open(p,f.options,'cancel_fail',()=>true),q=d.submit(f.request),id=d.snapshot().items[0].attemptId;d.cancel();assert.equal((await q).status,'cancelled');
  d.resolveMock();await new Promise(r=>setImmediate(r));const s=d.snapshot();assert.equal(s.reservations,1);assert.equal(s.items[0].phase,'unknown_in_flight');assert.throws(()=>d.controller().integrate(s.items[0].coreLogicalId));
  d.reconcile({attemptId:id,quiescence:'confirmed',effects:'none',evidence:'synthetic'});d.close();}finally{clean(p);}
+});
+test('journal validates each pinned packet identity, deadline, scope and input hash',()=>{
+ const f=fixture(),h=f.options.host,g=f.options.grant,b=f.options.budget;
+ const pin={taskId:h.taskId,resourceId:h.resourceId,provider:h.provider,adapterVersion:h.adapterVersion,grantId:g.id,baseline:h.baseline,deadline:b.deadline,grantScopes:g.scopes,capabilityScopes:f.options.capability.scopes,inputHashes:g.inputHashes};
+ const p={taskId:h.taskId,resourceId:h.resourceId,provider:h.provider,adapterVersion:h.adapterVersion,grantId:g.id,baseline:h.baseline,deadline:b.deadline,effectiveScope:['read'],inputHashes:{...g.inputHashes},request:structuredClone(f.request)};
+ assert.equal(validateDurablePacket(p,pin),true);
+ for(const k of ['taskId','resourceId','provider','adapterVersion','grantId','baseline','deadline'])assert.throws(()=>validateDurablePacket({...p,[k]:p[k]+'-different'},pin),/binding mismatch/);
+ assert.throws(()=>validateDurablePacket({...p,effectiveScope:['write']},pin),/scope/);
+ assert.throws(()=>validateDurablePacket({...p,inputHashes:{note:'wrong'}},pin),/hash/);
+ assert.throws(()=>validateDurablePacket({...p,inputHashes:{}},pin),/refs/);
+});
+test('changed core baseline is denied before durable intent and mock dispatch',()=>{
+ const p=root();try{const f=fixture(),d=open(p,f.options);d.controller().changeBaseline('revision-2');assert.throws(()=>d.submit({...f.request,objective:'changed revision'}),/binding mismatch/);
+ assert.equal(d.mockCalls(),0);assert.equal(d.snapshot().items.length,0);assert.equal(d.snapshot().reservations,0);d.close();}finally{clean(p);}
+});
+for(const fault of [null,'not_sent_fail'])test('expiry after committed intent has no dispatch '+String(fault),async()=>{
+ const p=root();try{const f=fixture(),initial=f.now.value;let calls=0;const options={...f.options,clock:()=>++calls===1?initial:Date.parse('2027-01-01T00:00:00.000Z')};const d=open(p,options,fault,()=>true),r=await d.submit(f.request),s=d.snapshot();
+ assert.equal(d.mockCalls(),0);assert.equal(s.items.length,1);assert.throws(()=>d.controller().integrate(s.items[0].coreLogicalId));
+ if(fault){assert.equal(r.status,'unknown_in_flight');assert.equal(s.items[0].phase,'intent');assert.equal(s.reservations,1);d.reconcile({attemptId:s.items[0].attemptId,quiescence:'confirmed',effects:'none',evidence:'synthetic'});}
+ else{assert.equal(r.status,'pre_dispatch_failure');assert.equal(s.items[0].phase,'not_sent');assert.equal(s.reservations,0);}
+ d.close();}finally{clean(p);}
+});
+test('reconciliation write failure preserves reservation and restart enables exact recovery',async()=>{
+ const p=root();try{const f=fixture('manual'),verify=()=>true,d=open(p,f.options,'reconcile_fail',verify),q=d.submit(f.request),id=d.snapshot().items[0].attemptId;
+ d.resolveMock(syntheticResult('unknown',{usage:'unknown',effects:'unknown',quiescence:'unknown'}));assert.equal((await q).status,'unknown_in_flight');
+ const evidence={attemptId:id,quiescence:'confirmed',effects:'none',evidence:'synthetic'};assert.throws(()=>d.reconcile(evidence),/write failure/);
+ assert.equal(d.controller().snapshot().inFlight,false);assert.equal(d.snapshot().items[0].phase,'intent');assert.equal(d.budget().reservations,1);
+ assert.throws(()=>d.submit({...f.request,objective:'new task'}),/unresolved/);assert.equal(d.mockCalls(),1);d.close();
+ const d2=open(p,f.options,null,verify,'resume');assert.equal(d2.snapshot().items[0].phase,'unknown_in_flight');assert.equal(d2.budget().reservations,1);
+ d2.reconcile(evidence);const q2=d2.submit({...f.request,objective:'new task'}),before=d2.snapshot();assert.throws(()=>d2.reconcile(evidence),/not reconcilable/);assert.deepEqual(d2.snapshot(),before);
+ d2.resolveMock();assert.equal((await q2).status,'completed');assert.equal(d2.budget().reservations,1);d2.close();}finally{clean(p);}
+});
+test('durable budget is authoritative after restart and unsupported review and handoff are denied',async()=>{
+ const p=root();try{const f=fixture(),d=open(p,f.options);await d.submit(f.request);assert.equal(d.budget().remainingAttempts,1);d.close();
+ const d2=open(p,f.options,null,null,'resume');assert.equal(d2.controller().snapshot().attempts,0);assert.equal(d2.budget().attempts,1);assert.equal(d2.budget().remainingAttempts,1);
+ assert.throws(()=>d2.controller().handoff('logical-1','x'),/unsupported/);assert.throws(()=>d2.controller().independentReview('logical-1',{}),/unsupported/);assert.throws(()=>d2.controller().acceptByHost('logical-1','revision-1'),/unsupported/);d2.close();}finally{clean(p);}
 });
