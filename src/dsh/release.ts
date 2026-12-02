@@ -22,7 +22,9 @@ export class SyntheticReleaseAuthority {
     this.#agent=agent;this.#session=session;this.#task=task;this.#route=Object.freeze({...route});
     this.#cwd=cwd;this.#config=config;this.#readCwd=readCwd;this.#readConfig=readConfig;this.#now=now;
     this.#releaseExpires=releaseExpires;this.#executionExpires=executionExpires;this.#pendingTtlMs=pendingTtlMs;
-    this.#expectedBinding=JSON.stringify(expectedBinding);
+    const {generation:initialGeneration,...staticBinding}=expectedBinding;
+    if(!Number.isSafeInteger(initialGeneration)||initialGeneration<0)throw Error('invalid core generation');
+    this.#expectedBinding=JSON.stringify(staticBinding);
     this.#allowedTargets=Object.freeze([...allowedTargets].sort());
     this.#scopeDigest=sha256(JSON.stringify({task,route:this.#route,cwd,config,allowedTargets:this.#allowedTargets,binding:this.#expectedBinding}));
     this.#executionDirectoryVersion=this.#directoryVersion();
@@ -54,10 +56,11 @@ export class SyntheticReleaseAuthority {
   }
   stage({token,logicalId,attemptId,json,binding,validate}) {
     if(this.#busy)throw Error('reentrant stage denied');
-    this.#busy=true;
     const entry=this.#pending;
+    if(!entry||entry.token!==token)throw Error('invalid candidate stage');
+    this.#busy=true;
     try {
-      if(!entry||entry.token!==token||entry.json!==undefined||typeof logicalId!=='string'||!logicalId||
+      if(entry.json!==undefined||!entry.dispatched||typeof logicalId!=='string'||!logicalId||
         typeof attemptId!=='string'||!attemptId||typeof json!=='string'||typeof validate!=='function')throw Error('invalid candidate stage');
       const now=this.#context(entry.agent,entry.session),version=this.#directoryVersion();
       if(entry.signal.aborted||this.#releaseRevoked||now>=this.#releaseExpires||
@@ -65,19 +68,22 @@ export class SyntheticReleaseAuthority {
       const bytes=Buffer.byteLength(json,'utf8');if(bytes>8192)throw Error('candidate too large');
       const parsed=JSON.parse(json);
       if(parsed.logicalId!==logicalId||parsed.attemptId!==attemptId||!['completed','partial'].includes(parsed.status))throw Error('candidate identity mismatch');
-      if(JSON.stringify(binding)!==this.#expectedBinding)throw Error('candidate host binding mismatch');
-      Object.assign(entry,{logicalId,attemptId,json,digest:sha256(json),bytes,validate,binding:this.#expectedBinding});
+      if(!binding||!Number.isSafeInteger(binding.generation)||binding.generation<0)throw Error('candidate host binding mismatch');
+      const {generation,...staticBinding}=binding;
+      if(JSON.stringify(staticBinding)!==this.#expectedBinding)throw Error('candidate host binding mismatch');
+      Object.assign(entry,{logicalId,attemptId,json,digest:sha256(json),bytes,validate,binding:JSON.stringify(binding)});
       return Object.freeze({ready:true});
     } catch(error) {this.cancelPending();throw error;} finally {this.#busy=false;}
   }
   publish({agent,session,token}) {
     if(this.#busy)throw Error('reentrant publication denied');
+    const entry=this.#pending;
+    if(!entry||entry.token!==token||entry.agent!==agent||entry.session!==session)throw Error('release token unavailable');
     this.#busy=true;
     try {
-    const entry=this.#pending;
     // Consume before any callbacks: denial, reentrancy and errors cannot retry.
     this.cancelPending();
-    if(!entry||entry.json===undefined||entry.token!==token||entry.agent!==agent||entry.session!==session)throw Error('release token unavailable');
+    if(entry.json===undefined)throw Error('release token unavailable');
     const now=this.#context(agent,session);
     if(entry.signal.aborted||this.#releaseRevoked||now>=this.#releaseExpires||
       this.#generation!==entry.epoch||this.#directoryVersion()!==entry.version)throw Error('release invalidated');
@@ -86,14 +92,29 @@ export class SyntheticReleaseAuthority {
     const after=this.#context(agent,session),version=this.#directoryVersion();
     if(entry.signal.aborted||this.#releaseRevoked||after>=this.#releaseExpires||
       version!==entry.version||this.#generation!==entry.epoch)throw Error('release invalidated');
+    // Trusted synchronous context readers ran after the first core check.
+    // Revalidate the core last, before the primitive receipt/return operations.
+    if(JSON.stringify(entry.validate())!==entry.binding)throw Error('candidate validation failed');
+    if(entry.signal.aborted||this.#releaseRevoked||this.#generation!==entry.epoch)throw Error('release invalidated');
     const receipt=Object.freeze({task:this.#task,sessionId:session.id,logicalId:entry.logicalId,attemptId:entry.attemptId,
-      sha256:entry.digest,bytes:entry.bytes,generation:entry.epoch,grantId:JSON.parse(entry.binding).grantId,scopeDigest:this.#scopeDigest});
+      sha256:entry.digest,bytes:entry.bytes,generation:entry.epoch,coreGeneration:JSON.parse(entry.binding).generation,grantId:JSON.parse(entry.binding).grantId,scopeDigest:this.#scopeDigest});
     this.#receipts.push(receipt);
     return Object.freeze({json:entry.json,receipt});
     } finally {this.#busy=false;}
   }
   cancelPending() {this.#pending=null;if(this.#timer)clearTimeout(this.#timer);this.#timer=null;}
   cancelToken(token) {if(this.#pending?.token===token)this.cancelPending();}
+  claimDispatch({agent,session,token,signal}) {
+    const entry=this.#pending;
+    if(!entry||entry.token!==token||entry.agent!==agent||entry.session!==session||entry.signal!==signal)throw Error('managed admission unavailable');
+    if(this.#busy||entry.dispatched||entry.json!==undefined)throw Error('managed admission unavailable');
+    this.#busy=true;
+    try {
+      const now=this.#context(agent,session),version=this.#directoryVersion();
+      if(signal.aborted||this.#releaseRevoked||now>=this.#releaseExpires||version!==entry.version||entry.epoch!==this.#generation)throw Error('managed admission unavailable');
+      entry.dispatched=true;return true;
+    } finally {this.#busy=false;}
+  }
   revokeRelease() {this.#releaseRevoked=true;this.#generation++;this.cancelPending();}
   revokeExecution() {this.#executionRevoked=true;}
   checkExecution({agent,session,provider,model,purpose,signal}) {

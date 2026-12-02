@@ -92,6 +92,8 @@ export function createDcoProvider(createController) {
   // accessor. The older host-private start() remains for offline core fixtures.
   toolProvider.startManaged=async(request,authority,token)=>{
     if(!(authority instanceof SyntheticReleaseAuthority)||typeof token!=='symbol')throw Error('managed authority unavailable');
+    if(authority!==managedAuthority)throw Error('managed authority unavailable');
+    authority.claimDispatch({agent:request?.parent,session:request?.parent?.session,token,signal:request?.signal});
     const run=await toolProvider.start(request);
     return Object.freeze({
       result:run.result,
@@ -104,7 +106,12 @@ export function createDcoProvider(createController) {
       },
     });
   };
-  return {provider,toolProvider,metrics,bindParent};
+  let managedAuthority;
+  function bindManagedAuthority(authority) {
+    if(!(authority instanceof SyntheticReleaseAuthority)||!parent||managedAuthority)throw Error('trusted authority binding required');
+    managedAuthority=authority;
+  }
+  return {provider,toolProvider,metrics,bindParent,bindManagedAuthority};
 }
 
 export function createDcoProviderPlugin(createController) {

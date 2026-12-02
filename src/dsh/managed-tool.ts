@@ -4,7 +4,7 @@ import {SyntheticReleaseAuthority} from './release.ts';
 // tool exposes no authority or result-body accessor to model arguments.
 export function createManagedDcoToolPlugin(provider,defineTool,getAuthority) {
   if(!provider||typeof provider.startManaged!=='function'||typeof defineTool!=='function'||typeof getAuthority!=='function')throw Error('trusted synthetic wiring required');
-  let slot=null;
+  let slot=null,executions=0,finalizations=0;
   const clear=(entry,fence=true)=>{
     if(!entry||slot!==entry)return;
     slot=null;if(entry.timer)clearTimeout(entry.timer);
@@ -20,6 +20,7 @@ export function createManagedDcoToolPlugin(provider,defineTool,getAuthority) {
       parameters:{request:{type:'string',required:true,description:'JSON delegation request.'}},
       output:{schema:{type:'object',additionalProperties:false,properties:{ready:{type:'boolean',required:true}}},render:()=>[]},
       async execute(args,exec) {
+        executions++;
         if(!exec.agent?.session||!exec.signal||exec.signal.aborted||typeof exec.token!=='symbol'||slot)throw Error('host session unavailable');
         const authority=getAuthority(exec.agent);
         if(!(authority instanceof SyntheticReleaseAuthority))throw Error('host authority unavailable');
@@ -43,6 +44,7 @@ export function createManagedDcoToolPlugin(provider,defineTool,getAuthority) {
         } catch(error) {clear(entry);throw error;}
       },
       finalizeContent(exec,result) {
+        finalizations++;
         const entry=slot;
         if(!entry||entry.token!==exec.token||entry.agent!==exec.agent||entry.session!==exec.agent?.session)return [{type:'text',text:JSON.stringify({status:'quarantined',accepted:false})}];
         try {
@@ -55,5 +57,5 @@ export function createManagedDcoToolPlugin(provider,defineTool,getAuthority) {
     }));
   };
   apply.inject=['tools'];
-  return {apply,dispose:()=>clear(slot),pending:()=>slot!==null};
+  return {apply,dispose:()=>clear(slot),pending:()=>slot!==null,counts:()=>({executions,finalizations})};
 }

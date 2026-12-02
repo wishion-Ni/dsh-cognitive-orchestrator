@@ -14,6 +14,7 @@ function setup(scenario='success') {
   const provider=createDcoProvider(()=>controller=new OfflineController(f.options));provider.bindParent(agent);
   const authority=new SyntheticReleaseAuthority({agent,session,task:'task-synthetic',route:{provider:'dco-scripted',model:'synthetic'},
     cwd,config,readCwd:()=>cwd,readConfig:()=>config,now:()=>now,releaseExpires:100,executionExpires:100,classification:'synthetic',expectedBinding,allowedTargets:['session-history','result-observer','coordinator']});
+  provider.bindManagedAuthority(authority);
   const managed=createManagedDcoToolPlugin(provider.toolProvider,x=>x,()=>authority);
   managed.apply({tools:{register:t=>{tool=t;}}});
   const abort=new AbortController(),exec={agent,signal:abort.signal,token:Symbol('exec')},args={request:JSON.stringify(f.request)};
@@ -29,6 +30,27 @@ test('managed Provider handle exposes status and staging but no candidate plaint
   const out=await run.result;assert.deepEqual(JSON.parse(out.output[0].text),{status:'completed'});
   await run.dispose();assert.deepEqual(run.stage(),{ready:true});
   assert.equal(x.authority.pending(),true);x.authority.dispose();
+});
+test('managed dispatch rejects missing, wrong, foreign and consumed admissions before Mock',async()=>{
+  const x=setup(),req={parent:x.agent,signal:x.abort.signal,prompt:[{type:'text',text:JSON.stringify(x.f.request)}]};
+  await assert.rejects(x.provider.toolProvider.startManaged(req,x.authority,x.exec.token),/admission/);
+  assert.equal(x.controller(),undefined);
+  x.authority.admit({agent:x.agent,session:x.session,task:'task-synthetic',token:x.exec.token,signal:x.abort.signal});
+  await assert.rejects(x.provider.toolProvider.startManaged(req,x.authority,Symbol('wrong')),/admission/);
+  await assert.rejects(x.provider.toolProvider.startManaged({...req,signal:new AbortController().signal},x.authority,x.exec.token),/admission/);
+  await assert.rejects(x.provider.toolProvider.startManaged({...req,parent:{session:x.session}},x.authority,x.exec.token),/admission/);
+  const foreign=setup();await assert.rejects(x.provider.toolProvider.startManaged(req,foreign.authority,x.exec.token),/authority/);
+  assert.equal(x.controller(),undefined);assert.equal(x.authority.pending(),true);
+  const run=await x.provider.toolProvider.startManaged(req,x.authority,x.exec.token);await run.result;await run.dispose();run.stage();
+  x.authority.publish({agent:x.agent,session:x.session,token:x.exec.token});
+  await assert.rejects(x.provider.toolProvider.startManaged(req,x.authority,x.exec.token),/admission/);
+  assert.equal(x.controller().snapshot().providerCalls,1);foreign.authority.dispose();x.authority.dispose();
+});
+test('changed cwd after admission denies managed dispatch before controller creation',async()=>{
+  const x=setup(),req={parent:x.agent,signal:x.abort.signal,prompt:[{type:'text',text:JSON.stringify(x.f.request)}]};
+  x.authority.admit({agent:x.agent,session:x.session,task:'task-synthetic',token:x.exec.token,signal:x.abort.signal});
+  x.setCwd('other');await assert.rejects(x.provider.toolProvider.startManaged(req,x.authority,x.exec.token),/context changed|admission/);
+  assert.equal(x.controller(),undefined);x.authority.dispose();
 });
 
 for(const scenario of ['success','partial'])test('managed '+scenario+' result is released once with exact receipt',async()=>{

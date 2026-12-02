@@ -19,7 +19,7 @@ async function routine(disableDco=false){
   await h.send('ordinary synthetic task');const s=h.stats();
   assert.equal(s.calls,1);assert.equal(s.controllers,0);assert.equal(s.mockCalls,0);
   assert.deepEqual(s.tools,disableDco?['skill','working_directory']:['dco_delegate','skill','working_directory']);assert.deepEqual(h.receipts(),[]);
-  assert.equal(h.fork,undefined);assert.equal(h.restore,undefined);assert.equal(h.root,undefined);
+  assert.equal(h.fork,undefined);assert.equal(h.restore,undefined);assert.equal(h.createSession,undefined);assert.equal(h.exportSession,undefined);assert.equal(h.root,undefined);
   console.log(JSON.stringify({mode:disableDco?'B0':'B1',calls:s.calls,controllers:s.controllers,mockCalls:s.mockCalls,tools:s.tools,requestBytes:s.requestBytes,schemaBytes:s.schemaBytes}));
  }finally{await h.dispose();}
 }
@@ -46,14 +46,18 @@ async function delegated(scenario,action) {
  }finally{await h.dispose();}
 }
 async function beforeRelease(action) {
- const h=await createSyntheticLauncher(scripted(true),'manual');try{
+ const h=await createSyntheticLauncher(scripted(true),'manual',{observeResult:true});try{
   const completion=h.send('synthetic pending delegation');
   await h.whenMockStarted();
   assert.equal(h.stats().mockCalls,1);
   if(action==='expire')h.expire();else if(action==='revoke')h.revokeRelease();else h.stop();
   h.resolveMock();await completion;
   assert.equal(h.receipts().length,0);
-  console.log(JSON.stringify({mode:'before-release',action,receipts:h.receipts().length,mockCalls:h.stats().mockCalls,guard:globalThis.__DCO_OFFLINE_GUARD__.blocked}));
+  assert.equal(h.stats().pending,false);
+  assert.ok(!JSON.stringify(h.observedResults()).includes('synthetic result'));
+  assert.ok(!JSON.stringify(h.toolEvents()).includes('synthetic result'));
+  for(let i=0;i<h.stats().calls;i++)assert.ok(!JSON.stringify(h.messages(i)).includes('synthetic result'));
+  console.log(JSON.stringify({mode:'before-release',action,receipts:h.receipts().length,mockCalls:h.stats().mockCalls,managedCounts:h.stats().managedCounts,pending:h.stats().pending,guard:globalThis.__DCO_OFFLINE_GUARD__.blocked}));
  }finally{await h.dispose();}
 }
 async function directoryChange(){

@@ -12,7 +12,7 @@ function setup(options={}) {
     classification:'synthetic',expectedBinding:binding,allowedTargets:['session-history','result-observer','coordinator','compaction'],...options});
   const token=Symbol('invocation'),candidate=(extra={})=>JSON.stringify({status:'completed',logicalId:'l1',attemptId:'a1',
     text:'synthetic',remaining:[],manifest:{sha256:'text-only'},accepted:false,...extra});
-  const admit=()=>authority.admit({agent,session,task:'task-synthetic',token,signal:signal.signal});
+  const admit=()=>{authority.admit({agent,session,task:'task-synthetic',token,signal:signal.signal});authority.claimDispatch({agent,session,token,signal:signal.signal});};
   const stage=(json=candidate(),validate=()=>binding)=>authority.stage({token,logicalId:'l1',attemptId:'a1',json,binding,validate});
   const publish=()=>authority.publish({agent,session,token});
   const execute=()=>authority.checkExecution({agent,session,provider:'dco-scripted',model:'synthetic',purpose:'coordinator',signal:signal.signal});
@@ -49,18 +49,44 @@ test('directory changes during delegation invalidate before candidate stage',()=
 test('forged token, wrong task or other session cannot use a release',()=>{
   const x=setup();assert.throws(()=>x.authority.admit({agent:x.agent,session:x.session,task:'other',token:x.token,signal:x.signal.signal}),/invalid/);
   x.admit();x.stage();assert.throws(()=>x.authority.publish({agent:x.agent,session:x.session,token:Symbol('forged')}),/unavailable/);
-  assert.throws(()=>x.publish(),/unavailable/);
+  assert.equal(JSON.parse(x.publish().json).logicalId,'l1');
   const y=setup();assert.throws(()=>y.authority.admit({agent:y.agent,session:{id:'other'},task:'task-synthetic',token:y.token,signal:y.signal.signal}),/identity/);
+});
+test('old or foreign token cannot clear a newer staged candidate',()=>{
+  const x=setup();x.admit();x.stage();x.authority.cancelToken(x.token);
+  const current=Symbol('current');
+  x.authority.admit({agent:x.agent,session:x.session,task:'task-synthetic',token:current,signal:x.signal.signal});
+  assert.throws(()=>x.authority.claimDispatch({agent:x.agent,session:x.session,token:x.token,signal:x.signal.signal}),/admission/);
+  assert.equal(x.authority.pending(),true);
+  x.authority.claimDispatch({agent:x.agent,session:x.session,token:current,signal:x.signal.signal});
+  x.authority.stage({token:current,logicalId:'l1',attemptId:'a1',json:x.candidate(),binding:x.binding,validate:()=>x.binding});
+  assert.throws(()=>x.authority.stage({token:x.token,logicalId:'l1',attemptId:'a1',json:x.candidate(),binding:x.binding,validate:()=>x.binding}),/invalid/);
+  assert.throws(()=>x.authority.publish({agent:x.agent,session:x.session,token:x.token}),/unavailable/);
+  assert.throws(()=>x.authority.publish({agent:{session:x.session},session:x.session,token:current}),/unavailable/);
+  assert.equal(x.authority.pending(),true);
+  assert.equal(JSON.parse(x.authority.publish({agent:x.agent,session:x.session,token:current}).json).logicalId,'l1');
+  assert.equal(x.authority.receipts().length,1);x.authority.dispose();
 });
 test('invalid core validation or reentrant revocation consumes without receipt',()=>{
   const x=setup();x.admit();x.stage(x.candidate(),()=>{x.authority.revokeRelease();return x.binding;});
   assert.throws(()=>x.publish(),/invalidated/);assert.equal(x.authority.receipts().length,0);
+});
+test('core is checked again after trusted context reader mutates the core view',()=>{
+  let armed=false,mutated=false;
+  const x=setup({readConfig:()=>{if(armed)mutated=true;return 'fixed-profile';}});
+  x.admit();x.stage(x.candidate(),()=>{if(mutated)return {...x.binding,baseline:'changed'};armed=true;return x.binding;});
+  assert.throws(()=>x.publish(),/candidate validation failed/);assert.equal(x.authority.receipts().length,0);
 });
 test('wrong provider binding or changed grant cannot be staged or published',()=>{
   const x=setup();x.admit();
   assert.throws(()=>x.authority.stage({token:x.token,logicalId:'l1',attemptId:'a1',json:x.candidate(),binding:{...x.binding,grantId:'other'},validate:()=>x.binding}),/binding mismatch/);
   assert.equal(x.authority.pending(),false);
   const y=setup();y.admit();y.stage(y.candidate(),()=>({...y.binding,grantId:'other'}));assert.throws(()=>y.publish(),/validation failed/);assert.equal(y.authority.receipts().length,0);
+});
+test('newly admitted reconciled core generation is bound in the receipt',()=>{
+  const x=setup();x.admit();const binding={...x.binding,generation:1};
+  x.authority.stage({token:x.token,logicalId:'l1',attemptId:'a1',json:x.candidate(),binding,validate:()=>binding});
+  assert.equal(x.publish().receipt.coreGeneration,1);
 });
 test('execution grant is separate from a release receipt',()=>{
   const x=setup();x.admit();x.stage();x.publish();assert.equal(x.execute(),true);

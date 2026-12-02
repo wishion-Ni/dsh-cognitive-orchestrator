@@ -4,15 +4,22 @@
 
 `synthetic-launcher.cjs` composes the separate managed tool and guarded scripted adapter in an isolated test Profile. It does not expose root, a provider, an arbitrary Session or a configuration loader to the model. The authority and receipt apply only to the fixture's synthetic Agent, Session, mock resource, fixed configuration, current directory and explicitly allowed processing targets. It is not a production launcher or a real-provider admission mechanism.
 
+The owner has authorized the installed native retry plugin and supported test-event observations in this isolated synthetic fixture. `managed-retry.cjs` uses one retry and deterministic 1 ms backoff; the plugin and retry policy are part of the checked composition. Authorization failure is terminal. No real Provider or custom host interception is used.
+
 ```powershell
 node --test tests/core.test.ts tests/network-guard.test.ts tests/remediation.test.ts tests/race.test.ts tests/dsh-offline/provider.test.ts tests/dsh-offline/publication.test.ts tests/dsh-offline/release-intermediate.test.ts tests/dsh-offline/authorization.test.ts tests/dsh-offline/managed-tool.test.ts
 & ./scripts/run-dsh-offline.ps1 -DshExecutable $DshExe -HostScript tests/dsh-offline/managed-host.cjs
 & ./scripts/run-dsh-offline.ps1 -DshExecutable $DshExe -HostScript tests/dsh-offline/managed-compaction.cjs
+& ./scripts/run-dsh-offline.ps1 -DshExecutable $DshExe -HostScript tests/dsh-offline/managed-retry.cjs
+& ./scripts/run-dsh-offline.ps1 -DshExecutable $DshExe -HostScript tests/dsh-offline/managed-publication-race.cjs
+& ./scripts/run-dsh-offline.ps1 -DshExecutable $DshExe -HostScript tests/dsh-offline/managed-size-host.cjs
+& ./scripts/run-dsh-offline.ps1 -DshExecutable $DshExe -HostScript tests/dsh-offline/managed-old-new.cjs
+& ./scripts/run-dsh-offline.ps1 -DshExecutable $DshExe -HostScript tests/dsh-offline/managed-unmount.cjs
 & ./scripts/run-dsh-offline.ps1 -DshExecutable $DshExe -HostScript tests/dsh-offline/release-fork-probe.cjs
 python scripts/check_registry.py
 ```
 
-The current nine-file Node suite has 120 passing tests. The managed host and compaction fixtures cover successful and denied synthetic cases; the fork fixture intentionally reproduces the privileged-host negative case. Native retry integrated with the guarded adapter and additional actual-host interleavings remain unverified. See the latest DCO-006 evidence before interpreting these results. Do not use this path with real data or a real Provider.
+The current nine-file Node suite has 125 passing tests. Managed host, retry and compaction fixtures cover successful and denied synthetic cases; the fork fixture intentionally reproduces the privileged-host negative case. The unmount fixture observed the native finalizer being invoked once; it did not demonstrate a native omitted-finalizer path. That mandatory case remains unverified and DCO-006 remains blocked. See the latest DCO-006 evidence before interpreting these results. Do not use this path with real data or a real Provider.
 
 ## Partial bounded-release remediation (blocked)
 
