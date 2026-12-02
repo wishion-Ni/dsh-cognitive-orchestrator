@@ -8,8 +8,8 @@ export class OfflineController {
   #grant; #capability; #budget; #host; #inputs; #clock; #backend; #current=null; #generation=0;
   #logical=new Map(); #seq=0; #attemptSeq=0; #reservations=0; #unknownUsage=0; #attempts=0; #delegations=0;
   #events=[]; #quarantine=[]; #records=[]; #accepted=[]; #initialized=true; #reviewAttempts=0; #reviewDelegations=0;
-  #reviewGrants=new Map(); #reviewSeq=0;
-  constructor({grant,capability,budget,host,inputs,clock=()=>Date.now(),scenario='success',resume=false}) {
+  #reviewGrants=new Map(); #reviewSeq=0; #journal;
+  constructor({grant,capability,budget,host,inputs,clock=()=>Date.now(),scenario='success',resume=false,journal=null}) {
     if(resume)throw Error('restart/resume refused: process-bound offline state');
     validateGrant(grant);validateCapability(capability);validateBudget(budget);
     strict(host,['taskId','baseline','resourceId','provider','adapterVersion','purpose','audience','classification','depth','implementer'],'host');
@@ -17,7 +17,8 @@ export class OfflineController {
     natural(host.depth,'depth');
     if(host.provider!=='mock'||host.adapterVersion!=='mock-v1'||host.classification!=='synthetic'||host.audience!=='synthetic'||capability.mockOnly!==true)throw Error('offline synthetic mock only');
     if(!inputs||typeof inputs!=='object'||Array.isArray(inputs))throw Error('invalid inputs');
-    this.#grant=structuredClone(grant);this.#capability=structuredClone(capability);this.#budget=structuredClone(budget);this.#host=structuredClone(host);this.#inputs=structuredClone(inputs);this.#clock=clock;this.#backend=new MockProvider(scenario);
+    if(journal!==null&&(!journal||['begin','notSent','settle','cancel'].some(k=>typeof journal[k]!=='function')))throw Error('invalid synthetic journal');
+    this.#journal=journal;this.#grant=structuredClone(grant);this.#capability=structuredClone(capability);this.#budget=structuredClone(budget);this.#host=structuredClone(host);this.#inputs=structuredClone(inputs);this.#clock=clock;this.#backend=new MockProvider(scenario);
   }
   #normalize(request) {
     const req=structuredClone(request);validateRequest(req);
@@ -96,10 +97,14 @@ export class OfflineController {
     const needsAllocation=!isRetry||previous.allocated===false;
     if(this.#attempts>=limitAttempts||(needsAllocation&&this.#delegations>=limitLogical))throw Error('budget or review reserve exhausted');
     const logicalId=isRetry?previous.id:'logical-'+(++this.#seq),attemptId='attempt-'+(++this.#attemptSeq);
-    if(needsAllocation){this.#delegations++;if(reserved)this.#reviewDelegations++;}this.#attempts++;if(reserved)this.#reviewAttempts++;this.#reservations++;
-    this.#logical.set(identity,{id:logicalId,retryable:false,allocated:true});const gen=this.#generation;
+    const gen=this.#generation;
     const packet=Object.freeze({taskId:this.#host.taskId,baseline:this.#host.baseline,logicalId,attemptId,resourceId:this.#host.resourceId,provider:'mock',adapterVersion:'mock-v1',grantId:this.#grant.id,inputHashes:Object.freeze({...hashes}),inputContents:Object.freeze({...contents}),reviewTarget:reviewTarget&&Object.freeze(reviewTarget),reviewContent,effectiveScope:Object.freeze([...req.requestedScope]),deadline:this.#budget.deadline,request:req});
     validatePacket(packet);
+    // A trusted synthetic journal receives the exact allocated packet and
+    // commits its reservation before the Mock boundary. No predicted IDs.
+    if(this.#journal)this.#journal.begin(packet,{identity,reserved,isRetry});
+    if(needsAllocation){this.#delegations++;if(reserved)this.#reviewDelegations++;}this.#attempts++;if(reserved)this.#reviewAttempts++;this.#reservations++;
+    this.#logical.set(identity,{id:logicalId,retryable:false,allocated:true});
     const job={logicalId,attemptId,identity,gen,packet,req,size,stopped:false,phase:'running',handle:null,settled:false,resolve:null,timer:null};
     this.#current=job;this.#events.push({type:'reserved',logicalId,attemptId,contextBytes:size+(reviewContent===null?0:Buffer.byteLength(reviewContent,'utf8'))});
     const answer=new Promise(resolve=>{job.resolve=resolve;});
@@ -112,6 +117,7 @@ export class OfflineController {
     }
     job.handle=handle;
     if(handle&&handle.sent===false) {
+      if(this.#journal)try{this.#journal.notSent(packet);}catch{this.#markUnknown(job,'durable_not_sent_settlement_failed');return answer;}
       this.#current=null;this.#attempts--;if(reserved)this.#reviewAttempts--;this.#reservations--;
       if(needsAllocation){this.#delegations--;if(reserved)this.#reviewDelegations--;}
       this.#logical.set(identity,{id:logicalId,retryable:true,allocated:!needsAllocation});
@@ -156,10 +162,11 @@ export class OfflineController {
     if(!result||result.status==='unknown'||result.quiescence==='unknown'||result.effects==='unknown') {this.#markUnknown(job,'unknown_outcome');return;}
     // Estimates and incomplete measurements are not proven settlement, even when numeric.
     const usageUncertain=!['reported','actual'].includes(result.usage.source)||result.usage.coverage!=='complete'||usageTotal(result.usage)===null;
-    if(usageUncertain)this.#unknownUsage++;else this.#reservations--;
-    this.#current=null;
     let valid=true;try {this.#authorize(job.req);if(job.packet.reviewTarget){const target=this.#candidate(job.packet.reviewTarget.logicalId,true);if(canonical(this.#target(target))!==canonical(job.packet.reviewTarget))throw Error('review target stale');}} catch {valid=false;}
     const fenced=job.stopped||job.gen!==this.#generation||!valid||job.packet.baseline!==this.#host.baseline;
+    if(this.#journal)try{this.#journal.settle(job.packet,{status:result.status,usage:result.usage,fenced});}catch{this.#markUnknown(job,'durable_settlement_failed');return;}
+    if(usageUncertain)this.#unknownUsage++;else this.#reservations--;
+    this.#current=null;
     if(fenced) {
       this.#quarantine.push({logicalId:job.logicalId,attemptId:job.attemptId,reason:'publication_fenced'});
       this.#events.push({type:'quarantined',logicalId:job.logicalId,attemptId:job.attemptId});
@@ -175,6 +182,7 @@ export class OfflineController {
     if(!['cancelled','timeout','revoked'].includes(reason))throw Error('invalid stop reason');
     const job=this.#current;if(!job){this.#generation++;this.#events.push({type:reason});return false;}
     if(job.phase!=='running')return false;
+    if(this.#journal)try{this.#journal.cancel(job.packet);}catch{this.#events.push({type:'durable_cancel_failed',logicalId:job.logicalId,attemptId:job.attemptId});}
     this.#generation++;job.stopped=true;job.phase='stopped';if(job.handle)job.handle.dispose();if(job.timer)clearTimeout(job.timer);
     this.#events.push({type:reason,logicalId:job.logicalId,attemptId:job.attemptId});
     this.#settle(job,{status:reason,logicalId:job.logicalId,attemptId:job.attemptId});return true;

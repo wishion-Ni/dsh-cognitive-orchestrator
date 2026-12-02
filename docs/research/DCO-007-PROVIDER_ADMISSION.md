@@ -1,5 +1,11 @@
 # DCO-007: provider admission and execution boundary
 
+## Bounded native CLI route update
+
+The [official Claude Code overview](https://code.claude.com/docs/en/overview) documents non-interactive `claude -p` scripting and piping. This demonstrates a documented CLI interface, not permission for any particular third-party application, account, data or funding route. [Claude Code legal and compliance](https://code.claude.com/docs/en/legal-and-compliance) distinguishes an end user signing into the unmodified binary from a developer product or Agent SDK routing requests with consumer-plan credentials; credential collection/intermediation and prohibited routing remain excluded. [Subscription login guidance](https://support.claude.com/en/articles/13189465-log-in-to-your-claude-account) notes that some third-party usage may be drawn from paid credits. An API route is separately billed. The DCO automatic wrapping use case and zero added cost remain **unverified**; this is not a recommendation to use CLI wrapping as a workaround. No login, private account status, credential or model invocation was performed.
+
+Conditional owner decision only after B1–B5: identify the eligible resource class and permitted purpose privately, verify organization permission if applicable, exact installed version/route and included-usage eligibility, disabled paid fallback/credit behavior, plus enforceable P0 no-tool/no-other-data containment and cancellation. A proposed first smoke test would be at most one harmless synthetic input and one bounded invocation, with explicit stopping and no automatic escalation; it is not authorized by this document. P1 needs separate evidence, P2–P4 remain prohibited. A user-operated manual native CLI workflow could be separately assessed as reduced functionality, but does not establish automatic DCO authorization.
+
 Observed 2026-12-02, offline authorization only. The target is DSH 0.2.2-rc.5, not the later upstream source comparison. The B1–B5 labels below are the accepted architecture gates, not the B0/B1/B2 overhead experiment.
 
 | Gate | Public or observed evidence | Unresolved for live operation |
