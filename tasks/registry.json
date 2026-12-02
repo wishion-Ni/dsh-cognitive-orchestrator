@@ -194,7 +194,7 @@
       "id": "DCO-007",
       "phase": "3 activation gate",
       "title": "Real provider authorization and safety admission",
-      "status": "ready",
+      "status": "in_progress",
       "depends_on": [
         "DCO-006"
       ],
