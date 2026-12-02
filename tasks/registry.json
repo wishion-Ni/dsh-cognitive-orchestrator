@@ -156,7 +156,7 @@
       "id": "DCO-006",
       "phase": "2 host integration",
       "title": "DSH native integration with offline fake provider",
-      "status": "review_ready",
+      "status": "accepted",
       "depends_on": [
         "DCO-005"
       ],
@@ -181,13 +181,20 @@
         "docs/proposals/DCO-006-UPSTREAM_DRAFT.md",
         "docs/decisions/ADR-0006.md"
       ],
-      "review": null
+      "review": {
+        "result": "pass",
+        "reviewer": "Independent ChatGPT review",
+        "reviewed_commit": "6e9c3a78cd991439840e58c3f1169be15ec20ab3",
+        "review_id": 6145662223,
+        "reference": "https://github.com/wishion-Ni/dsh-cognitive-orchestrator/pull/6#pullrequestreview-6145662223",
+        "date": "2026-12-02"
+      }
     },
     {
       "id": "DCO-007",
       "phase": "3 activation gate",
       "title": "Real provider authorization and safety admission",
-      "status": "blocked",
+      "status": "ready",
       "depends_on": [
         "DCO-006"
       ],
