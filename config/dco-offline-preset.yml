@@ -1,0 +1,19 @@
+[
+  {
+    "insert": [
+      {
+        "id": "dco-offline-preset",
+        "name": "cordis:agent-preset",
+        "config": {
+          "id": "dco-test",
+          "name": "DCO synthetic offline",
+          "plugins": [
+            {"id": "safe-workdir", "name": "cordis:safe-workdir", "config": {}},
+            {"id": "safe-skill", "name": "cordis:safe-skill", "config": {}},
+            {"id": "dco-thin", "name": "cordis:dco-thin", "config": {}}
+          ]
+        }
+      }
+    ]
+  }
+]

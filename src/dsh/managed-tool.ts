@@ -1,0 +1,61 @@
+import {SyntheticReleaseAuthority} from './release.ts';
+
+// The launcher alone owns the supplied provider and authority. The registered
+// tool exposes no authority or result-body accessor to model arguments.
+export function createManagedDcoToolPlugin(provider,defineTool,getAuthority) {
+  if(!provider||typeof provider.startManaged!=='function'||typeof defineTool!=='function'||typeof getAuthority!=='function')throw Error('trusted synthetic wiring required');
+  let slot=null,executions=0,finalizations=0;
+  const clear=(entry,fence=true)=>{
+    if(!entry||slot!==entry)return;
+    slot=null;if(entry.timer)clearTimeout(entry.timer);
+    entry.signal.removeEventListener('abort',entry.abort);
+    entry.authority.cancelToken(entry.token);
+    if(fence&&entry.run)entry.run.fence();
+  };
+  const apply=ctx=>{
+    if(typeof ctx.effect==='function')ctx.effect(()=>()=>clear(slot),'dco-managed-release-cleanup');
+    return ctx.tools.register(defineTool({
+      name:'dco_delegate',
+      description:'Delegate one bounded synthetic task.',
+      parameters:{request:{type:'string',required:true,description:'JSON delegation request.'}},
+      output:{schema:{type:'object',additionalProperties:false,properties:{ready:{type:'boolean',required:true}}},render:()=>[]},
+      async execute(args,exec) {
+        executions++;
+        if(!exec.agent?.session||!exec.signal||exec.signal.aborted||typeof exec.token!=='symbol'||slot)throw Error('host session unavailable');
+        const authority=getAuthority(exec.agent);
+        if(!(authority instanceof SyntheticReleaseAuthority))throw Error('host authority unavailable');
+        authority.admit({agent:exec.agent,session:exec.agent.session,token:exec.token,task:'task-synthetic',signal:exec.signal});
+        const entry={authority,agent:exec.agent,session:exec.agent.session,token:exec.token,signal:exec.signal,timer:null,abort:null,run:null};
+        entry.abort=()=>clear(entry);slot=entry;
+        exec.signal.addEventListener('abort',entry.abort,{once:true});
+        entry.timer=setTimeout(()=>clear(entry),30000);entry.timer.unref?.();
+        try {
+          const run=await provider.startManaged({parent:exec.agent,signal:exec.signal,prompt:[{type:'text',text:args.request}]},authority,exec.token);
+          entry.run=run;
+          if(slot!==entry){run.fence();throw Error('release cancelled');}
+          let result;
+          try {
+            result=await run.result;
+            if(exec.signal.aborted||result.stopReason!=='completed'||result.output.length!==1||result.output[0].type!=='text')throw Error('synthetic delegation failed');
+          } finally {await run.dispose();}
+          if(slot!==entry||exec.signal.aborted)throw Error('release cancelled');
+          run.stage(); // No candidate plaintext leaves the provider's trusted closure.
+          return {ready:true};
+        } catch(error) {clear(entry);throw error;}
+      },
+      finalizeContent(exec,result) {
+        finalizations++;
+        const entry=slot;
+        if(!entry||entry.token!==exec.token||entry.agent!==exec.agent||entry.session!==exec.agent?.session)return [{type:'text',text:JSON.stringify({status:'quarantined',accepted:false})}];
+        try {
+          if(result.isError||exec.signal.aborted)throw Error('release unavailable');
+          const publication=entry.authority.publish({agent:exec.agent,session:exec.agent.session,token:exec.token});
+          clear(entry,false);
+          return [{type:'text',text:publication.json}];
+        } catch {clear(entry);return [{type:'text',text:JSON.stringify({status:'quarantined',accepted:false})}];}
+      },
+    }));
+  };
+  apply.inject=['tools'];
+  return {apply,dispose:()=>clear(slot),pending:()=>slot!==null,counts:()=>({executions,finalizations})};
+}

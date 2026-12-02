@@ -54,7 +54,7 @@ export class OfflineController {
     const r=this.#records.findLast(x=>x.logicalId===logicalId);
     if(!r||(integrated&&!r.integrated))throw Error('candidate unavailable');
     this.#authorize(r.req);
-    if(r.generation!==this.#generation||r.manifest.revision!==this.#host.baseline||digest(r.result.text)!==r.manifest.sha256)throw Error('candidate stale or fenced');
+    if(r.fenced||r.generation!==this.#generation||r.manifest.revision!==this.#host.baseline||digest(r.result.text)!==r.manifest.sha256)throw Error('candidate stale or fenced');
     if(r.reviewTarget){const target=this.#candidate(r.reviewTarget.logicalId,true);if(canonical(this.#target(target))!==canonical(r.reviewTarget))throw Error('review target stale');}
     return r;
   }
@@ -192,6 +192,40 @@ export class OfflineController {
     if(!job||!['stopped','unknown_in_flight'].includes(job.phase)||!job.settled||quiescence!=='confirmed'||effects!=='none'||!this.#backend.isQuiescent())throw Error('reconciliation requires uncertain or stopped settled run and confirmed mock quiescence');
     if(job.timer)clearTimeout(job.timer);this.#generation++;this.#current=null;this.#unknownUsage++;
     this.#logical.set(job.identity,{id:job.logicalId,retryable:false,allocated:true});this.#events.push({type:'synthetic_reconciled_usage_unknown',logicalId:job.logicalId,attemptId:job.attemptId});
+  }
+  // Return only readiness; candidate content stays in the controller.
+  checkCandidate(logicalId,attemptId) {
+    const r=this.#candidate(logicalId);
+    if(r.attemptId!==attemptId||!['completed','partial'].includes(r.status))throw Error('candidate attempt or status mismatch');
+    return true;
+  }
+  // Non-content host binding used by the synthetic release boundary.
+  describeCandidate(logicalId,attemptId) {
+    this.checkCandidate(logicalId,attemptId);
+    const r=this.#candidate(logicalId);
+    return Object.freeze({taskId:this.#host.taskId,resourceId:this.#host.resourceId,provider:this.#host.provider,
+      adapterVersion:this.#host.adapterVersion,purpose:this.#host.purpose,audience:this.#host.audience,
+      classification:this.#host.classification,grantId:this.#grant.id,baseline:this.#host.baseline,
+      inputHashes:structuredClone(this.#grant.inputHashes),generation:r.generation});
+  }
+  // Host-side disclosure checks the same immutable inputs, grant, revision and generation as integration.
+  projectCandidate(logicalId,attemptId) {
+    const r=this.#candidate(logicalId);
+    if(r.attemptId!==attemptId||!['completed','partial'].includes(r.status))throw Error('candidate attempt or status mismatch');
+    const candidate={status:r.status,logicalId:r.logicalId,attemptId:r.attemptId,text:r.result.text,remaining:[...r.result.remaining],manifest:structuredClone(r.manifest),accepted:false};
+    if(Buffer.byteLength(JSON.stringify(candidate),'utf8')>8192)throw Error('candidate projection too large');
+    return candidate;
+  }
+  // Byte-exact serialization evidence for a trusted host; this is not a release
+  // receipt or authorization, and does not make downstream sinks safe.
+  projectCandidateEncoded(logicalId,attemptId) {
+    const json=JSON.stringify(this.projectCandidate(logicalId,attemptId));
+    return Object.freeze({json,sha256:digest(json),bytes:Buffer.byteLength(json,'utf8')});
+  }
+  // Fence this exact candidate without advancing the generation of any newer active run.
+  fenceCandidate(logicalId,attemptId) {
+    const r=this.#records.findLast(x=>x.logicalId===logicalId&&x.attemptId===attemptId);
+    if(!r)return false; r.fenced=true; return true;
   }
   integrate(logicalId) {
     const r=this.#candidate(logicalId);if(r.status!=='completed')throw Error('no completed candidate');
