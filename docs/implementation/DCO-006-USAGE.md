@@ -1,6 +1,6 @@
 # DCO-006 offline test usage
 
-## Managed synthetic release path (still blocked)
+## Managed synthetic release path (independent review pending)
 
 `synthetic-launcher.cjs` composes the separate managed tool and guarded scripted adapter in an isolated test Profile. It does not expose root, a provider, an arbitrary Session or a configuration loader to the model. The authority and receipt apply only to the fixture's synthetic Agent, Session, mock resource, fixed configuration, current directory and explicitly allowed processing targets. It is not a production launcher or a real-provider admission mechanism.
 
@@ -15,11 +15,14 @@ node --test tests/core.test.ts tests/network-guard.test.ts tests/remediation.tes
 & ./scripts/run-dsh-offline.ps1 -DshExecutable $DshExe -HostScript tests/dsh-offline/managed-size-host.cjs
 & ./scripts/run-dsh-offline.ps1 -DshExecutable $DshExe -HostScript tests/dsh-offline/managed-old-new.cjs
 & ./scripts/run-dsh-offline.ps1 -DshExecutable $DshExe -HostScript tests/dsh-offline/managed-unmount.cjs
+& ./scripts/run-dsh-offline.ps1 -DshExecutable $DshExe -HostScript tests/dsh-offline/managed-unmount-inflight.cjs
+& ./scripts/run-dsh-offline.ps1 -DshExecutable $DshExe -HostScript tests/dsh-offline/managed-overlap-host.cjs
+& ./scripts/run-dsh-offline.ps1 -DshExecutable $DshExe -HostScript tests/dsh-offline/lifecycle-source.cjs
 & ./scripts/run-dsh-offline.ps1 -DshExecutable $DshExe -HostScript tests/dsh-offline/release-fork-probe.cjs
 python scripts/check_registry.py
 ```
 
-The current nine-file Node suite has 125 passing tests. Managed host, retry and compaction fixtures cover successful and denied synthetic cases; the fork fixture intentionally reproduces the privileged-host negative case. The unmount fixture observed the native finalizer being invoked once; it did not demonstrate a native omitted-finalizer path. That mandatory case remains unverified and DCO-006 remains blocked. See the latest DCO-006 evidence before interpreting these results. Do not use this path with real data or a real Provider.
+The current nine-file Node suite has 128 passing tests. Managed host, retry and compaction fixtures cover successful and denied synthetic cases; the fork fixture intentionally reproduces the privileged-host negative case. Native unmount observed finalization once, not an omitted-finalizer path. The source/lifecycle and deterministic unit cleanup combination is submitted for independent assessment; it is not evidence that fatal interruption has been tested. See the latest DCO-006 evidence before interpreting these results. Do not use this path with real data or a real Provider.
 
 ## Partial bounded-release remediation (blocked)
 

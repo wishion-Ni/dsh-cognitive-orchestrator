@@ -156,7 +156,7 @@
       "id": "DCO-006",
       "phase": "2 host integration",
       "title": "DSH native integration with offline fake provider",
-      "status": "blocked",
+      "status": "review_ready",
       "depends_on": [
         "DCO-005"
       ],

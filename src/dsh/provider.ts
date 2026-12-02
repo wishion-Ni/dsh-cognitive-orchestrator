@@ -36,13 +36,13 @@ export function createDcoProvider(createController) {
       try {pending=controller.submit(proposal);} catch {throw Error('delegation denied');}
       const own=controller.snapshot().events.findLast(e=>e.type==='dispatch_intent');
       const isOwnAttempt=()=>{const state=controller.snapshot();return state.inFlight&&state.events.findLast(e=>e.type==='dispatch_intent')?.attemptId===own?.attemptId;};
-      let settled=false,disposed=false,projectable=null,disposePromise;
+      let settled=false,disposed=false,projectable=null,disposePromise,invalidated=false;
       const onAbort=()=>{if(isOwnAttempt())controller.cancel();if(own)controller.fenceCandidate(own.logicalId,own.attemptId);};
       request.signal.addEventListener('abort',onAbort,{once:true});
       if(request.signal.aborted)onAbort();
       const result=Promise.resolve(pending).then(value=>{
         settled=true;
-        if(request.signal.aborted){onAbort();return {output:[],stopReason:'aborted'};}
+        if(request.signal.aborted||invalidated){onAbort();return {output:[],stopReason:'aborted'};}
         if(value.status==='completed'||value.status==='partial'){
           try {controller.checkCandidate(value.logicalId,value.attemptId);projectable={logicalId:value.logicalId,attemptId:value.attemptId};return {output:[{type:'text',text:JSON.stringify({status:value.status})}],stopReason:'completed'};}
           catch {return {output:[],diagnostic:'Candidate fenced or authorization changed.',stopReason:'error'};}
@@ -62,8 +62,11 @@ export function createDcoProvider(createController) {
           return controller.describeCandidate(projectable.logicalId,projectable.attemptId);
         },
         fenceCandidate() {
-          if(!projectable)return false;
-          return controller.fenceCandidate(projectable.logicalId,projectable.attemptId);
+          invalidated=true;
+          // Cancel only the owned in-flight attempt; fence even before a
+          // projectable result exists. A newer attempt is never cancelled.
+          onAbort();
+          return !!own;
         },
         projectAfterDispose() {
           if(!disposed||!projectable)throw Error('candidate unavailable for publication');

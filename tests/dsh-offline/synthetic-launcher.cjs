@@ -11,6 +11,13 @@ const {SyntheticReleaseAuthority}=require('../../src/dsh/release.ts'),{createGua
 // This launcher is the synthetic TCB. It never returns root, controller,
 // provider, Agent, adapter, Session or arbitrary RPC/config capabilities.
 exports.createSyntheticLauncher=async function(script,scenario='success',options={}) {
+  options=Object.freeze({...options});
+  const allowedOptions=['compaction','retry','disableDco','observeResult','retryAction','resultAction'];
+  if(Object.keys(options).some(k=>!allowedOptions.includes(k))||
+    ['compaction','retry','disableDco','observeResult'].some(k=>options[k]!==undefined&&typeof options[k]!=='boolean')||
+    (options.retryAction!==undefined&&!['revoke','expire','cancel'].includes(options.retryAction))||
+    (options.resultAction!==undefined&&!['revoke-execution','revoke-release','expire','cancel'].includes(options.resultAction)))throw Error('invalid launcher options');
+  const compactionConfig=options.compaction?Object.freeze({auto:false,summarizationProvider:'dco-scripted',summarizationModel:'synthetic',maxTokens:512}):null;
   const root=new Context(),f=fixture(scenario);let controller,authority,agent,handle,closed=false,config='fixed-synthetic-v1',now=10,markStarted,purpose='coordinator',busy=false;
   const mockStarted=new Promise(resolve=>{markStarted=resolve;});
   const calls=[],retryObserved=[],resultObserved=[];let handoffs=0;
@@ -63,12 +70,12 @@ exports.createSyntheticLauncher=async function(script,scenario='success',options
     },{LlmError,retryPolicy});
     const reg=ctx=>ctx.llm.registerAdapter(['dco-scripted'],adapter);reg.inject=['llm'];await root.plugin(reg);
     assert.equal(root.llm.listProviders().length,1);
-    if(options.compaction)await root.plugin(mod('dsh-compaction-basic').default,{auto:false,summarizationProvider:'dco-scripted',summarizationModel:'synthetic',maxTokens:512});
+    if(compactionConfig)await root.plugin(mod('dsh-compaction-basic').default,compactionConfig);
     handle=await root.agents.create({sessionId:'dco-synthetic-session',agentOptions:{provider:'dco-scripted',model:'synthetic'},meta:{cwd:process.cwd()},setup:async(ctx,a)=>{
       await root.agentPresets.mount(ctx,'dco-test');agent=a;owned.bindParent(a);
       const cwd=root.workingDirectory.get(a.session);
       const fileHash=p=>crypto.createHash('sha256').update(fs.readFileSync(p)).digest('hex');
-      const readConfig=()=>JSON.stringify({marker:config,retryPolicy:retryPolicy??null,retryPlugin:!!options.retry,resultObserver:!!options.observeResult,profileHash:fileHash(path.join(profile,'cordis.patch.yml')),
+      const readConfig=()=>JSON.stringify({marker:config,retryPolicy:retryPolicy??null,retryPlugin:!!options.retry,compactionConfig,resultObserver:!!options.observeResult,profileHash:fileHash(path.join(profile,'cordis.patch.yml')),
         skillHash:options.disableDco?null:fileHash(path.join(process.cwd(),'skills/dco/SKILL.md')),
         schemas:root.tools.schemas(a).sort((x,y)=>x.name.localeCompare(y.name)),
         providers:root.llm.listProviders(),forkProvider:root.subagents.getProvider('fork')!==undefined,
@@ -102,7 +109,7 @@ exports.createSyntheticLauncher=async function(script,scenario='success',options
       messages(index){ensure();return structuredClone(calls[index]?.messages??[]);},
       observedResults(){ensure();return structuredClone(resultObserved);},
       toolEvents(){ensure();return structuredClone(agent.session.snapshotEvents().filter(e=>e.type==='tool/result').map(e=>e.data));},
-      async dispose(){if(closed)return;closed=true;managed.dispose();authority.dispose();await handle.dispose();await root.loader.root.update([]);await root.loader.await();await root.fiber.dispose();return {managedCounts:managed.counts(),pending:managed.pending(),receipts:authority.receipts().length};},
+      async dispose(settleMock=false){if(closed)return;closed=true;managed.dispose();authority.dispose();if(settleMock&&controller)controller.resolveMock();await handle.dispose();const snapshot=controller?.snapshot(),events=agent.session.snapshotEvents().filter(e=>e.type==='tool/result').map(e=>e.data);await root.loader.root.update([]);await root.loader.await();await root.fiber.dispose();return {managedCounts:managed.counts(),pending:managed.pending(),receipts:authority.receipts().length,snapshot,events};},
     });
   } catch(error) {await root.fiber.dispose();throw error;}
 };

@@ -95,6 +95,31 @@ test('concurrent request cannot claim release or controller slot',async()=>{
   x.controller().resolveMock();await first;assert.equal(x.controller().snapshot().providerCalls,1);
   assert.equal(JSON.parse(x.tool.finalizeContent(x.exec,{isError:false})[0].text).status,'completed');
 });
+for(const timing of ['before-handle','after-handle'])test('cleanup fences the exact running attempt '+timing,async()=>{
+  const x=setup('manual'),first=x.tool.execute(x.args,x.exec);
+  if(timing==='after-handle')await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(x.controller().snapshot().providerCalls,1);
+  x.managed.dispose();
+  await assert.rejects(first,/cancelled|quiescence/);
+  assert.equal(x.abort.signal.aborted,false);
+  const stopped=x.controller().snapshot();
+  assert.equal(stopped.inFlight,true);assert.equal(stopped.currentPhase,'stopped');assert.equal(stopped.reservations,1);
+  assert.throws(()=>x.controller().integrate('logical-1'));
+  assert.throws(()=>x.controller().handoff('logical-1','missing'));
+  assert.throws(()=>x.controller().acceptByHost('logical-1','revision-1'));
+  const abortB=new AbortController(),execB={agent:x.agent,signal:abortB.signal,token:Symbol('B')};
+  const argsB={request:JSON.stringify({...x.f.request,objective:'different B'})};
+  await assert.rejects(x.tool.execute(argsB,execB));
+  assert.equal(x.controller().snapshot().providerCalls,1);assert.equal(x.authority.receipts().length,0);
+  x.controller().resolveMock();await new Promise(resolve=>setImmediate(resolve));
+  const settled=x.controller().snapshot();assert.equal(settled.inFlight,false);assert.equal(settled.reservations,0);
+  assert.ok(settled.quarantine.some(q=>q.attemptId==='attempt-1'));assert.throws(()=>x.controller().integrate('logical-1'));
+  const retryB={...execB,token:Symbol('B after settlement')};
+  const second=x.tool.execute(argsB,retryB);x.controller().resolveMock();await second;
+  const out=JSON.parse(x.tool.finalizeContent(retryB,{isError:false})[0].text);
+  assert.equal(out.status,'completed');assert.equal(out.attemptId,'attempt-2');
+  assert.equal(x.authority.receipts().length,1);assert.equal(x.controller().snapshot().providerCalls,2);
+});
 test('directory change and restore during delegation denies before release',async()=>{
   const x=setup('manual'),first=x.tool.execute(x.args,x.exec);x.setCwd('other');x.setCwd('root');x.controller().resolveMock();
   await assert.rejects(first,/invalidated/);assert.equal(x.authority.receipts().length,0);assert.equal(x.managed.pending(),false);

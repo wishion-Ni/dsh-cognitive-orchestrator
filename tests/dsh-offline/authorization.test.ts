@@ -100,6 +100,10 @@ test('execution denies wrong target, expired grant, cancellation and changed con
   x=setup();x.setConfig('other');assert.throws(()=>x.execute(),/context changed/);
   x=setup();x.setCwd('other');x.setCwd('synthetic-root');assert.throws(()=>x.execute(),/execution grant/);
 });
+test('restricted and unknown classifications and nonapproved destinations cannot construct synthetic authority',()=>{
+  for(const classification of ['restricted','unknown','unverified'])assert.throws(()=>setup({classification}),/invalid synthetic host authority/);
+  for(const allowedTargets of [['session-history','result-observer','external'],['session-history','result-observer','coordinator','other-session']])assert.throws(()=>setup({allowedTargets}),/invalid synthetic host authority/);
+});
 test('omitted finalizer expires a bounded pending slot and disposal clears it',async()=>{
   const x=setup({pendingTtlMs:10});x.admit();x.stage();await new Promise(r=>setTimeout(r,30));assert.equal(x.authority.pending(),false);
   assert.throws(()=>x.publish(),/unavailable/);const y=setup();y.admit();y.stage();y.authority.dispose();assert.equal(y.authority.pending(),false);assert.throws(()=>y.publish());

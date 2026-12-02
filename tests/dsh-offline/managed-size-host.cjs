@@ -9,6 +9,7 @@ const script=async function*(options,index){
 async function scenario(bytes){
  const h=await createSyntheticLauncher(script,'manual',{observeResult:true});try{
   const remaining=['界\n"'];const sample={status:'partial',logicalId:'logical-1',attemptId:'attempt-1',text:'',remaining,manifest:manifest('','revision-1','synthetic'),accepted:false};
+  remaining[0]='REMAINING_SENTINEL_'+remaining[0];
   const filler='x'.repeat(bytes-Buffer.byteLength(JSON.stringify(sample),'utf8'));
   const expected={...sample,text:filler,manifest:manifest(filler,'revision-1','synthetic')},expectedJson=JSON.stringify(expected);
   assert.equal(Buffer.byteLength(expectedJson,'utf8'),bytes);
@@ -21,7 +22,9 @@ async function scenario(bytes){
    assert.ok(h.messages(1).some(m=>m.role==='tool'&&m.content?.some(c=>c.text===expectedJson)));
   } else {
    assert.equal(receipts.length,0);assert.ok(!JSON.stringify(observed).includes(filler));assert.ok(!JSON.stringify(events).includes(filler));
-   for(let i=0;i<h.stats().calls;i++)assert.ok(!JSON.stringify(h.messages(i)).includes(filler));
+   assert.equal(h.stats().calls,2);assert.equal(h.stats().mockCalls,1);
+   assert.ok(!JSON.stringify(observed).includes('REMAINING_SENTINEL_'));assert.ok(!JSON.stringify(events).includes('REMAINING_SENTINEL_'));
+   for(let i=0;i<h.stats().calls;i++){assert.ok(!JSON.stringify(h.messages(i)).includes(filler));assert.ok(!JSON.stringify(h.messages(i)).includes('REMAINING_SENTINEL_'));}
   }
   console.log(JSON.stringify({bytes,receipts:receipts.length,calls:h.stats().calls,mockCalls:h.stats().mockCalls,observerAndSessionChecked:true,guard:globalThis.__DCO_OFFLINE_GUARD__.blocked}));
  }finally{await h.dispose();}
