@@ -174,7 +174,8 @@
         "docs/decisions/ADR-0005.md",
         "docs/design/DCO-006-CONTROLLED_DISCLOSURE.md",
         "docs/research/DCO-006-UPSTREAM_DISCLOSURE_ASSESSMENT.md",
-        "docs/proposals/DCO-006-UPSTREAM_DRAFT.md"
+        "docs/proposals/DCO-006-UPSTREAM_DRAFT.md",
+        "docs/decisions/ADR-0006.md"
       ],
       "review": null
     },
