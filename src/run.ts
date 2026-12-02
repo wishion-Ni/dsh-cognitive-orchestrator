@@ -199,6 +199,15 @@ export class OfflineController {
     if(r.attemptId!==attemptId||!['completed','partial'].includes(r.status))throw Error('candidate attempt or status mismatch');
     return true;
   }
+  // Non-content host binding used by the synthetic release boundary.
+  describeCandidate(logicalId,attemptId) {
+    this.checkCandidate(logicalId,attemptId);
+    const r=this.#candidate(logicalId);
+    return Object.freeze({taskId:this.#host.taskId,resourceId:this.#host.resourceId,provider:this.#host.provider,
+      adapterVersion:this.#host.adapterVersion,purpose:this.#host.purpose,audience:this.#host.audience,
+      classification:this.#host.classification,grantId:this.#grant.id,baseline:this.#host.baseline,
+      inputHashes:structuredClone(this.#grant.inputHashes),generation:r.generation});
+  }
   // Host-side disclosure checks the same immutable inputs, grant, revision and generation as integration.
   projectCandidate(logicalId,attemptId) {
     const r=this.#candidate(logicalId);

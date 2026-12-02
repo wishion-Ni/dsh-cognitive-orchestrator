@@ -1,10 +1,24 @@
 # DCO-006 offline test usage
 
+## Managed synthetic release path (still blocked)
+
+`synthetic-launcher.cjs` composes the separate managed tool and guarded scripted adapter in an isolated test Profile. It does not expose root, a provider, an arbitrary Session or a configuration loader to the model. The authority and receipt apply only to the fixture's synthetic Agent, Session, mock resource, fixed configuration, current directory and explicitly allowed processing targets. It is not a production launcher or a real-provider admission mechanism.
+
+```powershell
+node --test tests/core.test.ts tests/network-guard.test.ts tests/remediation.test.ts tests/race.test.ts tests/dsh-offline/provider.test.ts tests/dsh-offline/publication.test.ts tests/dsh-offline/release-intermediate.test.ts tests/dsh-offline/authorization.test.ts tests/dsh-offline/managed-tool.test.ts
+& ./scripts/run-dsh-offline.ps1 -DshExecutable $DshExe -HostScript tests/dsh-offline/managed-host.cjs
+& ./scripts/run-dsh-offline.ps1 -DshExecutable $DshExe -HostScript tests/dsh-offline/managed-compaction.cjs
+& ./scripts/run-dsh-offline.ps1 -DshExecutable $DshExe -HostScript tests/dsh-offline/release-fork-probe.cjs
+python scripts/check_registry.py
+```
+
+The current nine-file Node suite has 120 passing tests. The managed host and compaction fixtures cover successful and denied synthetic cases; the fork fixture intentionally reproduces the privileged-host negative case. Native retry integrated with the guarded adapter and additional actual-host interleavings remain unverified. See the latest DCO-006 evidence before interpreting these results. Do not use this path with real data or a real Provider.
+
 ## Partial bounded-release remediation (blocked)
 
 The current regression command includes `release-intermediate.test.ts`: 86 tests were run after the readiness-only change (the previous 85 plus one new regression). The older 82-case command and measurements below are historical. New guarded probes `trust-model-entry.cjs` and `execution-adapter-probe.cjs` are bounded synthetic observations, not proof of the complete release or real-provider gates.
 
-The public native registry Provider now denies direct starts before controller creation. Only the test harness is given the separate host-owned `toolProvider` capability. Its intermediate `result` contains safe status, not the body or remaining work. This is a local wiring convention, not proof that arbitrary plugins cannot acquire a capability. The candidate's complete serialized JSON can now be hashed separately from the original text manifest, but this is **not a release receipt**. The tool still lacks the ADR-0006 host-owned authorized envelope and atomic single-release transition; do not treat it as eligible for ordinary or real-data use.
+The public native registry Provider now denies direct starts before controller creation. Only the test harness is given the separate host-owned `toolProvider` capability. Its intermediate `result` contains safe status, not the body or remaining work. This is a local wiring convention, not proof that arbitrary plugins cannot acquire a capability. The historical standalone complete-JSON hash was not a release receipt. The legacy tool lacks the managed path's host-owned envelope and single-release transition and must not be used for real data.
 
 An actual isolated-host synthetic probe demonstrates that native `sessions.fork` can copy the prior candidate into a child session; this was called by trusted test code with direct access to the host session service, not shown reachable by a model. The test profile currently has no enforced fork exclusion. A supported way to establish the required effective profile boundary and all other envelope paths remains unverified. See the latest evidence. The probe records an unmet gate, not a safety PASS. No host modification or runtime interception is authorized.
 
@@ -35,6 +49,6 @@ python scripts/check_registry.py
 
 The six-file command immediately above is the historical 82-case subset; the current command in the earlier section includes `release-intermediate.test.ts` and has 86 cases. The preset-agent probe deliberately reproduces the remaining post-finalization race in its `post-at-result-*` scenarios: successful completion of that probe means the defect was reproduced, not that publication is safe. It contains only synthetic data.
 
-The model-visible thin tool waits for the mock and returns no candidate text in its canonical value. After disposal it checks readiness without projecting plaintext; the installed DSH `finalizeContent` callback can still return a synthetic candidate or a `quarantined` status. This is not an ADR-0006-authorized release: a host-owned envelope and single-use receipt do not yet exist, and the trusted handle still has plaintext access. The owner binds the exact Agent object once; a different parent cannot start the provider. These checks do not bridge the later async executor-to-session commit gap. No result is independently accepted by this tool. The bounded interface investigation and owner decision are documented in `docs/research/DCO-006-PUBLICATION_BOUNDARY.md`.
+The historical legacy thin tool waits for the mock and returns no candidate text in its canonical value. After disposal it checks readiness without projecting plaintext; its DSH `finalizeContent` callback can still return a synthetic candidate or a `quarantined` status. This legacy path is not an ADR-0006-authorized release: its trusted handle has repeatable plaintext access. The newer managed fixture uses a separate status-only handle and a single-use authority as described above. Neither path bridges the later native async executor-to-session commit gap. No result is independently accepted by either tool.
 
 For request comparison, B0 has no DCO, B1/B2 mount the native subagent only for comparison, T1/T2 mount the thin tool. These are separate isolated runs with one delegate at most. U0/Ufull and retry scenarios inject synthetic usage; missing coverage is unknown. Tool-history updates, heuristic breakdown and replay estimates are not provider cache billing or actual token savings.

@@ -1,6 +1,7 @@
 import {randomUUID} from 'node:crypto';
 import {validateRequest} from '../contracts.ts';
 import {OfflineController} from '../run.ts';
+import {SyntheticReleaseAuthority} from './release.ts';
 
 // The parent object is bound by trusted host code, never by the model.
 export function createDcoProvider(createController) {
@@ -56,6 +57,14 @@ export function createDcoProvider(createController) {
           if(request.signal.aborted){onAbort();throw Error('delegation cancelled before publication');}
           return controller.checkCandidate(projectable.logicalId,projectable.attemptId);
         },
+        bindingAfterDispose() {
+          if(!disposed||!projectable||request.signal.aborted)throw Error('candidate binding unavailable');
+          return controller.describeCandidate(projectable.logicalId,projectable.attemptId);
+        },
+        fenceCandidate() {
+          if(!projectable)return false;
+          return controller.fenceCandidate(projectable.logicalId,projectable.attemptId);
+        },
         projectAfterDispose() {
           if(!disposed||!projectable)throw Error('candidate unavailable for publication');
           if(request.signal.aborted){onAbort();throw Error('delegation cancelled before publication');}
@@ -79,6 +88,22 @@ export function createDcoProvider(createController) {
     inheritsParentContext:false,
     async start(){throw Error('direct provider dispatch denied');},
   });
+  // The managed DSH tool receives a status-only handle with no plaintext
+  // accessor. The older host-private start() remains for offline core fixtures.
+  toolProvider.startManaged=async(request,authority,token)=>{
+    if(!(authority instanceof SyntheticReleaseAuthority)||typeof token!=='symbol')throw Error('managed authority unavailable');
+    const run=await toolProvider.start(request);
+    return Object.freeze({
+      result:run.result,
+      dispose:()=>run.dispose(),
+      fence:()=>run.fenceCandidate(),
+      stage(){
+        run.checkAfterDispose();
+        const json=run.projectAfterDispose(),candidate=JSON.parse(json),binding=run.bindingAfterDispose();
+        return authority.stage({token,logicalId:candidate.logicalId,attemptId:candidate.attemptId,json,binding,validate:()=>run.bindingAfterDispose()});
+      },
+    });
+  };
   return {provider,toolProvider,metrics,bindParent};
 }
 
