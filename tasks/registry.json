@@ -156,7 +156,7 @@
       "id": "DCO-006",
       "phase": "2 host integration",
       "title": "DSH native integration with offline fake provider",
-      "status": "blocked",
+      "status": "in_progress",
       "depends_on": [
         "DCO-005"
       ],
@@ -166,7 +166,11 @@
         "Fixed delegate tool and compact skill; ordinary safe tools retained",
         "Fake bypass and lifecycle tests, offline scripted request assembly and direct-path overhead",
         "Usage mapping, source/coverage, cache/skill behavior and rollback verified or explicit blocker",
-        "Separate isolated-profile authorization; no real provider calls or production changes"
+        "Separate isolated-profile authorization; no real provider calls or production changes",
+        "Accepted ADR-0006: private pre-release candidate including remaining work; no direct/native/alternate early disclosure",
+        "Exact immutable complete JSON <=8192 UTF-8 bytes, full SHA-256 and single synchronous exact-attempt release receipt; pre-release invalidation denies",
+        "Host-owned eligible bounded envelope enforced in actual isolated host; approved history/derived handling only, deny restricted/unknown/excluded paths; independent current authority for later execution",
+        "All original core and adapter regressions and mandatory new ADR-0006/review 6143363431 actual-host release tests verified; preserve strict negative reproduction and all independent control gates; pinned independent implementation review"
       ],
       "evidence": [
         "docs/evidence/DCO-006.md",
