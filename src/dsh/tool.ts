@@ -17,7 +17,7 @@ export function createDcoToolPlugin(provider,defineTool) {
         if(exec.signal.aborted)throw Error('delegation cancelled before publication');
         if(result.stopReason!=='completed')throw Error(result.diagnostic||'delegation did not complete');
         if(result.output.length!==1||result.output[0].type!=='text')throw Error('invalid synthetic result');
-        if(typeof run.projectAfterDispose!=='function')throw Error('publication revalidation unavailable');
+        if(typeof run.checkAfterDispose!=='function'||typeof run.projectAfterDispose!=='function')throw Error('publication revalidation unavailable');
       } finally {
         try {await run.dispose();} catch {
           const status=result?.output?.[0]?.text;
@@ -27,7 +27,7 @@ export function createDcoToolPlugin(provider,defineTool) {
       }
       // Revalidate after disposal, before placing the opaque handle in the
       // executor-owned token slot; no model-visible result text exists yet.
-      run.projectAfterDispose();
+      run.checkAfterDispose();
       pendingPublication.set(exec.token,run);
       return {ready:true};
     },

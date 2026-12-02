@@ -193,6 +193,12 @@ export class OfflineController {
     if(job.timer)clearTimeout(job.timer);this.#generation++;this.#current=null;this.#unknownUsage++;
     this.#logical.set(job.identity,{id:job.logicalId,retryable:false,allocated:true});this.#events.push({type:'synthetic_reconciled_usage_unknown',logicalId:job.logicalId,attemptId:job.attemptId});
   }
+  // Return only readiness; candidate content stays in the controller.
+  checkCandidate(logicalId,attemptId) {
+    const r=this.#candidate(logicalId);
+    if(r.attemptId!==attemptId||!['completed','partial'].includes(r.status))throw Error('candidate attempt or status mismatch');
+    return true;
+  }
   // Host-side disclosure checks the same immutable inputs, grant, revision and generation as integration.
   projectCandidate(logicalId,attemptId) {
     const r=this.#candidate(logicalId);

@@ -24,6 +24,18 @@ test('trusted intermediate contains safe status but neither body nor remaining w
   await run.dispose();
 });
 
+test('readiness before finalization does not project candidate plaintext',async()=>{
+  const f=fixture('manual'),agent={};let controller;
+  const owned=createDcoProvider(()=>controller=new OfflineController(f.options));
+  owned.bindParent(agent);
+  const run=await owned.toolProvider.start({parent:agent,signal:new AbortController().signal,prompt:[{type:'text',text:JSON.stringify(f.request)}]});
+  controller.resolveMock();
+  const intermediate=await run.result;
+  assert.deepEqual(JSON.parse(intermediate.output[0].text),{status:'completed'});
+  await run.dispose();
+  assert.equal(run.checkAfterDispose(),true);
+});
+
 test('trusted full candidate digest binds exact serialized JSON including remaining and manifest',async()=>{
   const f=fixture('manual'),c=new OfflineController(f.options),p=c.submit(f.request);
   c.resolveMock(syntheticResult('partial',{text:'synthetic "answer"',remaining:['finish 界\nwork']}));

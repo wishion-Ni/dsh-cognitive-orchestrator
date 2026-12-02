@@ -43,7 +43,7 @@ export function createDcoProvider(createController) {
         settled=true;
         if(request.signal.aborted){onAbort();return {output:[],stopReason:'aborted'};}
         if(value.status==='completed'||value.status==='partial'){
-          try {controller.projectCandidate(value.logicalId,value.attemptId);projectable={logicalId:value.logicalId,attemptId:value.attemptId};return {output:[{type:'text',text:JSON.stringify({status:value.status})}],stopReason:'completed'};}
+          try {controller.checkCandidate(value.logicalId,value.attemptId);projectable={logicalId:value.logicalId,attemptId:value.attemptId};return {output:[{type:'text',text:JSON.stringify({status:value.status})}],stopReason:'completed'};}
           catch {return {output:[],diagnostic:'Candidate fenced or authorization changed.',stopReason:'error'};}
         }
         if(['cancelled','revoked','timeout'].includes(value.status))return {output:[],stopReason:'aborted'};
@@ -51,6 +51,11 @@ export function createDcoProvider(createController) {
       }).finally(()=>request.signal.removeEventListener('abort',onAbort));
       return {
         id:'dco-mock-'+randomUUID(),result,
+        checkAfterDispose() {
+          if(!disposed||!projectable)throw Error('candidate unavailable for publication');
+          if(request.signal.aborted){onAbort();throw Error('delegation cancelled before publication');}
+          return controller.checkCandidate(projectable.logicalId,projectable.attemptId);
+        },
         projectAfterDispose() {
           if(!disposed||!projectable)throw Error('candidate unavailable for publication');
           if(request.signal.aborted){onAbort();throw Error('delegation cancelled before publication');}
