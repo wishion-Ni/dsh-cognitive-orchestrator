@@ -201,6 +201,12 @@ export class OfflineController {
     if(Buffer.byteLength(JSON.stringify(candidate),'utf8')>8192)throw Error('candidate projection too large');
     return candidate;
   }
+  // Byte-exact serialization evidence for a trusted host; this is not a release
+  // receipt or authorization, and does not make downstream sinks safe.
+  projectCandidateEncoded(logicalId,attemptId) {
+    const json=JSON.stringify(this.projectCandidate(logicalId,attemptId));
+    return Object.freeze({json,sha256:digest(json),bytes:Buffer.byteLength(json,'utf8')});
+  }
   // Fence this exact candidate without advancing the generation of any newer active run.
   fenceCandidate(logicalId,attemptId) {
     const r=this.#records.findLast(x=>x.logicalId===logicalId&&x.attemptId===attemptId);

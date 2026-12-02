@@ -19,7 +19,7 @@ async function gatedTool(change,postChange=()=>{}) {
   const f=fixture(),agent={},abort=new AbortController();let c,release,entered;
   const atDispose=new Promise(r=>{entered=r}),gate=new Promise(r=>{release=r});
   const owned=createDcoProvider(()=>c=new OfflineController(f.options));owned.bindParent(agent);
-  const wrapper={async start(req){let h=await owned.provider.start(req);return {...h,async dispose(){entered();await gate;await h.dispose();}}}};
+  const wrapper={async start(req){let h=await owned.toolProvider.start(req);return {...h,async dispose(){entered();await gate;await h.dispose();}}}};
   let tool;createDcoToolPlugin(wrapper,x=>x)({tools:{register(x){tool=x;}}});
   const exec={agent,signal:abort.signal,token:Symbol('test')}, result=tool.execute({request:JSON.stringify(f.request)},exec);
   await atDispose;change({c,abort,f});release();const receipt=await result;assert.deepEqual(receipt,{ready:true});postChange({c,abort,f});const final=tool.finalizeContent(exec,{isError:false});return {text:final[0].text};

@@ -23,6 +23,12 @@ async function main(){
     const f=fixture(),plugin=createDcoProviderPlugin(()=>new OfflineController(f.options));
     await root.plugin(plugin.apply);
     assert.equal(root.subagents.getProvider('dco'),plugin.provider);
+    const parent={};plugin.bindParent(parent);
+    await assert.rejects(root.subagents.getProvider('dco').start({
+      parent,signal:new AbortController().signal,
+      prompt:[{type:'text',text:JSON.stringify(f.request)}],
+    }),/direct provider dispatch denied/);
+    assert.equal(plugin.metrics.controllers,0);
     const native=mod('dsh-tool-subagent');
     await root.plugin(native,{provider:'dco',toolName:'dco_delegate',maxDepth:'provider-managed',modelSelection:false,modelDiscovery:false});
     assert.ok(root.tools.get('dco_delegate'));

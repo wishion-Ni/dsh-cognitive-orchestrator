@@ -1,5 +1,19 @@
 # DCO-006 offline test usage
 
+## Partial bounded-release remediation (blocked)
+
+The public native registry Provider now denies direct starts before controller creation. Only the test harness is given the separate host-owned `toolProvider` capability. Its intermediate `result` contains safe status, not the body or remaining work. This is a local wiring convention, not proof that arbitrary plugins cannot acquire a capability. The candidate's complete serialized JSON can now be hashed separately from the original text manifest, but this is **not a release receipt**. The tool still lacks the ADR-0006 host-owned authorized envelope and atomic single-release transition; do not treat it as eligible for ordinary or real-data use.
+
+An actual isolated-host synthetic probe demonstrates that native `sessions.fork` can copy the prior candidate into a child session; this was called by trusted test code with direct access to the host session service, not shown reachable by a model. The test profile currently has no enforced fork exclusion. A supported way to establish the required effective profile boundary and all other envelope paths remains unverified. See the latest evidence. The probe records an unmet gate, not a safety PASS. No host modification or runtime interception is authorized.
+
+```powershell
+node --test tests/core.test.ts tests/network-guard.test.ts tests/remediation.test.ts tests/race.test.ts tests/dsh-offline/provider.test.ts tests/dsh-offline/publication.test.ts tests/dsh-offline/release-intermediate.test.ts
+& ./scripts/run-dsh-offline.ps1 -DshExecutable $DshExe -HostScript tests/dsh-offline/release-fork-probe.cjs
+python scripts/check_registry.py
+```
+
+The historical native-subagent B2 fixture now expects direct registry denial and zero Mock calls, instead of an unmediated successful delegation. The earlier native-tool observation remains in the evidence history. Current thin-tool scenarios are synthetic diagnostics, not an ADR-0006 release implementation.
+
 **Blocked; do not deploy or use with a real provider.** The isolated synthetic profile exercises the preferred thin DCO native tool, but a later installed-host publication race remains open. `config/dco-offline-preset.yml` is a test-only Profile patch; it depends on the harness registering the exact `cordis:agent-preset`, `cordis:safe-workdir`, `cordis:safe-skill` and `cordis:dco-thin` builtins. It is not an installable production profile and must not be added to an existing profile.
 
 The harness creates a temporary DSH home, initializes an empty-bundle profile with the installed Profile API, loads the patch through the installed Loader and Preset registry, and starts only the installed DSH components explicitly named by the tests. A scripted adapter is the only LLM registered; the DCO backend is the synthetic DCO-005 Mock. A disposable environment and preloaded guard reject network/process calls before component loading. See `DCO-006-ISOLATION.md`: this is not an OS sandbox or proof of safety for real providers.

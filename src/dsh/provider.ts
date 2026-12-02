@@ -11,7 +11,9 @@ export function createDcoProvider(createController) {
     if(!agent||typeof agent!=='object'||parent)throw Error('exactly one trusted parent required');
     parent=agent;
   }
-  const provider={
+  // Only the explicitly wired thin tool receives this host-owned capability.
+  // Registry callers must not obtain either a dispatch or publication handle.
+  const toolProvider={
     name:'dco',
     capabilities:Object.freeze({agentOptions:false,agentPreset:false,outputSchema:false,depthLimit:false}),
     inheritsParentContext:false,
@@ -41,7 +43,7 @@ export function createDcoProvider(createController) {
         settled=true;
         if(request.signal.aborted){onAbort();return {output:[],stopReason:'aborted'};}
         if(value.status==='completed'||value.status==='partial'){
-          try {const candidate=controller.projectCandidate(value.logicalId,value.attemptId);projectable={logicalId:value.logicalId,attemptId:value.attemptId};return {output:[{type:'text',text:JSON.stringify(candidate)}],stopReason:'completed'};}
+          try {controller.projectCandidate(value.logicalId,value.attemptId);projectable={logicalId:value.logicalId,attemptId:value.attemptId};return {output:[{type:'text',text:JSON.stringify({status:value.status})}],stopReason:'completed'};}
           catch {return {output:[],diagnostic:'Candidate fenced or authorization changed.',stopReason:'error'};}
         }
         if(['cancelled','revoked','timeout'].includes(value.status))return {output:[],stopReason:'aborted'};
@@ -52,7 +54,7 @@ export function createDcoProvider(createController) {
         projectAfterDispose() {
           if(!disposed||!projectable)throw Error('candidate unavailable for publication');
           if(request.signal.aborted){onAbort();throw Error('delegation cancelled before publication');}
-          return JSON.stringify(controller.projectCandidate(projectable.logicalId,projectable.attemptId));
+          return controller.projectCandidateEncoded(projectable.logicalId,projectable.attemptId).json;
         },
         dispose() {
           if(!disposePromise)disposePromise=(async()=>{
@@ -66,7 +68,13 @@ export function createDcoProvider(createController) {
       };
     },
   };
-  return {provider,metrics,bindParent};
+  const provider=Object.freeze({
+    name:toolProvider.name,
+    capabilities:toolProvider.capabilities,
+    inheritsParentContext:false,
+    async start(){throw Error('direct provider dispatch denied');},
+  });
+  return {provider,toolProvider,metrics,bindParent};
 }
 
 export function createDcoProviderPlugin(createController) {
