@@ -1,5 +1,5 @@
 
-import {canonical,digest,strict,str,natural,validateRequest,validateBudget,validateGrant,validateCapability,validateResult,validatePacket,usageTotal,validateReview} from './contracts.ts';
+import {canonical,digest,logicalRequestIdentity,strict,str,natural,validateRequest,validateBudget,validateGrant,validateCapability,validateResult,validatePacket,usageTotal,validateReview} from './contracts.ts';
 import {MockProvider} from './providers/mock.ts';
 import {createRequire} from 'node:module';
 import {manifest,review,handoff} from './evidence.ts';
@@ -58,7 +58,7 @@ export class OfflineController {
     return {hashes,contents,size};
   }
   #identity(req,hashes,reviewTarget=null) {
-    return digest({taskId:this.#host.taskId,baseline:this.#host.baseline,request:req,resourceId:this.#host.resourceId,provider:this.#host.provider,version:this.#host.adapterVersion,grantId:this.#grant.id,inputHashes:hashes,reviewTarget});
+    return logicalRequestIdentity({taskId:this.#host.taskId,baseline:this.#host.baseline,request:req,resourceId:this.#host.resourceId,provider:this.#host.provider,adapterVersion:this.#host.adapterVersion,grantId:this.#grant.id,inputHashes:hashes,reviewTarget});
   }
   #candidate(logicalId,integrated=false) {
     const r=this.#records.findLast(x=>x.logicalId===logicalId);
@@ -226,6 +226,7 @@ export class OfflineController {
     strict(evidence,['quiescence','effects'],'reconciliation');const {quiescence,effects}=evidence;
     const job=this.#current;
     if(!job||!['stopped','unknown_in_flight'].includes(job.phase)||!job.settled||quiescence!=='confirmed'||effects!=='none'||!this.#backend.isQuiescent())throw Error('reconciliation requires uncertain or stopped settled run and confirmed mock quiescence');
+    if(this.#journal&&this.#host.provider==='r7-synthetic-subprocess')this.#journal.assertBinding(job.packet,job.gen);
     if(job.timer)clearTimeout(job.timer);this.#generation++;this.#current=null;this.#unknownUsage++;
     this.#logical.set(job.identity,{id:job.logicalId,retryable:false,allocated:true});this.#events.push({type:'synthetic_reconciled_usage_unknown',logicalId:job.logicalId,attemptId:job.attemptId});
   }

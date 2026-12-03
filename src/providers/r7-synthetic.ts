@@ -21,10 +21,11 @@ export function mapR7Usage(usage:any,observedAt:string) {
 }
 
 // This is a synthetic test-host factory, not a real provider admission API.
-export function createR7SyntheticBackend(mode='normal',beforeLaunch:((info:any)=>void)|null=null) {
+export function createR7SyntheticBackend(mode='normal',beforeLaunch:((info:any)=>void)|null=null,onSpawn:(()=>void)|null=null) {
   if(beforeLaunch!==null&&typeof beforeLaunch!=='function')throw Error('invalid synthetic observer');
+  if(onSpawn!==null&&typeof onSpawn!=='function')throw Error('invalid spawn observer');
   if(!['normal','hang','invalid-utf8','exit-nonzero'].includes(mode))throw Error('unsupported R7 fixture behavior');
-  const adapter=createSyntheticAdapter(mode);let calls=0,active=0,lastUsage:any=null,lastProcess:any=null;
+  const adapter=createSyntheticAdapter(mode);let calls=0,active=0,unclosed=false,lastUsage:any=null,lastProcess:any=null;
   const backend=Object.freeze({
     binding:digest({identity:r7Identity,mode}),
     get invocations(){return calls;},
@@ -41,9 +42,11 @@ export function createR7SyntheticBackend(mode='normal',beforeLaunch:((info:any)=
       try{if(typeof revalidate!=='function')throw Error('missing core revalidation');revalidate();}
       catch{return {sent:false,result:Promise.resolve(null),dispose:()=>false};}
       calls++;active++;
-      const result=adapter({text},{timeoutMs:5000,signal:controller.signal}).then(({process,response})=>{
+      const result=adapter({text},{timeoutMs:5000,signal:controller.signal,...(onSpawn?{onSpawn}:{})}).then(({process,response})=>{
         const {dispatch,complete,exitCode,signal,reason,remote,creationAttempted,spawnObserved,exitObserved,elapsedMs}=process;
         lastProcess={logicalId:packet.logicalId,attemptId:packet.attemptId,dispatch,complete,exitCode,signal,reason,remote,creationAttempted,spawnObserved,exitObserved,elapsedMs};
+        const provenNoStart=dispatch==='not_sent'&&!spawnObserved&&(!creationAttempted||reason==='spawn_error');
+        if(!complete&&!provenNoStart)unclosed=true;
         if(!response)return null;
         lastUsage={logicalId:packet.logicalId,attemptId:packet.attemptId,usage:structuredClone(response.usage)};
         const usage=mapR7Usage(response.usage,new Date().toISOString());
@@ -51,10 +54,10 @@ export function createR7SyntheticBackend(mode='normal',beforeLaunch:((info:any)=
         // semantics; the R6 process evidence continues to say remote state is unknown.
         if(process.remote!=='unknown_in_flight')return null;
         return {status:'completed',text:response.candidate,usage,effects:'none',quiescence:'confirmed',remaining:[],retryable:false};
-      },()=>null).finally(()=>{active--;});
+      }).catch(()=>{unclosed=true;return null;}).finally(()=>{active--;});
       return {sent:true,result,dispose:()=>{controller.abort();return false;}};
     },
-    isQuiescent(){return active===0;}
+    isQuiescent(){return active===0&&!unclosed;}
   });
   issued.add(backend);return backend;
 }

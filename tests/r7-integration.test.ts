@@ -9,7 +9,7 @@ import {fixture} from '../fixtures/synthetic.ts';
 import {DurableOfflineCoordinator} from '../src/durable.ts';
 import {OfflineController} from '../src/run.ts';
 import {createR7SyntheticBackend,r7Identity} from '../src/providers/r7-synthetic.ts';
-import {canonical,digest} from '../src/contracts.ts';
+import {canonical,digest,logicalRequestIdentity} from '../src/contracts.ts';
 import {SyntheticReleaseAuthority} from '../src/dsh/release.ts';
 import {createDcoProvider} from '../src/dsh/provider.ts';
 
@@ -22,6 +22,10 @@ const root=()=>mkdtempSync(join(tmpdir(),'dco-r7-'));
 const clean=(p:string)=>{assert.equal(lstatSync(p).isSymbolicLink(),false);const actual=realpathSync(p),parent=realpathSync(tmpdir());assert.equal(actual.slice(0,parent.length+1).toLowerCase(),(parent+sep).toLowerCase());assert.match(actual.slice(parent.length+1),/^dco-r7-[A-Za-z0-9]+$/);rmSync(actual,{recursive:true,force:true});};
 const open=(p:string,o:any,fault:any=null,verify:any=null,mode='create')=>new DurableOfflineCoordinator(p,o,fault,verify,mode);
 
+test('logical request identity retains the preexisting Mock digest',()=>{
+  const f=fixture(),h=f.options.host,g=f.options.grant;
+  assert.equal(logicalRequestIdentity({taskId:h.taskId,baseline:h.baseline,request:f.request,resourceId:h.resourceId,provider:h.provider,adapterVersion:h.adapterVersion,grantId:g.id,inputHashes:g.inputHashes,reviewTarget:null}),'6b8642e7d3ff6c6c657f6bb96bc4ba8158b7d4650f4930b07d3a2ce8dad0c697');
+});
 test('R7 identity rejects forged backends and forged journals before launch',()=>{
   const f=setup();const forged={...f.options.syntheticBackend};
   assert.throws(()=>new OfflineController({...f.options,syntheticBackend:forged,journal:{begin(){},notSent(){},settle(){},cancel(){}}}));
@@ -45,7 +49,7 @@ test('R7 reentrant prelaunch invalidation is rechecked before process creation',
     const r=await d.submit(f.request),s=d.snapshot();assert.equal(r.status,'pre_dispatch_failure');assert.equal(f.backend.invocations,0);assert.equal(s.items[0].phase,'not_sent');assert.equal(s.reservations,0);d.close();
   }finally{clean(p);}
 });
-for(const field of ['inputDigest','generation'])test('R7 changed durable '+field+' prevents launch and refund',async()=>{
+for(const field of ['inputDigest','generation','identity'])test('R7 changed durable '+field+' prevents launch and refund',async()=>{
   const p=root();try{let original:any,file:string;const f=setup('normal',()=>{
     const db=new DatabaseSync(file),row=db.prepare('SELECT payload FROM ledger WHERE id=1').get() as any,state=JSON.parse(row.payload);
     original=state.items[0][field];state.items[0][field]=field==='generation'?original+1:'0'.repeat(64);
@@ -53,8 +57,40 @@ for(const field of ['inputDigest','generation'])test('R7 changed durable '+field
   });
   const d=open(p,f.options,null,()=>true);file=join(p,'task-'+digest({taskId:f.options.host.taskId}).slice(0,24),'ledger.sqlite');
   const r=await d.submit(f.request),s=d.snapshot();assert.equal(r.status,'unknown_in_flight');assert.equal(f.backend.invocations,0);assert.equal(s.reservations,1);assert.equal(s.items[0].phase,'intent');
+  assert.throws(()=>d.controller().projectCandidate(s.items[0].coreLogicalId,s.items[0].coreAttemptId));
+  if(field==='identity'){
+    const host=f.options.host,grant=f.options.grant,binding={taskId:host.taskId,resourceId:host.resourceId,provider:host.provider,adapterVersion:host.adapterVersion,purpose:host.purpose,audience:host.audience,classification:host.classification,grantId:grant.id,baseline:host.baseline,inputHashes:grant.inputHashes,generation:0};
+    const session={id:'synthetic',snapshotEvents:()=>[]},agent={session},signal=new AbortController(),token=Symbol();
+    const authority=new SyntheticReleaseAuthority({agent,session,task:host.taskId,route:{provider:'dco-scripted',model:'synthetic'},cwd:'synthetic',config:'synthetic',readCwd:()=>'synthetic',readConfig:()=>'synthetic',now:()=>10,releaseExpires:100,executionExpires:100,classification:'synthetic',expectedBinding:binding,allowedTargets:['session-history','result-observer']});
+    authority.admit({agent,session,task:host.taskId,token,signal:signal.signal});authority.claimDispatch({agent,session,token,signal:signal.signal});
+    assert.throws(()=>{const json=d.controller().projectCandidateEncoded(s.items[0].coreLogicalId,s.items[0].coreAttemptId).json;authority.stage({token,logicalId:s.items[0].coreLogicalId,attemptId:s.items[0].coreAttemptId,json,binding,validate:()=>binding});});
+    assert.equal(authority.receipts().length,0);authority.dispose();
+  }
+  assert.throws(()=>d.reconcile({attemptId:s.items[0].attemptId,quiescence:'confirmed',effects:'none',evidence:'fixture'}),/binding changed/);
   const db=new DatabaseSync(file),row=db.prepare('SELECT payload FROM ledger WHERE id=1').get() as any,state=JSON.parse(row.payload);state.items[0][field]=original;const payload=canonical(state);db.prepare('UPDATE ledger SET payload=?,checksum=? WHERE id=1').run(payload,digest(payload));db.close();
   d.reconcile({attemptId:s.items[0].attemptId,quiescence:'confirmed',effects:'none',evidence:'fixture'});d.close();
+  if(field==='identity'){const resumed=open(p,f.options,null,()=>true,'resume');assert.throws(()=>resumed.submit(f.request),/duplicate/);assert.equal(resumed.snapshot().reservations,1);resumed.close();}
+  }finally{clean(p);}
+});
+test('R7 altered identity after dispatch fences settlement and reconciliation',async()=>{
+  const p=root();try{const f=setup('hang'),d=open(p,f.options,null,()=>true),pending=d.submit(f.request),file=join(p,'task-'+digest({taskId:f.options.host.taskId}).slice(0,24),'ledger.sqlite');
+    let db=new DatabaseSync(file),row=db.prepare('SELECT payload FROM ledger WHERE id=1').get() as any,state=JSON.parse(row.payload),original=state.items[0].identity;
+    state.items[0].identity='0'.repeat(64);let payload=canonical(state);db.prepare('UPDATE ledger SET payload=?,checksum=? WHERE id=1').run(payload,digest(payload));db.close();
+    assert.equal((await pending).status,'unknown_in_flight');const s=d.snapshot();assert.equal(f.backend.invocations,1);assert.equal(f.backend.getProcessEvidence().complete,true);assert.equal(s.items[0].phase,'intent');assert.equal(s.reservations,1);
+    assert.throws(()=>d.controller().projectCandidate(s.items[0].coreLogicalId,s.items[0].coreAttemptId));assert.throws(()=>d.reconcile({attemptId:s.items[0].attemptId,quiescence:'confirmed',effects:'none',evidence:'fixture'}),/binding changed/);
+    db=new DatabaseSync(file);row=db.prepare('SELECT payload FROM ledger WHERE id=1').get() as any;state=JSON.parse(row.payload);state.items[0].identity=original;payload=canonical(state);db.prepare('UPDATE ledger SET payload=?,checksum=? WHERE id=1').run(payload,digest(payload));db.close();
+    d.reconcile({attemptId:s.items[0].attemptId,quiescence:'confirmed',effects:'none',evidence:'fixture'});d.close();const resumed=open(p,f.options,null,()=>true,'resume');assert.throws(()=>resumed.submit(f.request),/duplicate/);resumed.close();
+  }finally{clean(p);}
+});
+test('R7 altered identity also rejects cancellation settlement without refund',async()=>{
+  const p=root();try{const f=setup('hang'),d=open(p,f.options,null,()=>true),pending=d.submit(f.request),file=join(p,'task-'+digest({taskId:f.options.host.taskId}).slice(0,24),'ledger.sqlite');
+    let db=new DatabaseSync(file),row=db.prepare('SELECT payload FROM ledger WHERE id=1').get() as any,state=JSON.parse(row.payload),original=state.items[0].identity;
+    state.items[0].identity='0'.repeat(64);let payload=canonical(state);db.prepare('UPDATE ledger SET payload=?,checksum=? WHERE id=1').run(payload,digest(payload));db.close();
+    d.cancel();assert.equal((await pending).status,'cancelled');for(let i=0;i<40&&!f.backend.isQuiescent();i++)await new Promise(r=>setTimeout(r,50));assert.equal(f.backend.isQuiescent(),true);await new Promise(r=>setImmediate(r));
+    const s=d.snapshot();assert.equal(s.items[0].phase,'intent');assert.equal(s.reservations,1);assert.ok(d.controller().snapshot().events.some(e=>e.type==='durable_cancel_failed'));
+    assert.throws(()=>d.reconcile({attemptId:s.items[0].attemptId,quiescence:'confirmed',effects:'none',evidence:'fixture'}),/binding changed/);
+    db=new DatabaseSync(file);row=db.prepare('SELECT payload FROM ledger WHERE id=1').get() as any;state=JSON.parse(row.payload);state.items[0].identity=original;payload=canonical(state);db.prepare('UPDATE ledger SET payload=?,checksum=? WHERE id=1').run(payload,digest(payload));db.close();
+    d.reconcile({attemptId:s.items[0].attemptId,quiescence:'confirmed',effects:'none',evidence:'fixture'});d.close();
   }finally{clean(p);}
 });
 test('R7 actual child follows committed attempt and exact input digest',async()=>{
@@ -97,9 +133,9 @@ test('R7 settled candidate still needs exact managed authority and one receipt',
     assert.throws(()=>core.independentReview(logicalId,{}),/unsupported/);assert.throws(()=>core.acceptByHost(logicalId,'revision-1'),/unsupported/);d.close();
   }finally{clean(p);}
 });
-for(const action of ['cancel','timeout'])test('R7 '+action+' fences late child output and holds reservation',async()=>{
+for(const action of ['cancel','timeout'])test('R7 manual '+action+' fences the candidate and holds reservation',async()=>{
   const p=root();try{const f=setup('hang'),d=open(p,f.options,null,()=>true),pending=d.submit(f.request);d.controller()[action]();assert.equal((await pending).status,action==='cancel'?'cancelled':'timeout');
-    for(let i=0;i<40&&!f.backend.isQuiescent();i++)await new Promise(r=>setTimeout(r,50));assert.equal(f.backend.isQuiescent(),true);await new Promise(r=>setImmediate(r));
+    for(let i=0;i<40&&!f.backend.isQuiescent();i++)await new Promise(r=>setTimeout(r,50));assert.equal(f.backend.isQuiescent(),true);assert.equal(f.backend.getProcessEvidence().complete,true);await new Promise(r=>setImmediate(r));
     const s=d.snapshot();assert.equal(s.reservations,1);assert.throws(()=>d.controller().projectCandidate(s.items[0].coreLogicalId,s.items[0].coreAttemptId));
     assert.throws(()=>d.submit({...f.request,objective:'new'}),/in-flight|unresolved/);d.reconcile({attemptId:s.items[0].attemptId,quiescence:'confirmed',effects:'none',evidence:'fixture'});d.close();
   }finally{clean(p);}

@@ -37,7 +37,7 @@ export function parseSyntheticResponse(processResult:ProcessResult) {
 // The request accepts only task text; synthetic behavior is fixed by trusted test setup.
 export function createSyntheticAdapter(mode:string) {
   const run=syntheticRunner(mode);
-  return async (request:{text:string}, options:{timeoutMs:number;signal?:AbortSignal})=>{
+  return async (request:{text:string}, options:{timeoutMs:number;signal?:AbortSignal;onSpawn?:()=>void})=>{
     if(!request || typeof request!=='object' || Object.keys(request).length!==1 || !Object.hasOwn(request,'text') || typeof request.text!=='string') throw Error('untrusted request shape');
     const process=await run(request.text,options);
     try {return {process,response:parseSyntheticResponse(process)};} catch {return {process,response:null};}

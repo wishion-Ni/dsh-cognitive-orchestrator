@@ -17,10 +17,10 @@ async function run(mode){
  try{
   if(mode==='cancel'){
    const work=h.send('synthetic r7 task');let timer;
-   try{await Promise.race([h.whenR7Started(),new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('synthetic subprocess did not start')),3000);})]);}finally{clearTimeout(timer);}
+   try{await Promise.race([h.whenR7Spawned(),new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('synthetic subprocess spawn was not observed')),3000);})]);}finally{clearTimeout(timer);}
    assert.equal(h.r7BeforeLaunch().phase,'intent');h.cancelAttempt();await work;
    for(let i=0;i<40&&!h.r7Quiescent();i++)await new Promise(r=>setTimeout(r,50));
-   assert.equal(h.r7Quiescent(),true);await new Promise(r=>setImmediate(r));
+   assert.equal(h.r7Quiescent(),true);await new Promise(r=>setImmediate(r));assert.equal(h.r7Process().spawnObserved,true);assert.equal(h.r7Process().complete,true);assert.equal(h.r7Process().reason,'cancelled');
   }else await h.send('synthetic r7 task');
   const stats=h.stats(),snapshot=h.durableSnapshot(),receipts=h.receipts(),input=canonical(fixture().options.inputs);
   assert.equal(stats.mockCalls,0);

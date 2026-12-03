@@ -22,8 +22,9 @@ exports.createSyntheticLauncher=async function(script,scenario='success',options
   const compactionConfig=options.compaction?Object.freeze({auto:false,summarizationProvider:'dco-scripted',summarizationModel:'synthetic',maxTokens:512}):null;
   const durableRoot=path.join(process.env.DSH_HOME,'db-'+crypto.randomUUID().slice(0,8));
   const root=new Context(),f=fixture(scenario);let controller,durable,factoryError=null,authority,agent,handle,closed=false,config='fixed-synthetic-v1',now=10,markStarted,purpose='coordinator',busy=false;
-  let r7Backend=null,r7BeforeLaunch=null,markR7Started;
+  let r7Backend=null,r7BeforeLaunch=null,markR7Started,markR7Spawned;
   const r7Started=new Promise(resolve=>{markR7Started=resolve;});
+  const r7Spawned=new Promise(resolve=>{markR7Spawned=resolve;});
   if(options.r7!==undefined){
     const {createR7SyntheticBackend,r7Identity}=require('../../src/providers/r7-synthetic.ts');
     Object.assign(f.options.host,r7Identity);Object.assign(f.options.grant,r7Identity);
@@ -33,7 +34,7 @@ exports.createSyntheticLauncher=async function(script,scenario='success',options
       const snap=durable.snapshot(),item=snap.items[0];
       assert.equal(item.phase,'intent');assert.equal(snap.reservations,1);assert.equal(item.coreAttemptId,info.attemptId);assert.equal(item.coreLogicalId,info.logicalId);assert.equal(item.inputDigest,info.inputDigest);
       r7BeforeLaunch={phase:item.phase,reservations:snap.reservations,inputDigest:info.inputDigest,attemptId:info.attemptId};markR7Started();
-    });
+    },()=>markR7Spawned());
     f.options.syntheticBackend=r7Backend;
   }
   if(['expiry','expiry_not_sent_fail'].includes(options.durableFault)){let checks=0;f.options.clock=()=>++checks===1?f.now.value:Date.parse('2027-01-01T00:00:00.000Z');}
@@ -120,6 +121,7 @@ exports.createSyntheticLauncher=async function(script,scenario='success',options
       resolveSynthetic(text,remaining=[]){ensure();if(!controller||typeof text!=='string'||text.length>9000||!Array.isArray(remaining))throw Error('invalid synthetic result');controller.resolveMock(syntheticResult(remaining.length?'partial':'completed',{text,remaining}));},
       whenMockStarted(){ensure();return mockStarted;},
       whenR7Started(){ensure();return r7Started;},
+      whenR7Spawned(){ensure();return r7Spawned;},
       r7BeforeLaunch(){ensure();return structuredClone(r7BeforeLaunch);},
       r7Process(){ensure();return r7Backend?.getProcessEvidence()??null;},
       r7Quiescent(){ensure();return r7Backend?.isQuiescent()??true;},

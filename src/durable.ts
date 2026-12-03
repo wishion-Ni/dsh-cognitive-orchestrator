@@ -2,7 +2,7 @@ import {DatabaseSync} from 'node:sqlite';
 import {mkdirSync,lstatSync,realpathSync,existsSync,openSync,writeSync,fsyncSync,closeSync,readFileSync} from 'node:fs';
 import {resolve,join} from 'node:path';
 import {randomUUID} from 'node:crypto';
-import {canonical,digest,validateGrant,validateCapability,validateBudget,validateUsage,usageTotal} from './contracts.ts';
+import {canonical,digest,logicalRequestIdentity,validateGrant,validateCapability,validateBudget,validateUsage,usageTotal} from './contracts.ts';
 import {OfflineController} from './run.ts';
 import {isR7SyntheticBackend,r7Identity,r7Input} from './providers/r7-synthetic.ts';
 
@@ -64,7 +64,7 @@ export class DurableOfflineCoordinator {
       const saved=this.#db.prepare('SELECT payload FROM ledger WHERE id=1').get();
       if(!saved){if(existing)throw Error('missing ledger state');this.#write({version:2,binding:this.#binding,attempts:0,delegations:0,reservations:0,unknownUsage:0,items:[]});}
       const state=this.#read();if(state.items.some(x=>x.phase==='intent'))this.#tx(s=>{for(const x of s.items)if(x.phase==='intent')x.phase='unknown_in_flight';});
-      const journal=Object.freeze({begin:(packet,meta)=>this.#begin(packet,meta),notSent:(p,g)=>this.#notSent(p,g),settle:(p,r)=>this.#settle(p,r),cancel:(p,g)=>this.#cancel(p,g),assertIntent:(p,g)=>this.#assertIntent(p,g)});
+      const journal=Object.freeze({begin:(packet,meta)=>this.#begin(packet,meta),notSent:(p,g)=>this.#notSent(p,g),settle:(p,r)=>this.#settle(p,r),cancel:(p,g)=>this.#cancel(p,g),assertIntent:(p,g)=>this.#assertIntent(p,g),assertBinding:(p,g)=>this.#match(this.#read(),p,g)});
       durableJournals.add(journal);
       this.#controller=new OfflineController({...options,journal});
     }catch(e){try{this.#db?.close();}catch{}try{this.#catalog?.close();}catch{}try{this.#lock.exec('ROLLBACK');}catch{}try{this.#lock.close();}catch{}throw e;}
@@ -83,11 +83,12 @@ export class DurableOfflineCoordinator {
   #write(s){const p=canonical(s);this.#db.prepare('INSERT INTO ledger(id,payload,checksum) VALUES(1,?,?) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload,checksum=excluded.checksum').run(p,digest(p));}
   #tx(fn){this.#open();this.#db.exec('BEGIN IMMEDIATE');try{const s=this.#read(),v=fn(s);this.#write(s);this.#db.exec('COMMIT');return v;}catch(e){try{this.#db.exec('ROLLBACK');}catch{}throw e;}}
   #match(s,p,generation){const x=s.items.find(v=>v.coreProcessId===this.#processId&&v.coreLogicalId===p.logicalId&&v.coreAttemptId===p.attemptId);if(!x)throw Error('exact attempt unavailable');
-    if(this.#r7){validateDurablePacket(p,this.#pin);if(x.generation!==generation||x.inputDigest!==digest(r7Input(p)))throw Error('exact synthetic binding changed');}return x;}
+    if(this.#r7){validateDurablePacket(p,this.#pin);if(x.generation!==generation||x.inputDigest!==digest(r7Input(p))||x.identity!==logicalRequestIdentity(p))throw Error('exact synthetic binding changed');}return x;}
   #assertIntent(p,generation){const x=this.#match(this.#read(),p,generation);if(x.phase!=='intent')throw Error('synthetic intent unavailable');}
   #begin(p,{identity,reserved,isRetry,generation}){
     if(reserved||isRetry||p.request.mode==='review')throw Error('durable review/retry unsupported');if(this.#fault==='begin_fail')throw Error('synthetic journal failure');
     validateDurablePacket(p,this.#pin);
+    if(this.#r7&&identity!==logicalRequestIdentity(p))throw Error('logical identity mismatch');
     const logicalId='logical-'+randomUUID(),attemptId='attempt-'+randomUUID();
     const extra=this.#r7?{generation,inputDigest:digest(r7Input(p))}:{};
     if(this.#r7&&(!Number.isSafeInteger(generation)||generation<0))throw Error('invalid synthetic generation');

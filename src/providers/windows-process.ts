@@ -14,7 +14,7 @@ export type ProcessResult = {dispatch:'not_sent'|'possibly_sent'; complete:boole
 // This narrow factory is a test harness, not a configurable provider launcher.
 export function syntheticRunner(mode: string) {
   if (!modes.has(mode)) throw Error('untrusted synthetic configuration');
-  return async (input:string, options:{timeoutMs:number; signal?:AbortSignal}):Promise<ProcessResult> => {
+  return async (input:string, options:{timeoutMs:number; signal?:AbortSignal; onSpawn?:()=>void}):Promise<ProcessResult> => {
     const started = performance.now();
     const empty = (reason:string):ProcessResult => ({dispatch:'not_sent',complete:false,exitCode:null,signal:null,
       stdout:Buffer.alloc(0),stderr:Buffer.alloc(0),reason,remote:'unknown_in_flight',elapsedMs:performance.now()-started,creationAttempted:false,spawnObserved:false,exitObserved:false});
@@ -55,7 +55,7 @@ export function syntheticRunner(mode: string) {
         child=spawn(process.execPath,[fixture,mode],{shell:false,cwd:realpathSync(fileURLToPath(new URL('../..',import.meta.url))),
           env:{SystemRoot:process.env.SystemRoot ?? 'C:\\Windows',WINDIR:process.env.WINDIR ?? 'C:\\Windows',...(process.versions.electron?{ELECTRON_RUN_AS_NODE:'1'}:{})},windowsHide:true,stdio:['pipe','pipe','pipe']});
       } catch { reason='spawn_exception'; finish(false); return; }
-      child.once('spawn',()=>{spawned=true;});
+      child.once('spawn',()=>{spawned=true;try{options.onSpawn?.();}catch{stop('spawn_observer_error');}});
       child.once('error',(error:NodeJS.ErrnoException)=>{
         if(done)return;
         if (!spawned && error.code === 'ENOENT') dispatch='not_sent';

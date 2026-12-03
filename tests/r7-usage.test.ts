@@ -8,7 +8,7 @@ import {parseUsage} from '../src/providers/claude-code-usage.ts';
 
 let selected:any;
 // Only this test replaces the adapter; actual subprocess behavior is tested separately.
-mock.module(new URL('../src/providers/claude-code.ts',import.meta.url),{namedExports:{createSyntheticAdapter:()=>async()=>({process:{remote:'unknown_in_flight'},response:{candidate:'synthetic',usage:selected}})}});
+mock.module(new URL('../src/providers/claude-code.ts',import.meta.url),{namedExports:{createSyntheticAdapter:()=>async()=>({process:{remote:'unknown_in_flight',dispatch:'possibly_sent',complete:true,exitCode:0,signal:null,reason:'closed',creationAttempted:true,spawnObserved:true,exitObserved:true,elapsedMs:10},response:{candidate:'synthetic',usage:selected}})}});
 const {DurableOfflineCoordinator}=await import('../src/durable.ts');
 const {createR7SyntheticBackend,r7Identity}=await import('../src/providers/r7-synthetic.ts');
 const clean=(p:string)=>{assert.equal(lstatSync(p).isSymbolicLink(),false);const actual=realpathSync(p),parent=realpathSync(tmpdir());assert.equal(actual.slice(0,parent.length+1).toLowerCase(),(parent+sep).toLowerCase());assert.match(actual.slice(parent.length+1),/^dco-r7-usage-[A-Za-z0-9]+$/);rmSync(actual,{recursive:true,force:true});};
