@@ -23,7 +23,12 @@ export function syntheticRunner(mode: string) {
     if (options.signal?.aborted) return empty('cancelled_before_start');
     // Only this built-in Node process and the exact repository fixture are permitted.
     try {
-      if (process.release.name !== 'node' || !/^node(?:\.exe)?$/i.test(basename(process.execPath)) || lstatSync(fixture).isSymbolicLink() ||
+      const nodeHost=process.release.name==='node'&&/^node(?:\.exe)?$/i.test(basename(process.execPath));
+      // The actual DSH test host is Electron running in Node mode. This path is
+      // available only with the existing offline guard's fixed-fixture grant.
+      const dshTestHost=process.release.name==='node'&&!!process.versions.electron&&basename(process.execPath)==='DeepSeek Harness.exe'&&
+        process.env.ELECTRON_RUN_AS_NODE==='1'&&(globalThis as any).__DCO_OFFLINE_GUARD__?.r7SyntheticChild===true;
+      if ((!nodeHost&&!dshTestHost) || lstatSync(fixture).isSymbolicLink() ||
           createHash('sha256').update(readFileSync(fixture,'utf8').replace(/\r\n/g,'\n')).digest('hex') !== fixtureHash) return empty('fixture_identity');
       realpathSync(process.execPath);
     } catch { return empty('fixture_identity'); }
@@ -48,7 +53,7 @@ export function syntheticRunner(mode: string) {
       try {
         // No user-controlled path, argv, cwd, env, permission or shell interpolation.
         child=spawn(process.execPath,[fixture,mode],{shell:false,cwd:realpathSync(fileURLToPath(new URL('../..',import.meta.url))),
-          env:{SystemRoot:process.env.SystemRoot ?? 'C:\\Windows',WINDIR:process.env.WINDIR ?? 'C:\\Windows'},windowsHide:true,stdio:['pipe','pipe','pipe']});
+          env:{SystemRoot:process.env.SystemRoot ?? 'C:\\Windows',WINDIR:process.env.WINDIR ?? 'C:\\Windows',...(process.versions.electron?{ELECTRON_RUN_AS_NODE:'1'}:{})},windowsHide:true,stdio:['pipe','pipe','pipe']});
       } catch { reason='spawn_exception'; finish(false); return; }
       child.once('spawn',()=>{spawned=true;});
       child.once('error',(error:NodeJS.ErrnoException)=>{

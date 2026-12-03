@@ -4,7 +4,11 @@ import {resolve,join} from 'node:path';
 import {randomUUID} from 'node:crypto';
 import {canonical,digest,validateGrant,validateCapability,validateBudget,validateUsage,usageTotal} from './contracts.ts';
 import {OfflineController} from './run.ts';
+import {isR7SyntheticBackend,r7Identity,r7Input} from './providers/r7-synthetic.ts';
 
+const durableJournals=new WeakSet<object>();
+// Read-only membership check; issuance is private to the SQLite coordinator.
+export function isDurableJournal(value:unknown):boolean {return typeof value==='object'&&value!==null&&durableJournals.has(value);}
 // This root is supplied only by the trusted synthetic host, never model input.
 // A changed/replaced root is an operator trust-boundary violation, not recovery.
 export function validateDurablePacket(packet,pin) {
@@ -16,19 +20,22 @@ export function validateDurablePacket(packet,pin) {
   return true;
 }
 export class DurableOfflineCoordinator {
-  #lock;#db;#catalog;#controller;#binding;#pin;#budget;#closed=false;#pending=null;#fault;#verify;#processId=randomUUID();#last=null;
+  #lock;#db;#catalog;#controller;#binding;#pin;#budget;#closed=false;#pending=null;#fault;#verify;#processId=randomUUID();#last=null;#r7=false;
   constructor(directory,options,fault=null,verify=null,mode='resume') {
     if(!['create','resume'].includes(mode))throw Error('explicit create or resume required');
     if(![null,'exit_after_intent','begin_fail','not_sent_fail','settle_fail','cancel_fail','reconcile_fail'].includes(fault))throw Error('invalid synthetic fault');
     if(verify!==null&&typeof verify!=='function')throw Error('invalid trusted verifier');this.#fault=fault;this.#verify=verify;
-    if(!options||options.host?.provider!=='mock'||options.host?.classification!=='synthetic'||options.capability?.mockOnly!==true)throw Error('synthetic mock only');
+    const mock=options?.host?.provider==='mock'&&options?.capability?.mockOnly===true&&!options?.syntheticBackend;
+    this.#r7=options?.host?.provider===r7Identity.provider&&options?.host?.adapterVersion===r7Identity.adapterVersion&&options?.host?.resourceId===r7Identity.resourceId&&
+      options?.grant?.ownerDomain==='synthetic'&&options?.capability?.syntheticProcessOnly===true&&isR7SyntheticBackend(options?.syntheticBackend);
+    if(!options||(!mock&&!this.#r7)||options.host?.classification!=='synthetic')throw Error('synthetic mock only or trusted subprocess required');
     validateGrant(options.grant);validateCapability(options.capability);validateBudget(options.budget);
     this.#pin=structuredClone({taskId:options.host.taskId,resourceId:options.host.resourceId,provider:options.host.provider,adapterVersion:options.host.adapterVersion,grantId:options.grant.id,baseline:options.host.baseline,deadline:options.budget.deadline,grantScopes:options.grant.scopes,capabilityScopes:options.capability.scopes,inputHashes:options.grant.inputHashes});
     const root=resolve(directory);if(mode==='create')mkdirSync(root,{recursive:true});
     if(!existsSync(root)||lstatSync(root).isSymbolicLink()||realpathSync(root)!==root)throw Error('trusted root unavailable or aliased');
     const key=digest({taskId:options.host.taskId}),location='task-'+key.slice(0,24),path=join(root,location),catalogPath=join(root,'catalog.sqlite'),rootMark=join(root,'catalog.initialized');
     for(const file of ['writer.sqlite','catalog.sqlite','catalog.initialized'])try{if(lstatSync(join(root,file)).isSymbolicLink())throw Error('database link denied');}catch(e){if(e.code!=='ENOENT')throw e;}
-    this.#binding=digest({root,host:options.host,grant:options.grant,capability:options.capability,budget:options.budget,inputs:Object.fromEntries(Object.entries(options.inputs).map(([k,v])=>[k,digest(v)]))});
+    this.#binding=digest({root,host:options.host,grant:options.grant,capability:options.capability,budget:options.budget,inputs:Object.fromEntries(Object.entries(options.inputs).map(([k,v])=>[k,digest(v)])),...(this.#r7?{syntheticBackend:options.syntheticBackend.binding}:{})});
     this.#budget=structuredClone(options.budget);this.#lock=new DatabaseSync(join(root,'writer.sqlite'),{timeout:0});
     try {
       this.#lock.exec('PRAGMA journal_mode=DELETE; PRAGMA synchronous=FULL; BEGIN EXCLUSIVE');
@@ -57,7 +64,8 @@ export class DurableOfflineCoordinator {
       const saved=this.#db.prepare('SELECT payload FROM ledger WHERE id=1').get();
       if(!saved){if(existing)throw Error('missing ledger state');this.#write({version:2,binding:this.#binding,attempts:0,delegations:0,reservations:0,unknownUsage:0,items:[]});}
       const state=this.#read();if(state.items.some(x=>x.phase==='intent'))this.#tx(s=>{for(const x of s.items)if(x.phase==='intent')x.phase='unknown_in_flight';});
-      const journal=Object.freeze({begin:(packet,meta)=>this.#begin(packet,meta),notSent:p=>this.#notSent(p),settle:(p,r)=>this.#settle(p,r),cancel:p=>this.#cancel(p)});
+      const journal=Object.freeze({begin:(packet,meta)=>this.#begin(packet,meta),notSent:(p,g)=>this.#notSent(p,g),settle:(p,r)=>this.#settle(p,r),cancel:(p,g)=>this.#cancel(p,g),assertIntent:(p,g)=>this.#assertIntent(p,g)});
+      durableJournals.add(journal);
       this.#controller=new OfflineController({...options,journal});
     }catch(e){try{this.#db?.close();}catch{}try{this.#catalog?.close();}catch{}try{this.#lock.exec('ROLLBACK');}catch{}try{this.#lock.close();}catch{}throw e;}
   }
@@ -66,7 +74,7 @@ export class DurableOfflineCoordinator {
     const row=this.#db.prepare('SELECT payload,checksum FROM ledger WHERE id=1').get();if(!row||digest(row.payload)!==row.checksum)throw Error('corrupt ledger');
     let s;try{s=JSON.parse(row.payload);}catch{throw Error('corrupt ledger');}
     if(canonical(s)!==row.payload||s.version!==2||s.binding!==this.#binding||!Array.isArray(s.items)||Object.keys(s).sort().join(',')!=='attempts,binding,delegations,items,reservations,unknownUsage,version'||!['attempts','delegations','reservations','unknownUsage'].every(k=>Number.isSafeInteger(s[k])&&s[k]>=0))throw Error('invalid ledger or authority binding');
-    const ids=new Set();for(const x of s.items){if(!x||Object.keys(x).sort().join(',')!=='attemptId,coreAttemptId,coreLogicalId,coreProcessId,identity,logicalId,phase,usage,usageTokens'||!/^[-a-f0-9]{36}$/.test(x.coreProcessId)||!/^attempt-[1-9][0-9]*$/.test(x.coreAttemptId)||!/^logical-[1-9][0-9]*$/.test(x.coreLogicalId)||!/^[-a-f0-9]{64}$/.test(x.identity)||!/^logical-[-a-f0-9]{36}$/.test(x.logicalId)||!/^attempt-[-a-f0-9]{36}$/.test(x.attemptId)||!['intent','unknown_in_flight','completed','failed','cancelled','reconciled','not_sent'].includes(x.phase)||ids.has(x.attemptId)||!['unknown','reported','actual'].includes(x.usage)||(x.usage==='unknown'?x.usageTokens!==null:(!Number.isSafeInteger(x.usageTokens)||x.usageTokens<0)))throw Error('invalid ledger record');ids.add(x.attemptId);}
+    const ids=new Set();for(const x of s.items){const keys=this.#r7?'attemptId,coreAttemptId,coreLogicalId,coreProcessId,generation,identity,inputDigest,logicalId,phase,usage,usageTokens':'attemptId,coreAttemptId,coreLogicalId,coreProcessId,identity,logicalId,phase,usage,usageTokens';if(!x||Object.keys(x).sort().join(',')!==keys||(this.#r7&&(!Number.isSafeInteger(x.generation)||x.generation<0||!/^[a-f0-9]{64}$/.test(x.inputDigest)))||!/^[-a-f0-9]{36}$/.test(x.coreProcessId)||!/^attempt-[1-9][0-9]*$/.test(x.coreAttemptId)||!/^logical-[1-9][0-9]*$/.test(x.coreLogicalId)||!/^[-a-f0-9]{64}$/.test(x.identity)||!/^logical-[-a-f0-9]{36}$/.test(x.logicalId)||!/^attempt-[-a-f0-9]{36}$/.test(x.attemptId)||!['intent','unknown_in_flight','completed','failed','cancelled','reconciled','not_sent'].includes(x.phase)||ids.has(x.attemptId)||!['unknown','reported','actual'].includes(x.usage)||(x.usage==='unknown'?x.usageTokens!==null:(!Number.isSafeInteger(x.usageTokens)||x.usageTokens<0)))throw Error('invalid ledger record');ids.add(x.attemptId);}
     const charged=s.items.filter(x=>x.phase!=='not_sent').length;
     const reservations=s.items.filter(x=>x.phase!=='not_sent'&&x.usage==='unknown').length;
     const unknownUsage=s.items.filter(x=>x.usage==='unknown'&&['completed','failed','reconciled'].includes(x.phase)).length;
@@ -74,20 +82,24 @@ export class DurableOfflineCoordinator {
   }
   #write(s){const p=canonical(s);this.#db.prepare('INSERT INTO ledger(id,payload,checksum) VALUES(1,?,?) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload,checksum=excluded.checksum').run(p,digest(p));}
   #tx(fn){this.#open();this.#db.exec('BEGIN IMMEDIATE');try{const s=this.#read(),v=fn(s);this.#write(s);this.#db.exec('COMMIT');return v;}catch(e){try{this.#db.exec('ROLLBACK');}catch{}throw e;}}
-  #match(s,p){const x=s.items.find(v=>v.coreProcessId===this.#processId&&v.coreLogicalId===p.logicalId&&v.coreAttemptId===p.attemptId);if(!x)throw Error('exact attempt unavailable');return x;}
-  #begin(p,{identity,reserved,isRetry}){
+  #match(s,p,generation){const x=s.items.find(v=>v.coreProcessId===this.#processId&&v.coreLogicalId===p.logicalId&&v.coreAttemptId===p.attemptId);if(!x)throw Error('exact attempt unavailable');
+    if(this.#r7){validateDurablePacket(p,this.#pin);if(x.generation!==generation||x.inputDigest!==digest(r7Input(p)))throw Error('exact synthetic binding changed');}return x;}
+  #assertIntent(p,generation){const x=this.#match(this.#read(),p,generation);if(x.phase!=='intent')throw Error('synthetic intent unavailable');}
+  #begin(p,{identity,reserved,isRetry,generation}){
     if(reserved||isRetry||p.request.mode==='review')throw Error('durable review/retry unsupported');if(this.#fault==='begin_fail')throw Error('synthetic journal failure');
     validateDurablePacket(p,this.#pin);
     const logicalId='logical-'+randomUUID(),attemptId='attempt-'+randomUUID();
-    this.#tx(s=>{if(s.items.some(x=>['intent','unknown_in_flight','cancelled'].includes(x.phase)))throw Error('unresolved attempt');if(s.items.some(x=>x.identity===identity))throw Error('duplicate logical request');if(s.attempts>=this.#budget.maxAttempts-this.#budget.reviewReserve||s.delegations>=this.#budget.maxDelegations-this.#budget.reviewReserve)throw Error('budget or review reserve exceeded');s.attempts++;s.delegations++;s.reservations++;s.items.push({logicalId,attemptId,identity,phase:'intent',usage:'unknown',usageTokens:null,coreLogicalId:p.logicalId,coreAttemptId:p.attemptId,coreProcessId:this.#processId});});
+    const extra=this.#r7?{generation,inputDigest:digest(r7Input(p))}:{};
+    if(this.#r7&&(!Number.isSafeInteger(generation)||generation<0))throw Error('invalid synthetic generation');
+    this.#tx(s=>{if(s.items.some(x=>['intent','unknown_in_flight','cancelled'].includes(x.phase)))throw Error('unresolved attempt');if(s.items.some(x=>x.identity===identity))throw Error('duplicate logical request');if(s.attempts>=this.#budget.maxAttempts-this.#budget.reviewReserve||s.delegations>=this.#budget.maxDelegations-this.#budget.reviewReserve)throw Error('budget or review reserve exceeded');s.attempts++;s.delegations++;s.reservations++;s.items.push({logicalId,attemptId,identity,phase:'intent',usage:'unknown',usageTokens:null,coreLogicalId:p.logicalId,coreAttemptId:p.attemptId,coreProcessId:this.#processId,...extra});});
     this.#last={logicalId,attemptId};if(this.#fault==='exit_after_intent')process.exit(73);
   }
-  #notSent(p){if(this.#fault==='not_sent_fail')throw Error('synthetic not-sent journal failure');this.#tx(s=>{const x=this.#match(s,p);if(x.phase!=='intent')throw Error('stale not-sent');x.phase='not_sent';s.attempts--;s.delegations--;s.reservations--;});}
-  #settle(p,{status,usage,fenced}){
+  #notSent(p,generation){if(this.#fault==='not_sent_fail')throw Error('synthetic not-sent journal failure');this.#tx(s=>{const x=this.#match(s,p,generation);if(x.phase!=='intent')throw Error('stale not-sent');x.phase='not_sent';s.attempts--;s.delegations--;s.reservations--;});}
+  #settle(p,{status,usage,fenced,generation}){
     if(this.#fault==='settle_fail')throw Error('synthetic settlement failure');validateUsage(usage);
-    this.#tx(s=>{const x=this.#match(s,p);if(x.phase==='cancelled')return;if(x.phase!=='intent')throw Error('stale settlement');if(fenced){x.phase='unknown_in_flight';return;}const known=['reported','actual'].includes(usage.source)&&usage.coverage==='complete';x.phase=status==='failed'?'failed':'completed';x.usage=known?usage.source:'unknown';x.usageTokens=known?usageTotal(usage):null;if(known)s.reservations--;else s.unknownUsage++;});
+    this.#tx(s=>{const x=this.#match(s,p,generation);if(x.phase==='cancelled')return;if(x.phase!=='intent')throw Error('stale settlement');if(fenced){x.phase='unknown_in_flight';return;}const known=['reported','actual'].includes(usage.source)&&usage.coverage==='complete';x.phase=status==='failed'?'failed':'completed';x.usage=known?usage.source:'unknown';x.usageTokens=known?usageTotal(usage):null;if(known)s.reservations--;else s.unknownUsage++;});
   }
-  #cancel(p){if(this.#fault==='cancel_fail')throw Error('synthetic cancellation journal failure');this.#tx(s=>{const x=this.#match(s,p);if(x.phase!=='intent')throw Error('stale cancellation');x.phase='cancelled';});}
+  #cancel(p,generation){if(this.#fault==='cancel_fail')throw Error('synthetic cancellation journal failure');this.#tx(s=>{const x=this.#match(s,p,generation);if(x.phase!=='intent')throw Error('stale cancellation');x.phase='cancelled';});}
   snapshot(){this.#open();return structuredClone(this.#read());} mockCalls(){this.#open();return this.#controller.snapshot().providerCalls;}
   budget(){this.#open();const s=this.#read();return Object.freeze({attempts:s.attempts,delegations:s.delegations,reservations:s.reservations,unknownUsage:s.unknownUsage,remainingAttempts:this.#budget.maxAttempts-this.#budget.reviewReserve-s.attempts,remainingDelegations:this.#budget.maxDelegations-this.#budget.reviewReserve-s.delegations});}
   // The journal is already attached to this exact controller before it can dispatch.

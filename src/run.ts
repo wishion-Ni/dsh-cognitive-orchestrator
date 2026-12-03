@@ -1,7 +1,9 @@
 
 import {canonical,digest,strict,str,natural,validateRequest,validateBudget,validateGrant,validateCapability,validateResult,validatePacket,usageTotal,validateReview} from './contracts.ts';
 import {MockProvider} from './providers/mock.ts';
+import {createRequire} from 'node:module';
 import {manifest,review,handoff} from './evidence.ts';
+const loadTrusted=createRequire(import.meta.url);
 
 // This class models a trusted synthetic host. Request fields are never authority.
 export class OfflineController {
@@ -9,16 +11,23 @@ export class OfflineController {
   #logical=new Map(); #seq=0; #attemptSeq=0; #reservations=0; #unknownUsage=0; #attempts=0; #delegations=0;
   #events=[]; #quarantine=[]; #records=[]; #accepted=[]; #initialized=true; #reviewAttempts=0; #reviewDelegations=0;
   #reviewGrants=new Map(); #reviewSeq=0; #journal;
-  constructor({grant,capability,budget,host,inputs,clock=()=>Date.now(),scenario='success',resume=false,journal=null}) {
+  constructor({grant,capability,budget,host,inputs,clock=()=>Date.now(),scenario='success',resume=false,journal=null,syntheticBackend=null}) {
     if(resume)throw Error('restart/resume refused: process-bound offline state');
     validateGrant(grant);validateCapability(capability);validateBudget(budget);
     strict(host,['taskId','baseline','resourceId','provider','adapterVersion','purpose','audience','classification','depth','implementer'],'host');
     for(const k of ['taskId','baseline','resourceId','provider','adapterVersion','purpose','audience','classification','implementer'])str(host[k],k);
     natural(host.depth,'depth');
-    if(host.provider!=='mock'||host.adapterVersion!=='mock-v1'||host.classification!=='synthetic'||host.audience!=='synthetic'||capability.mockOnly!==true)throw Error('offline synthetic mock only');
+    const isMock=host.provider==='mock'&&host.adapterVersion==='mock-v1'&&capability.mockOnly===true&&syntheticBackend===null;
+    let isR7=false;
+    if(host.provider==='r7-synthetic-subprocess'){
+      const {isR7SyntheticBackend,r7Identity}=loadTrusted('./providers/r7-synthetic.ts');
+      isR7=host.adapterVersion===r7Identity.adapterVersion&&host.resourceId===r7Identity.resourceId&&capability.syntheticProcessOnly===true&&
+        grant.ownerDomain==='synthetic'&&isR7SyntheticBackend(syntheticBackend)&&loadTrusted('./durable.ts').isDurableJournal(journal);
+    }
+    if((!isMock&&!isR7)||host.classification!=='synthetic'||host.audience!=='synthetic')throw Error('offline synthetic mock only or trusted subprocess required');
     if(!inputs||typeof inputs!=='object'||Array.isArray(inputs))throw Error('invalid inputs');
     if(journal!==null&&(!journal||['begin','notSent','settle','cancel'].some(k=>typeof journal[k]!=='function')))throw Error('invalid synthetic journal');
-    this.#journal=journal;this.#grant=structuredClone(grant);this.#capability=structuredClone(capability);this.#budget=structuredClone(budget);this.#host=structuredClone(host);this.#inputs=structuredClone(inputs);this.#clock=clock;this.#backend=new MockProvider(scenario);
+    this.#journal=journal;this.#grant=structuredClone(grant);this.#capability=structuredClone(capability);this.#budget=structuredClone(budget);this.#host=structuredClone(host);this.#inputs=structuredClone(inputs);this.#clock=clock;this.#backend=isR7?syntheticBackend:new MockProvider(scenario);
   }
   #normalize(request) {
     const req=structuredClone(request);validateRequest(req);
@@ -99,24 +108,24 @@ export class OfflineController {
     if(this.#attempts>=limitAttempts||(needsAllocation&&this.#delegations>=limitLogical))throw Error('budget or review reserve exhausted');
     const logicalId=isRetry?previous.id:'logical-'+(++this.#seq),attemptId='attempt-'+(++this.#attemptSeq);
     const gen=this.#generation;
-    const packet=Object.freeze({taskId:this.#host.taskId,baseline:this.#host.baseline,logicalId,attemptId,resourceId:this.#host.resourceId,provider:'mock',adapterVersion:'mock-v1',grantId:this.#grant.id,inputHashes:Object.freeze({...hashes}),inputContents:Object.freeze({...contents}),reviewTarget:reviewTarget&&Object.freeze(reviewTarget),reviewContent,effectiveScope:Object.freeze([...req.requestedScope]),deadline:this.#budget.deadline,request:req});
+    const packet=Object.freeze({taskId:this.#host.taskId,baseline:this.#host.baseline,logicalId,attemptId,resourceId:this.#host.resourceId,provider:this.#host.provider,adapterVersion:this.#host.adapterVersion,grantId:this.#grant.id,inputHashes:Object.freeze({...hashes}),inputContents:Object.freeze({...contents}),reviewTarget:reviewTarget&&Object.freeze(reviewTarget),reviewContent,effectiveScope:Object.freeze([...req.requestedScope]),deadline:this.#budget.deadline,request:req});
     validatePacket(packet);
     // A trusted synthetic journal receives the exact allocated packet and
-    // commits its reservation before the Mock boundary. No predicted IDs.
-    if(this.#journal)this.#journal.begin(packet,{identity,reserved,isRetry});
+    // commits its reservation before the synthetic boundary. No predicted IDs.
+    if(this.#journal)this.#journal.begin(packet,{identity,reserved,isRetry,generation:gen});
     if(needsAllocation){this.#delegations++;if(reserved)this.#reviewDelegations++;}this.#attempts++;if(reserved)this.#reviewAttempts++;this.#reservations++;
     this.#logical.set(identity,{id:logicalId,retryable:false,allocated:true});
     const job={logicalId,attemptId,identity,gen,packet,req,size,stopped:false,phase:'running',handle:null,settled:false,resolve:null,timer:null};
     this.#current=job;this.#events.push({type:'reserved',logicalId,attemptId,contextBytes:size+(reviewContent===null?0:Buffer.byteLength(reviewContent,'utf8'))});
     const answer=new Promise(resolve=>{job.resolve=resolve;});
-    // Intent is recorded before start crosses the mock boundary.
+    // Intent is recorded before start crosses the synthetic boundary.
     this.#events.push({type:'dispatch_intent',logicalId,attemptId});
     if(this.#journal){
       try{
         const current=this.#authorize(req);
         if(gen!==this.#generation||packet.baseline!==this.#host.baseline||canonical(current.hashes)!==canonical(packet.inputHashes)||canonical(current.contents)!==canonical(packet.inputContents))throw Error('authorization changed after durable intent');
       }catch{
-        try{this.#journal.notSent(packet);}catch{this.#markUnknown(job,'durable_not_sent_settlement_failed');return answer;}
+        try{this.#journal.notSent(packet,gen);}catch{this.#markUnknown(job,'durable_not_sent_settlement_failed');return answer;}
         this.#current=null;this.#attempts--;if(reserved)this.#reviewAttempts--;this.#reservations--;
         if(needsAllocation){this.#delegations--;if(reserved)this.#reviewDelegations--;}
         this.#logical.set(identity,{id:logicalId,retryable:true,allocated:!needsAllocation});
@@ -125,13 +134,18 @@ export class OfflineController {
       }
     }
     let handle;
-    try { handle=this.#backend.start(packet); } catch {
+    try { handle=this.#backend.start(packet,()=>{
+      const current=this.#authorize(req);
+      if(this.#current!==job||job.phase!=='running'||gen!==this.#generation||packet.baseline!==this.#host.baseline||
+        canonical(current.hashes)!==canonical(packet.inputHashes)||canonical(current.contents)!==canonical(packet.inputContents))throw Error('authorization changed before synthetic launch');
+      if(this.#host.provider==='r7-synthetic-subprocess')this.#journal.assertIntent(packet,gen);
+    }); } catch {
       if(reviewGrant)reviewGrant.used=true;
       this.#markUnknown(job,'ambiguous_start_exception');return answer;
     }
     job.handle=handle;
     if(handle&&handle.sent===false) {
-      if(this.#journal)try{this.#journal.notSent(packet);}catch{this.#markUnknown(job,'durable_not_sent_settlement_failed');return answer;}
+      if(this.#journal)try{this.#journal.notSent(packet,gen);}catch{this.#markUnknown(job,'durable_not_sent_settlement_failed');return answer;}
       this.#current=null;this.#attempts--;if(reserved)this.#reviewAttempts--;this.#reservations--;
       if(needsAllocation){this.#delegations--;if(reserved)this.#reviewDelegations--;}
       this.#logical.set(identity,{id:logicalId,retryable:true,allocated:!needsAllocation});
@@ -178,7 +192,7 @@ export class OfflineController {
     const usageUncertain=!['reported','actual'].includes(result.usage.source)||result.usage.coverage!=='complete'||usageTotal(result.usage)===null;
     let valid=true;try {this.#authorize(job.req);if(job.packet.reviewTarget){const target=this.#candidate(job.packet.reviewTarget.logicalId,true);if(canonical(this.#target(target))!==canonical(job.packet.reviewTarget))throw Error('review target stale');}} catch {valid=false;}
     const fenced=job.stopped||job.gen!==this.#generation||!valid||job.packet.baseline!==this.#host.baseline;
-    if(this.#journal)try{this.#journal.settle(job.packet,{status:result.status,usage:result.usage,fenced});}catch{this.#markUnknown(job,'durable_settlement_failed');return;}
+    if(this.#journal)try{this.#journal.settle(job.packet,{status:result.status,usage:result.usage,fenced,generation:job.gen});}catch{this.#markUnknown(job,'durable_settlement_failed');return;}
     if(usageUncertain)this.#unknownUsage++;else this.#reservations--;
     this.#current=null;
     if(fenced) {
@@ -186,7 +200,7 @@ export class OfflineController {
       this.#events.push({type:'quarantined',logicalId:job.logicalId,attemptId:job.attemptId});
       this.#settle(job,{status:'quarantined',logicalId:job.logicalId,attemptId:job.attemptId});return;
     }
-    const m=manifest(result.text,job.packet.baseline,this.#host.classification);
+    const m=manifest(result.text,job.packet.baseline,this.#host.classification,this.#host.provider);
     const record={logicalId:job.logicalId,attemptId:job.attemptId,status:result.status,result,manifest:m,criteria:[...job.req.acceptanceCriteria],req:structuredClone(job.req),generation:job.gen,reviewTarget:job.packet.reviewTarget,integrated:false};
     this.#records.push(record);this.#logical.set(job.identity,{id:job.logicalId,retryable:result.status==='failed'&&result.retryable,allocated:true});
     this.#events.push({type:result.status,logicalId:job.logicalId,attemptId:job.attemptId,usageTotal:usageTotal(result.usage)});
@@ -196,7 +210,7 @@ export class OfflineController {
     if(!['cancelled','timeout','revoked'].includes(reason))throw Error('invalid stop reason');
     const job=this.#current;if(!job){this.#generation++;this.#events.push({type:reason});return false;}
     if(job.phase!=='running')return false;
-    if(this.#journal)try{this.#journal.cancel(job.packet);}catch{this.#events.push({type:'durable_cancel_failed',logicalId:job.logicalId,attemptId:job.attemptId});}
+    if(this.#journal)try{this.#journal.cancel(job.packet,job.gen);}catch{this.#events.push({type:'durable_cancel_failed',logicalId:job.logicalId,attemptId:job.attemptId});}
     this.#generation++;job.stopped=true;job.phase='stopped';if(job.handle)job.handle.dispose();if(job.timer)clearTimeout(job.timer);
     this.#events.push({type:reason,logicalId:job.logicalId,attemptId:job.attemptId});
     this.#settle(job,{status:reason,logicalId:job.logicalId,attemptId:job.attemptId});return true;
@@ -216,6 +230,7 @@ export class OfflineController {
     this.#logical.set(job.identity,{id:job.logicalId,retryable:false,allocated:true});this.#events.push({type:'synthetic_reconciled_usage_unknown',logicalId:job.logicalId,attemptId:job.attemptId});
   }
   // Return only readiness; candidate content stays in the controller.
+  syntheticProviderKind() {return this.#host.provider;}
   checkCandidate(logicalId,attemptId) {
     const r=this.#candidate(logicalId);
     if(r.attemptId!==attemptId||!['completed','partial'].includes(r.status))throw Error('candidate attempt or status mismatch');
