@@ -5,7 +5,7 @@ import {createSyntheticAdapter,parseSyntheticResponse} from '../src/providers/cl
 import {syntheticRunner,limits,type ProcessResult} from '../src/providers/windows-process.ts';
 
 const success=(stdout:string|Buffer,changes:Partial<ProcessResult>={}):ProcessResult=>({dispatch:'possibly_sent',complete:true,exitCode:0,signal:null,stdout:Buffer.from(stdout),stderr:Buffer.alloc(0),reason:'closed',remote:'unknown_in_flight',elapsedMs:10,creationAttempted:true,spawnObserved:true,exitObserved:true,...changes});
-const payload=(more:Record<string,unknown>={})=>JSON.stringify({type:'result',subtype:'success',is_error:false,terminal_reason:'end_turn',result:'answer',num_turns:1,...more});
+const payload=(more:Record<string,unknown>={})=>JSON.stringify({type:'result',subtype:'success',is_error:false,stop_reason:'end_turn',terminal_reason:'completed',result:'answer',num_turns:1,...more});
 const run=(mode:string,text='test',options:{timeoutMs:number;signal?:AbortSignal}={timeoutMs:5000})=>createSyntheticAdapter(mode)({text},options);
 
 test('T1 actual process success, complete close and separate release authority',async()=>{
@@ -24,13 +24,23 @@ test('T3 input is stdin data and cannot change trusted launch fields',async()=>{
 });
 test('T4 nonzero, missing exit and unknown status cannot yield candidate',async()=>{
   const r=await run('exit-nonzero');assert.equal(r.process.exitCode,7);assert.equal(r.response,null);
-  for(const changed of [{exitCode:null},{complete:false},{exitObserved:false},{exitCode:7}])assert.throws(()=>parseSyntheticResponse(success(payload(),changed)));
+  for(const changed of [{exitCode:null},{complete:false},{exitObserved:false},{exitCode:7},{dispatch:'not_sent' as const}])assert.throws(()=>parseSyntheticResponse(success(payload(),changed)));
 });
 test('T5 malformed and multiple JSON documents and duplicate escaped keys fail',()=>{
   for(const text of ['{','{}{}','not-json',payload()+' '+payload(),'{"type":"result","t\\u0079pe":"result"}', '{"x":{"a":1,"a":2}}'])assert.throws(()=>parseSyntheticResponse(success(text)));
 });
+test('F3 duplicate fields reject otherwise valid responses with passing controls',()=>{
+  const control=payload({usage:{input_tokens:1,output_tokens:2}});
+  assert.equal(parseSyntheticResponse(success(control)).candidate,'answer');
+  const variants=[
+    control.replace('"type":"result"','"type":"result","type":"result"'),
+    control.replace('"input_tokens":1','"input_tokens":1,"input_tokens":1'),
+    control.replace('"type":"result"','"type":"result","t\\u0079pe":"result"')
+  ];
+  for(const duplicate of variants){assert.notEqual(duplicate,control);assert.throws(()=>parseSyntheticResponse(success(duplicate)),/duplicate key/);}
+});
 test('T5 invalid types and contradictory semantics fail',()=>{
-  for(const change of [{is_error:true},{type:'error'},{subtype:'error'},{terminal_reason:'unknown'},{num_turns:0},{num_turns:'1'},{result:1},{extra:true}]) assert.throws(()=>parseSyntheticResponse(success(payload(change))));
+  for(const change of [{is_error:true},{type:'error'},{subtype:'error'},{stop_reason:'completed'},{terminal_reason:'end_turn'},{stop_reason:'unknown'},{terminal_reason:'unknown'},{stop_reason:undefined},{terminal_reason:undefined},{stop_reason:null},{terminal_reason:null},{num_turns:0},{num_turns:'1'},{result:1},{extra:true}]) assert.throws(()=>parseSyntheticResponse(success(payload(change))));
 });
 test('T6 stderr is isolated and does not contaminate JSON',async()=>{const r=await run('stderr');assert.equal(r.response?.candidate,'test');assert.equal(r.process.stderr.toString(),'synthetic diagnostic');});
 test('T6 input and each stream have independent bounds',async()=>{

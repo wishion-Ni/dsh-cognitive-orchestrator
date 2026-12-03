@@ -6,7 +6,7 @@ process.stdin.on('data', chunk => parts.push(chunk));
 process.stdin.on('end', () => {
   const input = Buffer.concat(parts).toString('utf8');
   const result = mode === 'boundary' ? JSON.stringify({input,argv:process.argv.slice(1),cwd:process.cwd(),env:Object.keys(process.env).sort()}) : input;
-  const body = JSON.stringify({type:'result',subtype:'success',is_error:false,terminal_reason:'end_turn',result,num_turns:1,
+  const body = JSON.stringify({type:'result',subtype:'success',is_error:false,stop_reason:'end_turn',terminal_reason:'completed',result,num_turns:1,
     usage:{input_tokens:3,cache_creation_input_tokens:2,cache_read_input_tokens:1,output_tokens:4,reasoning_tokens:1},duration_ms:12,duration_api_ms:8});
   if (mode === 'hang') { setTimeout(() => process.stdout.write(body), 1000); return; }
   if (mode === 'overflow-out') { process.stdout.write('x'.repeat(65537)); return; }

@@ -5,7 +5,7 @@ import {fileURLToPath} from 'node:url';
 import {basename} from 'node:path';
 
 const fixture = fileURLToPath(new URL('../../tests/fixtures/claude-synthetic.cjs', import.meta.url));
-const fixtureHash = '0793943c69672cb000696883705e33d9ab6ea5bda9b8796057d92ebcd103fabb';
+const fixtureHash = '9c0eee0d9097f72f1074301dc597b3f3f15281bbac82facaa085a0d32988355b';
 const modes = new Set(['normal','boundary','split','stderr','invalid-utf8','exit-nonzero','overflow-out','overflow-err','hang']);
 export const limits = Object.freeze({input: 8192, stdout: 65536, stderr: 16384});
 export type ProcessResult = {dispatch:'not_sent'|'possibly_sent'; complete:boolean; exitCode:number|null; signal:string|null;
@@ -57,7 +57,11 @@ export function syntheticRunner(mode: string) {
         if(reason==='closed') {reason='spawn_error';fallback=setTimeout(()=>finish(false),1000);}
       });
       child.once('exit',(code,sig)=>{exited=true;exitCode=code;signal=sig;});
-      child.once('close',(code,sig)=>{ if (!exited) {exitCode=code;signal=sig;} finish(true); });
+      child.once('close',(code,sig)=>{
+        if (!exited) {exitCode=code;signal=sig;}
+        else if ((code!==exitCode || sig!==signal) && reason==='closed') reason='status_mismatch';
+        finish(true);
+      });
       const collect=(which:'out'|'err',chunk:Buffer)=>{
         if(done || reason !== 'closed')return;
         if(which==='out'){outSize+=chunk.length;if(outSize>limits.stdout){stop('stdout_limit');return;}out.push(chunk);}
