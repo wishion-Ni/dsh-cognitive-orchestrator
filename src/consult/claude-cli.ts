@@ -1,7 +1,7 @@
 import {spawn} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import {lstatSync,readFileSync,realpathSync,openSync,readSync,closeSync} from 'node:fs';
-import {basename} from 'node:path';
+import {basename,resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {captureConsultProcess} from './capture.ts';
 import {p0Argv,p0Input,P0_LIMITS} from './p0-manifest.ts';
@@ -11,8 +11,23 @@ import type {ConsultLedger} from './ledger.ts';
 // either public entry point. Official plans are capabilities held exclusively
 // by the host; fixture identity never creates an official capability.
 type OfficialPlan={executable:string;model:string;cwd:string;env:NodeJS.ProcessEnv;signal?:AbortSignal;
-  ledger:ConsultLedger;binding:any;revalidate:()=>void};
+  ledger:ConsultLedger;binding:any;attemptId:string;revalidate:()=>void};
 const officialPlans=new WeakMap<object,OfficialPlan>();
+type RealLedgerPlan={root:string;rootBinding:string;binding:any;attemptId:string;revalidate:()=>void};
+const realLedgerPlans=new WeakMap<object,RealLedgerPlan>();
+// This map has no issuer yet. A future private host loader must validate the
+// actual resource, configuration and operator decision before issuing either
+// this ledger capability or the separate one-shot process capability.
+export function realLedgerPolicy(capability:object,root:string){
+  const plan=realLedgerPlans.get(capability);
+  if(!plan||plan.binding?.resource==='inert-resource'||plan.binding?.model==='inert-model'||
+    resolve(root).toLowerCase()!==resolve(plan.root).toLowerCase())throw Error('real ledger denied');
+  return Object.freeze({rootBinding:plan.rootBinding,capacity:1,authorize:(binding:any,action:string,evidence:any)=>{
+    if(!['intent','launch'].includes(action)||JSON.stringify(binding)!==JSON.stringify(plan.binding)||evidence?.attemptId!==plan.attemptId||
+      (action==='intent'&&evidence?.allocation!==1))return false;
+    try{plan.revalidate();return true;}catch{return false;}
+  }});
+}
 const fixture=fileURLToPath(new URL('../../tests/fixtures/claude-synthetic.cjs',import.meta.url));
 const fixtureHash='9c0eee0d9097f72f1074301dc597b3f3f15281bbac82facaa085a0d32988355b';
 const hash=(s:string|Buffer)=>createHash('sha256').update(s).digest('hex');
@@ -71,8 +86,8 @@ export async function runFixtureProcess(input:string,options:FixtureOptions={}){
 
 // The ledger commits before this private dispatcher invokes either creator.
 // A failure after authorization is ambiguous and must remain unresolved.
-async function executeAttempt(ledger:ConsultLedger,binding:any,revalidate:()=>void,create:()=>Promise<any>){
-  revalidate();const attempt=ledger.begin(binding,1);revalidate();
+async function executeAttempt(ledger:ConsultLedger,binding:any,revalidate:()=>void,create:()=>Promise<any>,attemptId?:string){
+  revalidate();const attempt=ledger.begin(binding,1,attemptId);revalidate();
   const permit=ledger.authorizeLaunch(attempt,binding);ledger.consumeLaunch(permit);
   try{return {attempt,capture:await create()};}catch{return {attempt,capture:null};}
 }
@@ -82,7 +97,7 @@ async function executeAttempt(ledger:ConsultLedger,binding:any,revalidate:()=>vo
 export async function executeOfficialAttempt(capability:object){
   const plan=officialPlans.get(capability);if(!plan)throw Error('official launch denied');
   officialPlans.delete(capability);
-  const execution=await executeAttempt(plan.ledger,plan.binding,plan.revalidate,()=>runOfficialProcess(plan));
+  const execution=await executeAttempt(plan.ledger,plan.binding,plan.revalidate,()=>runOfficialProcess(plan),plan.attemptId);
   if(!execution.capture)return Object.freeze({status:'unknown',durability:'unresolved',remote:'unknown',effects:'unknown',usage:'unknown',billing:'unknown'});
   const captured=execution.capture,observed=captured.evidence;
   try{

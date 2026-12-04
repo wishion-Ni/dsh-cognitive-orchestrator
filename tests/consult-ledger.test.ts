@@ -12,7 +12,7 @@ const h=(s:string)=>createHash('sha256').update(s).digest('hex');
 const binding=(taskId:string,extra:any={})=>({taskId,inputDigest:h('input'),artifactDigest:null,resource:'inert-resource',authorityGeneration:1,
   executableDigest:h('fixture'),model:'inert-model',argvDigest:h('argv'),configurationDigest:h('config'),limitsDigest:h('limits'),
   disclosureDigest:h('disclosure'),recipient:'fixture-recipient',baseline:'fixture-baseline',worktree:'fixture-worktree',reviewOf:null,...extra});
-const options=(authorize=(b:any,action:string)=>true)=>({rootBinding:h('fixture-root'),capacity:3,authorize});
+const options=(authorize:(b:any,action:string,evidence?:unknown)=>boolean=()=>true)=>({rootBinding:h('fixture-root'),capacity:3,authorize});
 const success=(resultDigest:string)=>({localClosure:'observed' as const,outcome:'valid' as const,resultDigest,spawnObserved:true,exitObserved:true,closeObserved:true,exitCode:0,signal:null,reason:'closed',parserValid:true,cancelled:false,conflicting:false});
 function withRoot(fn:(root:string)=>void){const root=mkdtempSync(join(tmpdir(),'dco-consult-'));try{fn(root);}finally{
   assert.equal(lstatSync(root).isSymbolicLink(),false);const real=realpathSync(root),base=realpathSync(tmpdir());
@@ -141,5 +141,26 @@ test('successful linked review cannot establish independence or approving conclu
     allowed=false;assert.throws(()=>ledger.accept(id,b,rid),/unavailable/);
     assert.equal(ledger.snapshot().acceptances.length,0);
     assert.equal(ledger.snapshot().events.some((x:any)=>x.type==='independent_acceptance'),false);
+  }finally{ledger.close();}
+}));
+
+test('a host-pinned attempt identifier is exact and cannot be reused',()=>withRoot(root=>{
+  const id='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',seen:any[]=[];
+  const ledger=new ConsultLedger(root,'create',options((_b,action,evidence)=>{if(action==='intent'||action==='launch')seen.push([action,evidence]);return true;}));try{
+    assert.throws(()=>ledger.begin(binding('bad'),1,'not-a-uuid'),/denied/);
+    assert.equal(ledger.begin(binding('first'),1,id),id);
+    const permit=ledger.authorizeLaunch(id,binding('first'));ledger.consumeLaunch(permit);ledger.observe(id,success(h('result')));
+    assert.deepEqual(seen.slice(0,3),[['intent',{attemptId:id,allocation:1}],['launch',{attemptId:id}],['launch',{attemptId:id}]]);
+    assert.throws(()=>ledger.begin(binding('different',{inputDigest:h('different')}),1,id),/duplicate attempt/);
+    assert.equal(ledger.snapshot().attempts.length,1);
+  }finally{ledger.close();}
+}));
+
+test('fixture authority and forged capabilities cannot construct a real ledger',()=>withRoot(root=>{
+  const fake={};
+  assert.throws(()=>new ConsultLedger(root,'create',{...options(),realCapability:fake}),/lifecycle denied/);
+  assert.throws(()=>new ConsultLedger(root,'resume',{...options(),realCapability:fake}),/real ledger denied/);
+  const ledger=new ConsultLedger(root,'create',options());try{
+    assert.throws(()=>ledger.begin(binding('actual',{resource:'real-resource',model:'host-model'}),1),/denied/);
   }finally{ledger.close();}
 }));
