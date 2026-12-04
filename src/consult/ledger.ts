@@ -135,11 +135,9 @@ export class ConsultLedger {
       const receipt={attempt:id,resultDigest:a.resultDigest,recipient:binding.recipient};s.releases.push(receipt);s.events.push({attempt:id,type:'release'});return copy(receipt);});
   }
   accept(id:string,binding:Binding,reviewId:string){
-    if(!validBinding(binding)||typeof reviewId!=='string'||this.#check(copy(binding),'accept')!==true)throw Error('acceptance denied');
-    return this.#tx(s=>{const a=s.attempts.find(x=>x.id===id),review=s.attempts.find(x=>x.id===reviewId);
-      if(!a||a.bindingDigest!==digest(binding)||a.outcome!=='valid'||!a.resultDigest||!review||review.phase!=='closed'||review.outcome!=='valid'||
-        review.binding.reviewOf!==a.binding.taskId||review.binding.artifactDigest!==a.resultDigest||s.suspensions.some(x=>applies(x,binding))||s.acceptances.some(x=>x.attempt===id))throw Error('acceptance denied');
-      const record={attempt:id,reviewAttempt:reviewId,resultDigest:a.resultDigest};s.acceptances.push(record);s.events.push({attempt:id,type:'independent_acceptance'});return copy(record);});
+    // A successful linked review is not proof of reviewer independence or an
+    // approving conclusion. No trusted acceptance-decision issuer exists here.
+    void id;void binding;void reviewId;throw Error('independent acceptance unavailable');
   }
   close(){if(this.#closed)return;this.#closed=true;this.#db.close();this.#lock.exec('ROLLBACK');this.#lock.close();}
 }

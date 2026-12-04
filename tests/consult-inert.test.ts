@@ -54,3 +54,46 @@ test('caller-supplied real-resource claims never reach process creation',async()
     assert.equal(calls,0);
   }finally{(childProcess as any).spawn=original;syncBuiltinESMExports();}
 });
+
+test('the pinned fixture is launched only after committed intent and authorization',async()=>{
+  const root=mkdtempSync(join(tmpdir(),'dco-consult-'));const runtime=new InertConsultRuntime(root,'create');
+  const db=new DatabaseSync(join(root,'consult.sqlite'));let launches=0;const original=childProcess.spawn;
+  try{
+    (childProcess as any).spawn=(executable:any,args:any,options:any)=>{
+      launches++;const row=db.prepare('SELECT payload FROM state WHERE id=1').get() as any;const state=JSON.parse(row.payload);
+      assert.deepEqual(state.events.map((x:any)=>x.type),['intent','launch_authorized']);
+      assert.equal(state.attempts[0].phase,'authorized');assert.equal(state.attempts[0].launchConsumed,true);
+      assert.equal(executable,process.execPath);assert.match(args[0],/claude-synthetic\.cjs$/);assert.equal(args[1],'normal');
+      assert.equal(args.length,2);assert.equal(options.shell,false);return (original as any)(executable,args,options);
+    };syncBuiltinESMExports();
+    const result=await runtime.consult({taskId:'ordered',text:'synthetic'});assert.equal(result.status,'usable_inert');assert.equal(launches,1);
+    await assert.rejects(()=>runtime.consult({taskId:'ordered',text:'synthetic'}));assert.equal(launches,1);
+  }finally{
+    (childProcess as any).spawn=original;syncBuiltinESMExports();db.close();runtime.close();
+    const actual=realpathSync(root),parent=realpathSync(tmpdir());assert.equal(actual.slice(0,parent.length+1).toLowerCase(),(parent+sep).toLowerCase());
+    assert.match(actual.slice(parent.length+1),/^dco-consult-[A-Za-z0-9]+$/);rmSync(actual,{recursive:true,force:true});
+  }
+});
+
+test('post-launch journal failure retains the attempt on restart and does not release',async()=>{
+  const root=mkdtempSync(join(tmpdir(),'dco-consult-'));const runtime=new InertConsultRuntime(root,'create');
+  const db=new DatabaseSync(join(root,'consult.sqlite'));let launches=0;const original=childProcess.spawn;
+  try{
+    (childProcess as any).spawn=(...args:any[])=>{
+      launches++;db.exec("CREATE TRIGGER injected BEFORE UPDATE ON state BEGIN SELECT RAISE(ABORT,'injected write failure'); END");
+      return (original as any)(...args);
+    };syncBuiltinESMExports();
+    const result=await runtime.consult({taskId:'write-failure',text:'synthetic'});assert.equal(result.status,'unknown');assert.equal(launches,1);
+    assert.equal('content' in result,false);assert.throws(()=>runtime.release(result.attempt),/unavailable/);
+    const attempt=runtime.snapshot().attempts[0];assert.equal(attempt.phase,'authorized');assert.equal(attempt.allocation,1);
+    db.exec('DROP TRIGGER injected');runtime.close();const resumed=new InertConsultRuntime(root,'resume');
+    try{
+      const persisted=resumed.snapshot().attempts[0];assert.equal(persisted.phase,'unknown');assert.equal(persisted.allocation,1);
+      await assert.rejects(()=>resumed.consult({taskId:'write-failure',text:'synthetic'}));assert.equal(launches,1);
+    }finally{resumed.close();}
+  }finally{
+    (childProcess as any).spawn=original;syncBuiltinESMExports();db.close();runtime.close();
+    const actual=realpathSync(root),parent=realpathSync(tmpdir());assert.equal(actual.slice(0,parent.length+1).toLowerCase(),(parent+sep).toLowerCase());
+    assert.match(actual.slice(parent.length+1),/^dco-consult-[A-Za-z0-9]+$/);rmSync(actual,{recursive:true,force:true});
+  }
+});

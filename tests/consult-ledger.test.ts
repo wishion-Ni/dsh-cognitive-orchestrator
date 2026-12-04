@@ -30,10 +30,10 @@ test('intent, one-shot launch, exact release and retained unknown allocation',()
     const saved=ledger.snapshot().attempts[0];assert.equal(saved.remote,'unknown');assert.equal(saved.usage,'unknown');assert.equal(saved.billing,'unknown');assert.equal(saved.allocation,1);
     assert.deepEqual(saved.processObservation,{spawnObserved:true,exitObserved:true,closeObserved:true,exitCode:0,signal:null,reason:'closed'});
     const review=binding('review',{reviewOf:'task-a',artifactDigest:resultDigest}),reviewId=ledger.begin(review,1);
-    assert.throws(()=>ledger.accept(id,b,reviewId),/denied/);
+    assert.throws(()=>ledger.accept(id,b,reviewId),/unavailable/);
     const reviewTicket=ledger.authorizeLaunch(reviewId,review);ledger.consumeLaunch(reviewTicket);ledger.observe(reviewId,success(h('review result')));
-    assert.deepEqual(ledger.accept(id,b,reviewId),{attempt:id,reviewAttempt:reviewId,resultDigest});
-    assert.equal(ledger.snapshot().acceptances.length,1);assert.throws(()=>ledger.accept(id,b,reviewId),/denied/);
+    assert.throws(()=>ledger.accept(id,b,reviewId),/unavailable/);
+    assert.equal(ledger.snapshot().acceptances.length,0);
   }finally{ledger.close();}
 }));
 
@@ -126,5 +126,20 @@ test('an unobserved close cannot be recorded as local closure',()=>withRoot(root
     const b=binding('one'),id=ledger.begin(b,1),ticket=ledger.authorizeLaunch(id,b);ledger.consumeLaunch(ticket);
     assert.throws(()=>ledger.observe(id,{localClosure:'observed',outcome:'unknown',resultDigest:null,closeObserved:false}),/invalid observation/);
     assert.equal(ledger.snapshot().attempts[0].phase,'authorized');
+  }finally{ledger.close();}
+}));
+
+test('successful linked review cannot establish independence or approving conclusion',()=>withRoot(root=>{
+  let allowed=true;const ledger=new ConsultLedger(root,'create',options((_b,action)=>action!=='accept'||allowed));try{
+    const b=binding('one'),id=ledger.begin(b,1),ticket=ledger.authorizeLaunch(id,b);ledger.consumeLaunch(ticket);
+    const result=h('fixture result');ledger.observe(id,success(result));
+    const review=binding('review',{reviewOf:'one',artifactDigest:result}),rid=ledger.begin(review,1),reviewTicket=ledger.authorizeLaunch(rid,review);
+    ledger.consumeLaunch(reviewTicket);ledger.observe(rid,success(h('review text without approval')));
+    for(const [subject,check,reviewId] of [[id,b,rid],[id,{...b,recipient:'other'},rid],[id,b,'wrong-review']]){
+      assert.throws(()=>ledger.accept(subject as string,check as any,reviewId as string),/unavailable/);
+    }
+    allowed=false;assert.throws(()=>ledger.accept(id,b,rid),/unavailable/);
+    assert.equal(ledger.snapshot().acceptances.length,0);
+    assert.equal(ledger.snapshot().events.some((x:any)=>x.type==='independent_acceptance'),false);
   }finally{ledger.close();}
 }));

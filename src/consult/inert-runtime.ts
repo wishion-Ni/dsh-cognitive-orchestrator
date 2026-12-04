@@ -1,5 +1,5 @@
 import {createHash} from 'node:crypto';
-import {syntheticRunner} from '../providers/windows-process.ts';
+import {executeFixtureAttempt,fixtureBindingData} from './claude-cli.ts';
 import {ConsultLedger} from './ledger.ts';
 import {parseConsultResponse} from './response.ts';
 
@@ -17,21 +17,21 @@ export class InertConsultRuntime {
       typeof request.taskId!=='string'||!request.taskId||typeof request.text!=='string'||!request.text.isWellFormed()||Buffer.byteLength(request.text)>8192||
       ((request.reviewOf===undefined)!==(request.artifactDigest===undefined)))throw Error('invalid task');
     const binding={taskId:request.taskId,inputDigest:h(request.text),artifactDigest:request.artifactDigest??null,resource:'inert-resource',authorityGeneration:1,
-      executableDigest:h('r6-hash-checked-fixture'),model:'inert-model',argvDigest:h('normal'),configurationDigest:h('inert'),limitsDigest:h('8192/65536/16384/5000'),
+      ...fixtureBindingData('normal'),model:'inert-model',
       disclosureDigest:h('inert-host-only'),recipient:'inert-host',baseline:'inert-baseline',worktree:'inert-worktree',reviewOf:request.reviewOf??null};
-    const id=this.#ledger.begin(binding,1);
-    const permit=this.#ledger.authorizeLaunch(id,binding);this.#ledger.consumeLaunch(permit);
+    const execution=await executeFixtureAttempt(this.#ledger,binding,request.text),id=execution.attempt;
     try{
-      const process=await syntheticRunner('normal')(request.text,{timeoutMs:5000});
+      const captured=execution.capture;if(!captured)return Object.freeze({attempt:id,status:'unknown'});
+      const observation=captured.evidence;
       let response:ReturnType<typeof parseConsultResponse>|null=null;
-      if(process.creationAttempted&&process.spawnObserved&&process.exitObserved&&process.complete&&process.exitCode===0&&process.signal===null&&process.reason==='closed'){
-        try{response=parseConsultResponse(process.stdout,65536);}catch{/* Unknown schema cannot become a candidate. */}
+      if(observation.executionExit==='successful'){
+        try{response=parseConsultResponse(captured.inspect().stdout,65536);}catch{/* Unknown schema cannot become a candidate. */}
       }
-      if(!response){this.#ledger.observe(id,{localClosure:process.complete?'observed':'unknown',outcome:'unknown',resultDigest:null,
-        spawnObserved:process.spawnObserved,exitObserved:process.exitObserved,closeObserved:process.complete,exitCode:process.exitCode,signal:process.signal,reason:process.reason});return Object.freeze({attempt:id,status:'unknown'});}
+      if(!response){captured.discard();this.#ledger.observe(id,{localClosure:observation.localClosure,outcome:'unknown',resultDigest:null,
+        spawnObserved:observation.spawnObserved,exitObserved:observation.exitObserved,closeObserved:observation.closeObserved,exitCode:observation.exitCode,signal:observation.signal,reason:observation.reason});return Object.freeze({attempt:id,status:'unknown'});}
       const body=Buffer.from(response.result,'utf8'),resultDigest=h(body);
-      this.#ledger.observe(id,{localClosure:'observed',outcome:'valid',resultDigest,spawnObserved:process.spawnObserved,exitObserved:process.exitObserved,
-        closeObserved:process.complete,exitCode:process.exitCode,signal:process.signal,reason:process.reason,parserValid:true,cancelled:false,conflicting:false});
+      this.#ledger.observe(id,{localClosure:'observed',outcome:'valid',resultDigest,spawnObserved:observation.spawnObserved,exitObserved:observation.exitObserved,
+        closeObserved:observation.closeObserved,exitCode:observation.exitCode,signal:observation.signal,reason:observation.reason,parserValid:true,cancelled:false,conflicting:false});
       this.#pending.set(id,{body,binding});
       return Object.freeze({attempt:id,status:'usable_inert',resultDigest,remote:'unknown',effects:'unknown',usage:'unknown',billing:'unknown'});
     }catch{

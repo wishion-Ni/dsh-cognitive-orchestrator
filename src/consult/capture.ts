@@ -20,7 +20,8 @@ export function captureConsultProcess(child:ChildProcess,options:{stdoutLimit:nu
       const consistent=spawnObserved&&exitObserved&&closeObserved&&validStatus&&exitCode===closeCode&&exitSignal===closeSignal;
       const executionExit=!consistent?'unknown':reason==='closed'&&exitCode===0&&exitSignal===null?'successful':'unsuccessful';
       if(executionExit!=='successful')clear();
-      const evidence=Object.freeze({spawnObserved,exitObserved,closeObserved,localClosure:closeObserved?'observed':'unknown',executionExit,reason,killRequested,
+      const evidence=Object.freeze({spawnObserved,exitObserved,closeObserved,localClosure:closeObserved?'observed':'unknown',executionExit,
+        exitCode:exitObserved?exitCode:'unknown',signal:exitObserved?exitSignal:'unknown',reason,killRequested,
         stdoutBytes:outBytes,stderrBytes:errBytes,remote:'unknown',effects:'unknown',usage:'unknown',billing:'unknown'});
       resolve(Object.freeze({evidence,inspect(){
         if(consumed||executionExit!=='successful'||options.authorize('inspect')!==true)throw Error('private observation denied');
@@ -39,7 +40,7 @@ export function captureConsultProcess(child:ChildProcess,options:{stdoutLimit:nu
     child.once('exit',(code,signal)=>{if(!done){exitObserved=true;exitCode=code;exitSignal=signal;}});
     child.once('close',(code,signal)=>{if(!done){closeObserved=true;finish(code,signal);}});
     child.on('error',()=>stop('process_error'));stdout.on('data',chunk=>collect('stdout',chunk));stderr.on('data',chunk=>collect('stderr',chunk));
-    stdout.on('error',()=>stop('stdout_error'));stderr.on('error',()=>stop('stderr_error'));
+    stdout.on('error',()=>stop('stdout_error'));stderr.on('error',()=>stop('stderr_error'));child.stdin?.on('error',()=>stop('stdin_error'));
     options.signal?.addEventListener('abort',cancel,{once:true});if(options.signal?.aborted)cancel();
   });
 }
