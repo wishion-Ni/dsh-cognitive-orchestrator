@@ -34,5 +34,5 @@ export function p0Input(){
 export function p0Argv(hostSelectedModel:string){
   if(typeof hostSelectedModel!=='string'||! /^[A-Za-z0-9][\-A-Za-z0-9._:]{0,127}$/.test(hostSelectedModel))throw Error('invalid host model');
   return Object.freeze(['--print','--output-format','json','--tools','','--disallowedTools','mcp__*','--strict-mcp-config',
-    '--no-session-persistence','--model',hostSelectedModel]);
+    '--no-session-persistence','--safe-mode','--model',hostSelectedModel]);
 }

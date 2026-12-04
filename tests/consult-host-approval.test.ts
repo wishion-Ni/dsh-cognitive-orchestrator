@@ -30,3 +30,13 @@ test('canonical private records reject duplicate and ambiguous JSON',()=>{
     assert.throws(()=>parseCanonicalPrivateJson(Buffer.from(input)),/denied/);
   assert.throws(()=>parseCanonicalPrivateJson(Buffer.from([0xff,0xff])),/denied/);
 });
+
+test('disabled-credits attestation is distinct and cannot authorize execution',async()=>{
+  const base={...record(),riskDecision:'operator-verified-credits-disabled',ledgerLifecycle:'create',executionApproval:'not-authorized'};
+  const attested=validateOperatorRecord(base,now);assert.equal(attested.riskDecision,'operator-verified-credits-disabled');
+  await assert.rejects(()=>executeOfficialAttempt(attested),/denied/);
+  for(const bad of [{ledgerLifecycle:'resume',executionApproval:'approved'}, {subscriptionRoute:'api-key'},
+    {resourceDigest:'missing'}, {riskEvidenceDigest:'missing'}, {expiresAt:now}, {executionApproval:'approved'}])
+    assert.throws(()=>validateOperatorRecord({...base,...bad},now),/denied/);
+  assert.equal(validateOperatorRecord(record(),now).riskDecision,'operator-accepted');
+});

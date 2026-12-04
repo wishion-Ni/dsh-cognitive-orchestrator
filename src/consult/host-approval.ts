@@ -26,7 +26,9 @@ export function validateOperatorRecord(record:unknown,now:number){
     win32.normalize(r.executablePath)!==r.executablePath||win32.basename(r.executablePath).toLowerCase()!=='claude.exe'||
     /[\x00-\x1f]/.test(r.executablePath)||r.executablePathDigest!==hash(r.executablePath)||
     r.executableDigest!==P0_EXECUTABLE_SHA256||r.inputDigest!==P0_INPUT_SHA256||r.subscriptionRoute!=='subscription'||
-    r.authorityDecision!=='operator-verified'||r.riskDecision!=='operator-accepted'||r.authenticationDecision!=='operator-verified-child-route'||
+    r.authorityDecision!=='operator-verified'||
+    !(r.riskDecision==='operator-accepted'||(r.riskDecision==='operator-verified-credits-disabled'&&r.ledgerLifecycle==='create'&&r.executionApproval==='not-authorized'))||
+    r.authenticationDecision!=='operator-verified-child-route'||
     r.configurationDecision!=='operator-verified'||r.clientStorageDecision!=='operator-verified-private'||
     r.storageDecision!=='operator-verified-private-nonsync'||!['create','resume'].includes(r.ledgerLifecycle)||
     (r.ledgerLifecycle==='create'?r.executionApproval!=='not-authorized':r.executionApproval!=='approved')||
@@ -65,7 +67,8 @@ export function parseCanonicalPrivateJson(bytes:Buffer){
 function readHostOperatorRecord(){
   const root=resolveWindowsHostRoot('inspect').root,record=validateOperatorRecord(readCanonicalFile(root,'approval.json'),Date.now());
   const configuration=readCanonicalFile(root,'configuration.json'),folders=resolveWindowsHostFolders();
-  verifyConfigurationEvidence(configuration,[folders.profile,folders.appData,folders.localAppData,folders.programData,root],record.configurationDigest);
+  verifyConfigurationEvidence(configuration,[folders.profile,folders.appData,folders.localAppData,folders.programData,folders.programFiles,root],record.configurationDigest,
+    {model:record.model,argvDigest:record.argvDigest,coverageDigest:record.configurationCoverageDigest,managedRoot:join(folders.programFiles,'ClaudeCode'),now:Date.now(),approvalIssuedAt:record.issuedAt,requireExternalSources:true});
   const verified=resolveWindowsHostRoot('inspect').root;
   if(verified.toLowerCase()!==root.toLowerCase()||record.privateRootDigest!==hash(root))throw Error('operator record denied');
   return Object.freeze({root,record,configuration,folders});

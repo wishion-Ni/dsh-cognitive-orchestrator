@@ -1,6 +1,6 @@
 import {spawn} from 'node:child_process';
 import {createHash} from 'node:crypto';
-import {lstatSync,readFileSync,realpathSync,openSync,readSync,writeSync,closeSync,readdirSync,watch,existsSync} from 'node:fs';
+import {lstatSync,readFileSync,realpathSync,openSync,readSync,writeSync,closeSync,readdirSync,watch} from 'node:fs';
 import {basename,resolve,join,dirname} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {createInterface} from 'node:readline/promises';
@@ -121,7 +121,12 @@ export function watchHostEvidence(paths:readonly string[],controller:AbortContro
   const watchers:ReturnType<typeof watch>[]=[];
   try{
     for(const path of new Set(paths)){
-      const target=existsSync(path)?path:dirname(path),watcher=watch(target,()=>controller.abort());
+      let target=path;
+      while(true){
+        try{const stat=lstatSync(target);if(stat.isSymbolicLink()||(target!==path&&!stat.isDirectory()))throw Error('evidence watch denied');break;}
+        catch(e){if((e as NodeJS.ErrnoException).code!=='ENOENT')throw e;const parent=dirname(target);if(parent===target)throw Error('evidence watch denied');target=parent;}
+      }
+      const watcher=watch(target,()=>controller.abort());
       watcher.on('error',()=>controller.abort());watchers.push(watcher);
     }
     return ()=>{for(const watcher of watchers)watcher.close();};

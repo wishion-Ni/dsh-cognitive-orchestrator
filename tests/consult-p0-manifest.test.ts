@@ -13,6 +13,6 @@ test('fixed P0 input is identical to the adopted independently reviewable excerp
 });
 test('P0 invocation preserves empty and literal arguments and never supplies a model by default',()=>{
   assert.deepEqual(p0Argv('host-selected-fixture'),['--print','--output-format','json','--tools','','--disallowedTools','mcp__*',
-    '--strict-mcp-config','--no-session-persistence','--model','host-selected-fixture']);
+    '--strict-mcp-config','--no-session-persistence','--safe-mode','--model','host-selected-fixture']);
   for(const model of ['', 'a b', '--option=x', 'a\nother'])assert.throws(()=>p0Argv(model),/invalid/);
 });

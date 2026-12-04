@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
-import {mkdtempSync,realpathSync,rmSync,writeFileSync} from 'node:fs';
+import {mkdtempSync,mkdirSync,realpathSync,rmSync,writeFileSync} from 'node:fs';
 import {join,sep} from 'node:path';
 import {tmpdir} from 'node:os';
 import childProcess from 'node:child_process';
@@ -69,6 +69,21 @@ test('an observed host-evidence change signals cancellation',async()=>{
       controller.signal.addEventListener('abort',()=>{clearTimeout(timer);resolve(true);},{once:true});
     });
     writeFileSync(path,'changed fixture');assert.equal(await aborted,true);
+  }finally{
+    close();const actual=realpathSync(root),parent=realpathSync(tmpdir());
+    assert.equal(actual.slice(0,parent.length+1).toLowerCase(),(parent+sep).toLowerCase());assert.match(actual.slice(parent.length+1),/^dco-consult-[A-Za-z0-9]+$/);
+    rmSync(actual,{recursive:true,force:true});
+  }
+});
+test('creation of a missing configuration ancestor signals cancellation',async()=>{
+  const root=mkdtempSync(join(tmpdir(),'dco-consult-')),controller=new AbortController();
+  const close=watchHostEvidence([join(root,'.claude','settings.json')],controller);
+  try{
+    const aborted=new Promise<boolean>(resolve=>{
+      const timer=setTimeout(()=>resolve(false),2000);
+      controller.signal.addEventListener('abort',()=>{clearTimeout(timer);resolve(true);},{once:true});
+    });
+    mkdirSync(join(root,'.claude'));assert.equal(await aborted,true);
   }finally{
     close();const actual=realpathSync(root),parent=realpathSync(tmpdir());
     assert.equal(actual.slice(0,parent.length+1).toLowerCase(),(parent+sep).toLowerCase());assert.match(actual.slice(parent.length+1),/^dco-consult-[A-Za-z0-9]+$/);

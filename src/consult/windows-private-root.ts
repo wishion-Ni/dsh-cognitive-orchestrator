@@ -79,12 +79,12 @@ export function verifyWindowsPrivateRoot(root:string,boundary:string,requiredFil
 // place. A non-sync and lifecycle decision remains separately necessary.
 function getWindowsHostFolders(){
   if(process.platform!=='win32')throw Error('private root denied');
-  const command="[Console]::WriteLine([Environment]::GetFolderPath([Environment+SpecialFolder]::UserProfile));[Console]::WriteLine([Environment]::GetFolderPath([Environment+SpecialFolder]::ApplicationData));[Console]::WriteLine([Environment]::GetFolderPath([Environment+SpecialFolder]::LocalApplicationData));[Console]::WriteLine([Environment]::GetFolderPath([Environment+SpecialFolder]::CommonApplicationData))";
+  const command="[Console]::WriteLine([Environment]::GetFolderPath([Environment+SpecialFolder]::UserProfile));[Console]::WriteLine([Environment]::GetFolderPath([Environment+SpecialFolder]::ApplicationData));[Console]::WriteLine([Environment]::GetFolderPath([Environment+SpecialFolder]::LocalApplicationData));[Console]::WriteLine([Environment]::GetFolderPath([Environment+SpecialFolder]::CommonApplicationData));[Console]::WriteLine([Environment]::GetFolderPath([Environment+SpecialFolder]::ProgramFiles))";
   const result=spawnSync(windowsPowerShell,['-NoProfile','-NonInteractive','-Command',command],{
     encoding:'utf8',windowsHide:true,shell:false,env:{SystemRoot:'C:\\Windows',WINDIR:'C:\\Windows'},timeout:5000,maxBuffer:4096});
   const values=result.stdout.trim().split(/\r?\n/);
-  if(result.error||result.status!==0||values.length!==4||values.some(x=>!isAbsolute(x)||/[\x00-\x1f]/.test(x)))throw Error('private root denied');
-  return Object.freeze({profile:values[0],appData:values[1],localAppData:values[2],programData:values[3]});
+  if(result.error||result.status!==0||values.length!==5||values.some(x=>!isAbsolute(x)||/[\x00-\x1f]/.test(x)))throw Error('private root denied');
+  return Object.freeze({profile:values[0],appData:values[1],localAppData:values[2],programData:values[3],programFiles:values[4]});
 }
 export function resolveWindowsHostFolders(){
   try{return getWindowsHostFolders();}catch{throw Error('private root denied');}
