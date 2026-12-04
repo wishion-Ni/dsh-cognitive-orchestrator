@@ -141,7 +141,7 @@ test('trusted journal commits intent and launch before fixed synthetic subproces
   const {g,j,evidence,pin}=open();g.enable(evidence,20);let observed:any;const d=createSyntheticDiagnostic(g);
   const result=await d.run({},evidence,pin,21,()=>{observed=j.load();});
   assert.equal(observed.state,'in_flight');assert.equal(observed.attempt.launched,true);assert.equal(observed.reservation,true);
-  assert.equal(d.launches,1);assert.equal(result.logical,'synthetic_terminal_success');assert.equal(result.localClosure,'observed');assert.equal(result.executionExit,'successful');assert.equal(result.remoteQuiescence,'unknown');
+  assert.equal(d.launches,1);assert.equal(result.logical,'synthetic_terminal_success');assert.equal(result.localClosure,'observed');assert.equal(result.executionExit,'successful');assert.equal(result.journalStatus,'no_write_failure');assert.equal(result.remoteQuiescence,'unknown');
   assert.equal(g.snapshot().state,'unknown_in_flight');assert.equal(g.snapshot().reservation,true);
 });
 test('in-flight invalidation fences late synthetic result and all subsequent launches',async()=>{
@@ -166,7 +166,7 @@ test('observed failed close differs from incomplete or contradictory closure evi
 });
 test('diagnostic result contains no candidate or DSH/history publication handle',async()=>{
   const {g,evidence,pin}=open();g.enable(evidence,20);const result=await createSyntheticDiagnostic(g).run({},evidence,pin,21);
-  assert.deepEqual(Object.keys(result).sort(),['attempt','localClosure','executionExit','logical','ordinaryRelease','remoteEffects','remoteQuiescence','usage'].sort());
+  assert.deepEqual(Object.keys(result).sort(),['attempt','localClosure','executionExit','journalStatus','logical','ordinaryRelease','remoteEffects','remoteQuiescence','usage'].sort());
   assert.equal(JSON.stringify(result).includes('R8.4 diagnostic synthetic input'),false);assert.equal(result.ordinaryRelease,false);
 });
 test('fixture output over the trusted local cap is not classified as success',async()=>{
@@ -183,11 +183,27 @@ test('journal failure prevents fixture dispatch',async()=>{
   const g=new SyntheticSubscriptionGuard(pin,budget,j,'create');g.enable(evidence,20);const d=createSyntheticDiagnostic(g);
   await assert.rejects(()=>d.run({},evidence,pin,21));assert.equal(d.launches,0);assert.equal(state.state,'eligible');
 });
+test('launch authorization journal failure prevents fixture dispatch',async()=>{
+  const {pin,budget,evidence}=fixture();let count=0,state:any=null;const j={load:()=>state,save:(s:any)=>{if(++count===4)throw Error('disk failure');state=structuredClone(s);}};
+  const g=new SyntheticSubscriptionGuard(pin,budget,j,'create');g.enable(evidence,20);const d=createSyntheticDiagnostic(g);
+  await assert.rejects(()=>d.run({},evidence,pin,21));assert.equal(d.launches,0);assert.equal(state.state,'in_flight');assert.deepEqual(state.attempt,{id:'fixture-attempt-1',launched:false});assert.equal(state.reservation,true);
+});
 test('post-close journal failure does not erase observed local closure',async()=>{
   const {pin,budget,evidence}=fixture();let count=0,state:any=null;const j={load:()=>state,save:(s:any)=>{if(++count===5)throw Error('disk failure');state=structuredClone(s);}};
   const g=new SyntheticSubscriptionGuard(pin,budget,j,'create');g.enable(evidence,20);
   const result=await createSyntheticDiagnostic(g).run({},evidence,pin,21);
-  assert.equal(result.localClosure,'observed');assert.equal(result.executionExit,'successful');assert.equal(result.logical,'unknown');assert.equal(result.ordinaryRelease,false);
+  assert.equal(result.localClosure,'observed');assert.equal(result.executionExit,'successful');assert.equal(result.logical,'unknown');assert.equal(result.journalStatus,'write_failed');assert.equal(result.ordinaryRelease,false);assert.equal(count,5);
+});
+test('sustained post-close journal failure retains observations and fences dispatch',async()=>{
+  const {pin,budget,evidence}=fixture();let count=0,state:any=null;const j={load:()=>state,save:(s:any)=>{if(++count>=5)throw Error('private journal detail');state=structuredClone(s);}};
+  const g=new SyntheticSubscriptionGuard(pin,budget,j,'create');g.enable(evidence,20);const d=createSyntheticDiagnostic(g);
+  const result=await d.run({},evidence,pin,21);
+  assert.deepEqual(result,{attempt:'fixture-attempt-1',logical:'unknown',localClosure:'observed',executionExit:'successful',journalStatus:'write_failed',remoteQuiescence:'unknown',remoteEffects:'unknown',usage:'unknown',ordinaryRelease:false});
+  assert.equal(state.state,'in_flight');assert.deepEqual(state.attempt,{id:result.attempt,launched:true});assert.equal(state.reservation,true);
+  assert.deepEqual(g.snapshot().attempt,state.attempt);assert.equal(g.snapshot().reservation,true);
+  assert.throws(()=>g.enable(evidence,22),/journal failed/);assert.throws(()=>g.begin({},evidence,pin,22),/journal failed/);
+  assert.throws(()=>g.consumeLaunch(result.attempt,evidence,pin,22),/journal failed/);await assert.rejects(()=>d.run({},evidence,pin,22),/journal failed/);
+  assert.equal(d.launches,1);assert.equal(count,5);assert.equal(JSON.stringify(result).includes('private journal detail'),false);
 });
 test('input, delegation and frequency budgets fail closed',()=>{
   const f=fixture(),j=memoryJournal(),small={...f.budget,maxInputBytes:1};const g=new SyntheticSubscriptionGuard(f.pin,small,j,'create');g.enable(f.evidence,20);assert.throws(()=>g.begin({},f.evidence,f.pin,21),/budget/);

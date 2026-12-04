@@ -212,14 +212,19 @@ export function createSyntheticDiagnostic(guard:SyntheticSubscriptionGuard,mode:
       guard.consumeLaunch(id,evidence,pin,now);calls++;const controller=new AbortController();active=controller;
       let observation={localClosure:'unknown',executionExit:'unknown'};
       try {
-        const {process,response}=await runner({text:FIXTURE_PROMPT},{timeoutMs:guard.limits().maxDurationMs,signal:controller.signal,onSpawn});
-        const outputWithinLimit=process.stdout.length<=guard.limits().maxOutputBytes;
+        let logical='unknown';
+        try {
+          const {process,response}=await runner({text:FIXTURE_PROMPT},{timeoutMs:guard.limits().maxDurationMs,signal:controller.signal,onSpawn});
+          const outputWithinLimit=process.stdout.length<=guard.limits().maxOutputBytes;
+          observation=classifySyntheticProcess(process);
+          logical=guard.snapshot().state==='in_flight'&&observation.executionExit==='successful'&&outputWithinLimit&&response?'synthetic_terminal_success':'unknown';
+        } catch { /* Process details and exceptions are not diagnostic output. */ }
+        let journalStatus='no_write_failure';
+        try {guard.unknown(id);} catch {journalStatus='write_failed';logical='unknown';}
+        // This status describes the transition attempt, not durable process observations.
         // Never return stdout, stderr, candidate, or a release/DSH handle.
-        observation=classifySyntheticProcess(process);
-        const logical=guard.snapshot().state==='in_flight'&&observation.executionExit==='successful'&&outputWithinLimit&&response?'synthetic_terminal_success':'unknown';
-        guard.unknown(id);
-        return Object.freeze({attempt:id,logical,...observation,remoteQuiescence:'unknown',remoteEffects:'unknown',usage:'unknown',ordinaryRelease:false});
-      } catch {guard.unknown(id);return Object.freeze({attempt:id,logical:'unknown',...observation,remoteQuiescence:'unknown',remoteEffects:'unknown',usage:'unknown',ordinaryRelease:false});}
+        return Object.freeze({attempt:id,logical,...observation,journalStatus,remoteQuiescence:'unknown',remoteEffects:'unknown',usage:'unknown',ordinaryRelease:false});
+      }
       finally {if(active===controller)active=null;}
     }
   });
