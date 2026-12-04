@@ -2,6 +2,8 @@
 
 **Single private P0 exception (ADR-0008).** The owner has adopted the independently reviewed one-diagnostic policy in [ADR-0008](../decisions/ADR-0008.md); the earlier blanket rule that any possible additional charge denies is narrowed only for that diagnostic. Unknown applicable authorization still denies. Unverified incidental subscription-charge risk denies unless the exact applicable resource/organization policy explicitly accepts that uncertainty and assigns unexpected-charge responsibility; no intentional spending, paid continuation, purchase, API-key use or paid-route switch is permitted. Verified scope-appropriate P0 controls and all other gates remain required. A local limit is not a monetary cap. This adoption is not real resource admission, inference authorization or task acceptance. For all other work the original rule below remains in force.
 
+**Subscription utilization:** Authorized consumption of existing included Claude Team allowance for useful development, debugging, testing, independent review and research-related engineering is normal resource use, not an additional monetary expenditure. Optimize useful outcomes within applicable resource constraints rather than minimizing tokens unconditionally; expiring unused allowance can support additional valuable work. This does not authorize deliberate exhaustion, extra charges, paid fallback, unauthorized organizational use or a real launch. Engineering readiness, resource authorization and authorization for each actual execution are separate decisions. Unknown actual billing or consumption remains unknown.
+
 These are generic policy categories, not claims about a particular account or plan.
 
 | Resource | Ownership | Runtime policy |

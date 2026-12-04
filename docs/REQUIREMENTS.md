@@ -29,6 +29,8 @@ Phase −1 compares existing projects at pinned revisions, including licenses/se
 
 **ADR-0008 single private P0 exception.** For that one separately authorized diagnostic only, R16's unconditional proof of zero incremental charges is replaced by the explicitly authorized, resource-bound B3 risk contract and B5 trusted-host boundary in [ADR-0008](decisions/ADR-0008.md). R03's no additional API charges, applicable organizational authority, entitlement and supported authentication remain mandatory. The DCO-007 registry acceptance criteria and all ordinary/P1–P4 gates remain unchanged; this is not authorization to run the diagnostic.
 
+Authorized use of included subscription allowance is ordinary resource consumption, not an additional monetary charge. Optimize useful engineering outcomes within applicable resource constraints rather than unconditionally minimizing token use. This does not authorize deliberate exhaustion, extra charges, paid fallback, unauthorized organizational use or a real launch; engineering readiness, resource authorization and execution authorization remain distinct.
+
 | ID | Priority | Requirement |
 |---|---|---|
 | R15 | Must | DCO runtime works independently of GPT/Codex; no mandatory cross-ecosystem calls. |
