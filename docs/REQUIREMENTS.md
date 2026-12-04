@@ -1,5 +1,7 @@
 # Initial requirements (v0.1)
 
+**ADR-0009 practical P0 amendment:** A separately authorized no-tool P0 can use a valid, exact-bound result with remote activity and incomplete usage honestly unknown, subject to ADR-0009's disclosure, persistence, local-close and scoped-recovery conditions. Unknown allocations remain reserved; no automatic retry or unauthorized spending. The reviewed offline reference remains intact, and this direction does not grant resource admission, ordinary release or execution authority. Registry acceptance is unchanged.
+
 These are targets, not implemented features. Priorities are provisional until architecture review.
 
 | ID | Priority | Requirement |
