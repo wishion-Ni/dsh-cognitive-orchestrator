@@ -158,7 +158,7 @@ test('a host-pinned attempt identifier is exact and cannot be reused',()=>withRo
 
 test('fixture authority and forged capabilities cannot construct a real ledger',()=>withRoot(root=>{
   const fake={};
-  assert.throws(()=>new ConsultLedger(root,'create',{...options(),realCapability:fake}),/lifecycle denied/);
+  assert.throws(()=>new ConsultLedger(root,'create',{...options(),realCapability:fake}),/real ledger denied/);
   assert.throws(()=>new ConsultLedger(root,'resume',{...options(),realCapability:fake}),/real ledger denied/);
   const ledger=new ConsultLedger(root,'create',options());try{
     assert.throws(()=>ledger.begin(binding('actual',{resource:'real-resource',model:'host-model'}),1),/denied/);

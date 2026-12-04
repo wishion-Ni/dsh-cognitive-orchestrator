@@ -1,5 +1,5 @@
 import {createHash} from 'node:crypto';
-import {executeFixtureAttempt,fixtureBindingData} from './claude-cli.ts';
+import {executeFixtureAttempt,fixtureBindingData,persistQuarantinedObservation} from './claude-cli.ts';
 import {ConsultLedger} from './ledger.ts';
 import {parseConsultResponse} from './response.ts';
 
@@ -27,8 +27,7 @@ export class InertConsultRuntime {
       if(observation.executionExit==='successful'){
         try{response=parseConsultResponse(captured.inspect().stdout,65536);}catch{/* Unknown schema cannot become a candidate. */}
       }
-      if(!response){captured.discard();this.#ledger.observe(id,{localClosure:observation.localClosure,outcome:'unknown',resultDigest:null,
-        spawnObserved:observation.spawnObserved,exitObserved:observation.exitObserved,closeObserved:observation.closeObserved,exitCode:observation.exitCode,signal:observation.signal,reason:observation.reason});return Object.freeze({attempt:id,status:'unknown'});}
+      if(!response){persistQuarantinedObservation(this.#ledger,id,captured);captured.discard();return Object.freeze({attempt:id,status:'unknown'});}
       const body=Buffer.from(response.result,'utf8'),resultDigest=h(body);
       this.#ledger.observe(id,{localClosure:'observed',outcome:'valid',resultDigest,spawnObserved:observation.spawnObserved,exitObserved:observation.exitObserved,
         closeObserved:observation.closeObserved,exitCode:observation.exitCode,signal:observation.signal,reason:observation.reason,parserValid:true,cancelled:false,conflicting:false});
@@ -48,7 +47,3 @@ export class InertConsultRuntime {
   snapshot(){return this.#ledger.snapshot();}
   close(){this.#ledger.close();this.#pending.clear();}
 }
-
-// No real execution route is available in this stage. A future implementation
-// must independently verify external authority and be reviewed before use.
-export async function consultOfficial(){return Object.freeze({status:'blocked',reason:'real_admission_unavailable',launchCount:0});}

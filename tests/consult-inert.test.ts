@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import {mkdtempSync,realpathSync,rmSync,lstatSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join,sep} from 'node:path';
-import {InertConsultRuntime,consultOfficial} from '../src/consult/inert-runtime.ts';
+import {InertConsultRuntime} from '../src/consult/inert-runtime.ts';
+import {runStandaloneOfficial as consultOfficial} from '../src/consult/claude-cli.ts';
 import {DatabaseSync} from 'node:sqlite';
 import childProcess from 'node:child_process';
 import {syncBuiltinESMExports} from 'node:module';
@@ -19,7 +20,7 @@ test('inert consultation binds intent and launch before its fixed subprocess and
     assert.throws(()=>runtime.release(result.attempt),/unavailable/);
     const review=await runtime.consult({taskId:'review',text:'independent synthetic review',reviewOf:'task-one',artifactDigest:result.resultDigest});
     assert.equal(review.status,'usable_inert');assert.equal(runtime.snapshot().attempts.length,2);
-    assert.deepEqual(await consultOfficial(),{status:'blocked',reason:'real_admission_unavailable',launchCount:0});
+    assert.deepEqual(await consultOfficial(),{status:'blocked',reason:'host_admission_denied',launchCount:0});
   }finally{
     runtime.close();assert.equal(lstatSync(root).isSymbolicLink(),false);const actual=realpathSync(root),parent=realpathSync(tmpdir());
     assert.equal(actual.slice(0,parent.length+1).toLowerCase(),(parent+sep).toLowerCase());assert.match(actual.slice(parent.length+1),/^dco-consult-[A-Za-z0-9]+$/);rmSync(actual,{recursive:true,force:true});
@@ -50,7 +51,7 @@ test('caller-supplied real-resource claims never reach process creation',async()
   try{
     (childProcess as any).spawn=(...args:any[])=>{calls++;return (original as any)(...args);};syncBuiltinESMExports();
     const attempt=consultOfficial as (...args:unknown[])=>ReturnType<typeof consultOfficial>;
-    assert.deepEqual(await attempt({authorized:true,resource:'team',executable:'claude.exe',model:'model'}),{status:'blocked',reason:'real_admission_unavailable',launchCount:0});
+    assert.deepEqual(await attempt({authorized:true,resource:'team',executable:'claude.exe',model:'model'}),{status:'blocked',reason:'host_admission_denied',launchCount:0});
     assert.equal(calls,0);
   }finally{(childProcess as any).spawn=original;syncBuiltinESMExports();}
 });

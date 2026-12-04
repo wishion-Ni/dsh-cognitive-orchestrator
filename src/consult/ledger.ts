@@ -34,9 +34,8 @@ export class ConsultLedger {
     if(!['create','resume'].includes(mode)||!options||!digestPattern.test(options.rootBinding)||!Number.isSafeInteger(options.capacity)||options.capacity<1)throw Error('invalid host ledger policy');
     this.#real=options.realCapability!==undefined;
     if(this.#real){
-      if(mode!=='resume')throw Error('real ledger lifecycle denied');
       const policy=realLedgerPolicy(options.realCapability!,root);
-      if(policy.rootBinding!==options.rootBinding||policy.capacity!==options.capacity)throw Error('real ledger policy denied');
+      if(policy.rootBinding!==options.rootBinding||policy.capacity!==options.capacity||policy.lifecycle!==mode)throw Error('real ledger policy denied');
       this.#check=policy.authorize;
     }else{
       if(typeof options.authorize!=='function')throw Error('invalid host ledger policy');this.#check=options.authorize;

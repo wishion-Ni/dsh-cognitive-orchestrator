@@ -22,14 +22,19 @@ foreach($p in $private){
   }
 }
 $ancestor=@($r.ancestors)
+$depth=0
 foreach($p in $ancestor){
   $a=[System.IO.Directory]::GetAccessControl($p)
   foreach($rule in $a.GetAccessRules($true,$true,[System.Security.Principal.SecurityIdentifier])){
+    if(($rule.PropagationFlags -band [System.Security.AccessControl.PropagationFlags]::InheritOnly) -ne 0){continue}
     if($rule.AccessControlType -eq 'Allow' -and $rule.IdentityReference.Value -notin $trusted){
       $rights=[int64]$rule.FileSystemRights
-      if(($rights -band 65536) -ne 0 -or ($rights -band 64) -ne 0 -or ($rights -band 262144) -ne 0 -or ($rights -band 524288) -ne 0){exit 13}
+      if(($rights -band 65536) -ne 0 -or ($rights -band 64) -ne 0 -or ($rights -band 262144) -ne 0 -or ($rights -band 524288) -ne 0){
+        [Console]::WriteLine('DCO_ACL_ANCESTOR_'+$depth+'_RIGHTS_'+$rights);exit 13
+      }
     }
   }
+  $depth++
 }
 $volume=[System.IO.DriveInfo]::new([System.IO.Path]::GetPathRoot($r.root))
 if($volume.DriveType -ne 'Fixed' -or $volume.DriveFormat -ne 'NTFS'){exit 14}
@@ -37,7 +42,7 @@ Write-Output 'DCO_PRIVATE_ROOT_OK'
 `;
 function checkWindowsPrivateRoot(root:string,boundary:string,requiredFiles:readonly string[]){
   if(process.platform!=='win32'||typeof root!=='string'||typeof boundary!=='string'||!isAbsolute(root)||!isAbsolute(boundary)||
-    !Array.isArray(requiredFiles)||requiredFiles.some(x=>typeof x!=='string'||!['approval.json','consult.initialized','consult.sqlite','writer.sqlite'].includes(x)))throw Error('private root denied');
+    !Array.isArray(requiredFiles)||requiredFiles.some(x=>typeof x!=='string'||!['approval.json','configuration.json','consult.initialized','consult.sqlite','writer.sqlite'].includes(x)))throw Error('private root denied');
   const actualRoot=resolve(root),actualBoundary=resolve(boundary),inside=relative(actualBoundary,actualRoot);
   if(!inside||inside==='..'||inside.startsWith('..'+sep)||isAbsolute(inside))throw Error('private root denied');
   const ancestors:string[]=[];let current=actualRoot;
@@ -55,12 +60,15 @@ function checkWindowsPrivateRoot(root:string,boundary:string,requiredFiles:reado
   const result=spawnSync(windowsPowerShell,['-NoProfile','-NonInteractive','-Command',script],{
     input:JSON.stringify({root:actualRoot,privatePaths,ancestors}),encoding:'utf8',windowsHide:true,shell:false,
     env:{SystemRoot:'C:\\Windows',WINDIR:'C:\\Windows'},timeout:5000,maxBuffer:4096});
-  if(result.error||result.status!==0||result.stdout.trim()!=='DCO_PRIVATE_ROOT_OK')throw Error('private root denied (ACL check '+(result.status??'unavailable')+')');
+  if(result.error||result.status!==0||result.stdout.trim()!=='DCO_PRIVATE_ROOT_OK'){
+    const diagnostic=/^DCO_ACL_ANCESTOR_(\d+)_RIGHTS_(\d+)$/.exec(result.stdout.trim());
+    throw Error('private root denied (ACL check '+(result.status??'unavailable')+(diagnostic?', ancestor '+diagnostic[1]+', rights '+diagnostic[2]:'')+')');
+  }
   return Object.freeze({root:actualRoot});
 }
 export function verifyWindowsPrivateRoot(root:string,boundary:string,requiredFiles:readonly string[]){
   try{return checkWindowsPrivateRoot(root,boundary,requiredFiles);}catch(e){
-    if(e instanceof Error&&/^private root denied \(ACL check (?:\d+|unavailable)\)$/.test(e.message))throw e;
+    if(e instanceof Error&&/^private root denied \(ACL check (?:\d+|unavailable)(?:, ancestor \d+, rights \d+)?\)$/.test(e.message))throw e;
     throw Error('private root denied');
   }
 }
@@ -69,15 +77,24 @@ export function verifyWindowsPrivateRoot(root:string,boundary:string,requiredFil
 // API, not from a task argument or environment variable. It is never created
 // or silently reset here: trusted host provisioning must already have taken
 // place. A non-sync and lifecycle decision remains separately necessary.
-function getWindowsHostRoot(){
+function getWindowsHostFolders(){
   if(process.platform!=='win32')throw Error('private root denied');
-  const command="[Console]::Write([Environment]::GetFolderPath([Environment+SpecialFolder]::LocalApplicationData))";
+  const command="[Console]::WriteLine([Environment]::GetFolderPath([Environment+SpecialFolder]::UserProfile));[Console]::WriteLine([Environment]::GetFolderPath([Environment+SpecialFolder]::ApplicationData));[Console]::WriteLine([Environment]::GetFolderPath([Environment+SpecialFolder]::LocalApplicationData));[Console]::WriteLine([Environment]::GetFolderPath([Environment+SpecialFolder]::CommonApplicationData))";
   const result=spawnSync(windowsPowerShell,['-NoProfile','-NonInteractive','-Command',command],{
     encoding:'utf8',windowsHide:true,shell:false,env:{SystemRoot:'C:\\Windows',WINDIR:'C:\\Windows'},timeout:5000,maxBuffer:4096});
-  if(result.error||result.status!==0||!isAbsolute(result.stdout.trim()))throw Error('private root denied');
-  const root=join(result.stdout.trim(),'DCO','consult-private');
-  return verifyWindowsPrivateRoot(root,parse(root).root,['approval.json','consult.initialized','consult.sqlite','writer.sqlite']);
+  const values=result.stdout.trim().split(/\r?\n/);
+  if(result.error||result.status!==0||values.length!==4||values.some(x=>!isAbsolute(x)||/[\x00-\x1f]/.test(x)))throw Error('private root denied');
+  return Object.freeze({profile:values[0],appData:values[1],localAppData:values[2],programData:values[3]});
 }
-export function resolveWindowsHostRoot(){
-  try{return getWindowsHostRoot();}catch{throw Error('private root denied');}
+export function resolveWindowsHostFolders(){
+  try{return getWindowsHostFolders();}catch{throw Error('private root denied');}
+}
+function getWindowsHostRoot(mode:'inspect'|'create'|'resume'){
+  const folders=resolveWindowsHostFolders(),root=join(folders.localAppData,'DCO','consult-private');
+  const base=['approval.json','configuration.json'],state=['consult.initialized','consult.sqlite','writer.sqlite'];
+  if(mode==='create'&&state.some(x=>existsSync(join(root,x))))throw Error('private root denied');
+  return verifyWindowsPrivateRoot(root,parse(root).root,mode==='resume'?[...base,...state]:base);
+}
+export function resolveWindowsHostRoot(mode:'inspect'|'create'|'resume'='resume'){
+  try{if(!['inspect','create','resume'].includes(mode))throw Error('invalid');return getWindowsHostRoot(mode);}catch{throw Error('private root denied');}
 }

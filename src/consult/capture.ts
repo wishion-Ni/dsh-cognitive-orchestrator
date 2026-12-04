@@ -19,12 +19,13 @@ export function captureConsultProcess(child:ChildProcess,options:{stdoutLimit:nu
       const validStatus=(exitCode!==null&&Number.isSafeInteger(exitCode)&&exitSignal===null)||(exitCode===null&&typeof exitSignal==='string'&&exitSignal.length>0);
       const consistent=spawnObserved&&exitObserved&&closeObserved&&validStatus&&exitCode===closeCode&&exitSignal===closeSignal;
       const executionExit=!consistent?'unknown':reason==='closed'&&exitCode===0&&exitSignal===null?'successful':'unsuccessful';
-      if(executionExit!=='successful')clear();
+      const inspectable=consistent&&reason==='closed';
+      if(!inspectable)clear();
       const evidence=Object.freeze({spawnObserved,exitObserved,closeObserved,localClosure:closeObserved?'observed':'unknown',executionExit,
         exitCode:exitObserved?exitCode:'unknown',signal:exitObserved?exitSignal:'unknown',reason,killRequested,
         stdoutBytes:outBytes,stderrBytes:errBytes,remote:'unknown',effects:'unknown',usage:'unknown',billing:'unknown'});
       resolve(Object.freeze({evidence,inspect(){
-        if(consumed||executionExit!=='successful'||options.authorize('inspect')!==true)throw Error('private observation denied');
+        if(consumed||!inspectable||options.authorize('inspect')!==true)throw Error('private observation denied');
         const result={stdout:Buffer.concat(out),stderr:Buffer.concat(err)};clear();return result;
       },discard:clear}));
     };
