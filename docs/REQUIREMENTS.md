@@ -26,6 +26,9 @@ Task correctness against human or deterministic ground truth, critical defect de
 Phase −1 compares existing projects at pinned revisions, including licenses/security/maintenance. Phase 0 verifies installed DSH, model eligibility, supported auth, actual native plugin configuration, tool/session/usage APIs, safe test profile and permission isolation. ADR for MVP must reconcile both reports. If model entitlement or supported invocation is unresolved, continue offline mock testing only.
 
 ## Scope additions
+
+**ADR-0008 single private P0 exception.** For that one separately authorized diagnostic only, R16's unconditional proof of zero incremental charges is replaced by the explicitly authorized, resource-bound B3 risk contract and B5 trusted-host boundary in [ADR-0008](decisions/ADR-0008.md). R03's no additional API charges, applicable organizational authority, entitlement and supported authentication remain mandatory. The DCO-007 registry acceptance criteria and all ordinary/P1–P4 gates remain unchanged; this is not authorization to run the diagnostic.
+
 | ID | Priority | Requirement |
 |---|---|---|
 | R15 | Must | DCO runtime works independently of GPT/Codex; no mandatory cross-ecosystem calls. |
