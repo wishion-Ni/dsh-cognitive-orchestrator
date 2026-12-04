@@ -127,6 +127,51 @@ export function watchHostEvidence(paths:readonly string[],controller:AbortContro
     return ()=>{for(const watcher of watchers)watcher.close();};
   }catch(e){for(const watcher of watchers)watcher.close();throw e;}
 }
+type PrivateObservationPlan={expiresAt:number;signal?:AbortSignal;revalidate:()=>void};
+function assertPrivateApproval(plan:Pick<PrivateObservationPlan,'expiresAt'|'signal'>){
+  const now=Date.now();
+  if(!Number.isSafeInteger(plan.expiresAt)||!Number.isSafeInteger(now)||now>=plan.expiresAt||plan.signal?.aborted)throw Error('private observation denied');
+}
+function consistentPrivateEvidence(e:any){
+  if(!e||e.spawnObserved!==true||e.exitObserved!==true||e.closeObserved!==true||e.localClosure!=='observed'||
+    e.reason!=='closed'||e.killRequested!==false)return false;
+  const exited=Number.isSafeInteger(e.exitCode)&&e.signal===null;
+  const signaled=e.exitCode===null&&typeof e.signal==='string'&&/^SIG[A-Z0-9]+$/.test(e.signal);
+  if(!exited&&!signaled)return false;
+  return e.executionExit===(exited&&e.exitCode===0?'successful':'unsuccessful');
+}
+// This helper cannot create a process or issue authority. Its real capture is
+// held only by the standalone host; fixtures can exercise the same fence.
+export function makePrivateObservation(captured:any,plan:PrivateObservationPlan){
+  return Object.freeze({inspect(){
+    try{
+      assertPrivateApproval(plan);if(!consistentPrivateEvidence(captured.evidence))throw Error('contradictory evidence');
+      plan.revalidate();
+      // A synchronous revalidation can outlast the grant before timers run.
+      assertPrivateApproval(plan);if(!consistentPrivateEvidence(captured.evidence))throw Error('contradictory evidence');
+      assertPrivateApproval(plan);return captured.inspect();
+    }catch{try{captured.discard();}catch{}throw Error('private observation denied');}
+  },discard(){captured.discard();}});
+}
+export function deliverPrivateObservation(observation:{inspect:()=>{stdout:Buffer;stderr:Buffer};discard:()=>void},
+  plan:Pick<PrivateObservationPlan,'expiresAt'|'signal'>,consoleFd:number){
+  let content:{stdout:Buffer;stderr:Buffer}|undefined,display:Buffer|undefined;
+  try{
+    content=observation.inspect();
+    // Hex preserves the exact bytes without executing terminal controls.
+    display=Buffer.from('Private stdout (exact bytes, hex):\r\n'+content.stdout.toString('hex')+
+      '\r\nPrivate stderr (exact bytes, hex):\r\n'+content.stderr.toString('hex')+'\r\n','ascii');
+    let offset=0;
+    while(offset<display.length){
+      // Check the wall clock and observed cancellation immediately before
+      // each write, including after any preceding synchronous partial write.
+      assertPrivateApproval(plan);
+      const written=writeSync(consoleFd,display,offset,display.length-offset);
+      if(written<=0)throw Error('private observation denied');offset+=written;
+    }
+  }catch{throw Error('private observation denied');}
+  finally{display?.fill(0);content?.stdout.fill(0);content?.stderr.fill(0);try{observation.discard();}catch{}}
+}
 // This entry requires an opaque host-created capability bound to its own
 // ledger and manifest. Supplying a fixture callback or fabricated object
 // cannot create the capability.
@@ -140,9 +185,8 @@ export async function executeOfficialAttempt(capability:object){
   if(!persistQuarantinedObservation(plan.ledger,execution.attempt,captured))
     return Object.freeze({status:'unknown',durability:'failed',remote:'unknown',effects:'unknown',usage:'unknown',billing:'unknown'});
   // This one-shot handle is host-private; no result or release is created.
-  return Object.freeze({status:'unknown',durability:'recorded',evidence:observed,inspect:()=>{
-    if(plan.signal?.aborted)throw Error('private observation denied');plan.revalidate();
-    if(plan.signal?.aborted)throw Error('private observation denied');return captured.inspect();},discard:()=>captured.discard(),
+  const observation=makePrivateObservation(captured,plan);
+  return Object.freeze({status:'unknown',durability:'recorded',evidence:observed,inspect:observation.inspect,discard:observation.discard,
     remote:'unknown',effects:'unknown',usage:'unknown',billing:'unknown'});
 }
 
@@ -221,17 +265,11 @@ export async function runStandaloneOfficial(){
       onIntentAttempt:()=>{intentAttempted=true;},onAuthorizationAttempt:()=>{authorizationAttempted=true;},onCreationAttempt:()=>{creationAttempted=true;}});
     process.on('SIGINT',cancel);process.on('SIGTERM',cancel);
     const result=await executeOfficialAttempt(capability);
-    if(result.durability!=='recorded'||!('inspect' in result)||result.evidence.executionExit==='unknown'||result.evidence.reason!=='closed')
+    if(result.durability!=='recorded'||!('inspect' in result)||result.evidence.executionExit==='unknown'||result.evidence.reason!=='closed'){
+      if('discard' in result)result.discard();
       return Object.freeze({status:'unknown',durability:result.durability,launchCount:creationAttempted?1:0,remote:'unknown',effects:'unknown',usage:'unknown',billing:'unknown'});
-    const content=result.inspect();
-    // A lossless hexadecimal view preserves unrecognized bytes without letting
-    // untrusted terminal-control sequences execute in the operator console.
-    let display:Buffer|undefined;
-    try{
-      display=Buffer.from('Private stdout (exact bytes, hex):\r\n'+content.stdout.toString('hex')+
-        '\r\nPrivate stderr (exact bytes, hex):\r\n'+content.stderr.toString('hex')+'\r\n','ascii');
-      let offset=0;while(offset<display.length){const written=writeSync(consoleFd,display,offset,display.length-offset);if(written<=0)throw Error('private observation denied');offset+=written;}
-    }finally{display?.fill(0);content.stdout.fill(0);content.stderr.fill(0);result.discard();}
+    }
+    deliverPrivateObservation(result,{expiresAt:record.expiresAt,signal:controller.signal},consoleFd);
     return Object.freeze({status:'unknown',durability:'recorded',launchCount:1,remote:'unknown',effects:'unknown',usage:'unknown',billing:'unknown'});
   }catch{return intentAttempted||authorizationAttempted||creationAttempted?Object.freeze({status:'unknown',durability:'unresolved',
     dispatch:creationAttempted?'possibly_sent':'not_started_locally',launchCount:creationAttempted?1:0,remote:'unknown',effects:'unknown',usage:'unknown',billing:'unknown'}):blocked();}
