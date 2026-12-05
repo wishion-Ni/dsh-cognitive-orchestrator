@@ -22,7 +22,7 @@ function checkAncestors(path:string,root:string){
   }
   const stat=lstatSync(root);if(!stat.isDirectory()||stat.isSymbolicLink()||!samePath(realpathSync(root),root))throw Error('configuration denied');
 }
-type InactiveContext={model:string;argvDigest:string;coverageDigest:string;managedRoot:string;now?:number;approvalIssuedAt?:number;requireExternalSources?:boolean};
+type InactiveContext={model:string;argvDigest:string;coverageDigest:string;managedRoot:string;programFilesRoot?:string;now?:number;approvalIssuedAt?:number;requireExternalSources?:boolean};
 export function verifyConfigurationEvidence(evidence:unknown,allowedRoots:readonly string[],expectedDigest:string,context?:InactiveContext){
   try{
     if(!evidence||typeof evidence!=='object'||Array.isArray(evidence)||
@@ -46,7 +46,7 @@ export function verifyConfigurationEvidence(evidence:unknown,allowedRoots:readon
     }
     const seen=new Set<string>();
     for(const item of doc.entries){
-      const basic='ctimeMs,exists,mtimeMs,path,size',inactive='ctimeMs,disposition,exists,inactivityEvidenceDigest,mtimeMs,path,size',
+      const basic='ctimeMs,exists,mtimeMs,path,size',inactive='componentScope,ctimeMs,disposition,exists,inactivityEvidenceDigest,mtimeMs,path,size',
         missing='ctimeMs,exists,missingAncestor,mtimeMs,path,size';
       const shape=item&&typeof item==='object'&&!Array.isArray(item)?Object.keys(item).sort().join(','):'';
       if((shape!==basic&&shape!==inactive&&shape!==missing)||
@@ -54,8 +54,15 @@ export function verifyConfigurationEvidence(evidence:unknown,allowedRoots:readon
         (!names.has(basename(item.path).toLowerCase())&&!absentDirectories.has(basename(item.path).toLowerCase())&&basename(item.path).toLowerCase()!==managedDirectory)||
         typeof item.exists!=='boolean'||seen.has(item.path.toLowerCase()))throw Error('invalid');
       const base=basename(item.path).toLowerCase();
+      // Program Files is not a general inventory root. Only these direct
+      // managed paths qualify, even if another allowed root overlaps it.
+      const programFiles=context?.programFilesRoot;
+      const inProgramFiles=!!programFiles&&(samePath(resolve(programFiles),item.path)||inside(resolve(programFiles),item.path));
+      if(inProgramFiles&&(!context||!isAbsolute(programFiles!)||
+        !samePath(resolve(context.managedRoot),resolve(programFiles!,'ClaudeCode'))||
+        !samePath(dirname(item.path),resolve(context.managedRoot))||(!managedFiles.has(base)&&base!==managedDirectory)))throw Error('invalid');
       if((managedFiles.has(base)||base===managedDirectory)&&(!context||!isAbsolute(context.managedRoot)||!samePath(dirname(item.path),resolve(context.managedRoot))))throw Error('invalid');
-      seen.add(item.path.toLowerCase());const root=allowedRoots.map(x=>resolve(x)).find(x=>inside(x,item.path));if(!root)throw Error('invalid');
+      seen.add(item.path.toLowerCase());const root=inProgramFiles?resolve(programFiles!):allowedRoots.map(x=>resolve(x)).find(x=>inside(x,item.path));if(!root)throw Error('invalid');
       if(shape===missing){
         if(item.exists||typeof item.missingAncestor!=='string'||!isAbsolute(item.missingAncestor)||resolve(item.missingAncestor)!==item.missingAncestor||
           !inside(root,item.missingAncestor)||!inside(item.missingAncestor,item.path))throw Error('invalid');
@@ -73,7 +80,8 @@ export function verifyConfigurationEvidence(evidence:unknown,allowedRoots:readon
       const stat=lstatSync(item.path);
       if(stat.isSymbolicLink()||!samePath(realpathSync(item.path),item.path)||stat.size!==item.size||stat.mtimeMs!==item.mtimeMs||stat.ctimeMs!==item.ctimeMs)throw Error('invalid');
       if(absentDirectories.has(basename(item.path).toLowerCase())){
-        if(shape!==inactive||!stat.isDirectory()||item.disposition!=='operator-attested-inactive'||!context||
+        if(shape!==inactive||!stat.isDirectory()||item.disposition!=='operator-attested-inactive'||
+          item.componentScope!=='operator-attested-user-project-only'||!context||
           !doc.externalSources||
           !p0Argv(context.model).includes('--safe-mode')||hash(p0Argv(context.model))!==context.argvDigest||! /^[a-f0-9]{64}$/.test(context.coverageDigest)||
           item.inactivityEvidenceDigest!==context.coverageDigest)throw Error('invalid');

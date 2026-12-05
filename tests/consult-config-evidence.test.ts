@@ -32,7 +32,8 @@ test('an existing customization directory requires exact safe-mode and inactivit
   const root=mkdtempSync(join(tmpdir(),'dco-consult-'));
   try{
     const path=join(root,'plugins');mkdirSync(path);const stat=lstatSync(path),ctx=context(root);
-    const entry={path,exists:true,size:stat.size,mtimeMs:stat.mtimeMs,ctimeMs:stat.ctimeMs,disposition:'operator-attested-inactive',inactivityEvidenceDigest:ctx.coverageDigest};
+    const entry={path,exists:true,size:stat.size,mtimeMs:stat.mtimeMs,ctimeMs:stat.ctimeMs,disposition:'operator-attested-inactive',
+      componentScope:'operator-attested-user-project-only',inactivityEvidenceDigest:ctx.coverageDigest};
     const externalSources=['windows-registry','server-managed'].map(kind=>({kind,assertion:'operator-attested',evidenceDigest:ctx.coverageDigest,observedAt:ctx.now}));
     const evidence={version:1,entries:[entry],externalSources};assert.equal(verifyConfigurationEvidence(evidence,[root],hash(evidence),ctx),true);
     assert.throws(()=>verifyConfigurationEvidence(evidence,[root],hash(evidence)),/denied/);
@@ -41,6 +42,8 @@ test('an existing customization directory requires exact safe-mode and inactivit
     assert.throws(()=>verifyConfigurationEvidence(evidence,[root],hash(evidence),{...ctx,argvDigest:hash(withoutSafeMode)}),/denied/);
     assert.throws(()=>verifyConfigurationEvidence(evidence,[root],hash(evidence),{...ctx,coverageDigest:hash('other')}),/denied/);
     const missingExternal={version:1,entries:[entry]};assert.throws(()=>verifyConfigurationEvidence(missingExternal,[root],hash(missingExternal),ctx),/denied/);
+    const managedComponent={...evidence,entries:[{...entry,componentScope:'managed'}]};
+    assert.throws(()=>verifyConfigurationEvidence(managedComponent,[root],hash(managedComponent),ctx),/denied/);
     const unsupported={...evidence,externalSources:[externalSources[0],{...externalSources[1],assertion:'verified-by-runtime'}]};
     assert.throws(()=>verifyConfigurationEvidence(unsupported,[root],hash(unsupported),ctx),/denied/);
     const unbound={version:1,entries:[{path,exists:true,size:stat.size,mtimeMs:stat.mtimeMs,ctimeMs:stat.ctimeMs}]};
@@ -78,6 +81,10 @@ test('missing-ancestor evidence cannot traverse an aliased directory',(t)=>{
     const missingAncestor=join(alias,'.claude'),path=join(missingAncestor,'settings.json');
     const evidence={version:1,entries:[{path,exists:false,size:null,mtimeMs:null,ctimeMs:null,missingAncestor}]};
     assert.throws(()=>verifyConfigurationEvidence(evidence,[root],hash(evidence)),/denied/);
+    const managedAlias=join(root,'ClaudeCode');symlinkSync(target,managedAlias,process.platform==='win32'?'junction':'dir');
+    const managedPath=join(managedAlias,'managed-settings.json');
+    const managedEvidence={version:1,entries:[{path:managedPath,exists:false,size:null,mtimeMs:null,ctimeMs:null}]};
+    assert.throws(()=>verifyConfigurationEvidence(managedEvidence,[root],hash(managedEvidence),{...context(root),programFilesRoot:root}),/denied/);
   }finally{
     const actual=realpathSync(root),parent=realpathSync(tmpdir());assert.equal(actual.slice(0,parent.length+1).toLowerCase(),(parent+sep).toLowerCase());
     assert.match(actual.slice(parent.length+1),/^dco-consult-[A-Za-z0-9]+$/);rmSync(actual,{recursive:true,force:true});
@@ -99,6 +106,33 @@ test('only the exact Windows managed-file location is accepted; managed director
     for(const nonFile of ['HKLM:\\SOFTWARE\\Policies\\ClaudeCode','https://invalid.example/managed-settings.json']){
       const other={version:1,entries:[{path:nonFile,exists:false,size:null,mtimeMs:null,ctimeMs:null}]};assert.throws(()=>verifyConfigurationEvidence(other,[root],hash(other),ctx),/denied/);
     }
+  }finally{
+    const actual=realpathSync(root),parent=realpathSync(tmpdir());assert.equal(actual.slice(0,parent.length+1).toLowerCase(),(parent+sep).toLowerCase());
+    assert.match(actual.slice(parent.length+1),/^dco-consult-[A-Za-z0-9]+$/);rmSync(actual,{recursive:true,force:true});
+  }
+});
+
+test('Program Files is restricted to exact managed locations even when roots overlap',()=>{
+  const root=mkdtempSync(join(tmpdir(),'dco-consult-'));
+  try{
+    const programFiles=join(root,'Program Files');mkdirSync(programFiles);
+    const ctx={...context(programFiles),programFilesRoot:programFiles},managed=ctx.managedRoot;
+    const missing=(path:string,missingAncestor:string)=>({path,exists:false,size:null,mtimeMs:null,ctimeMs:null,missingAncestor});
+    for(const name of ['managed-settings.json','managed-mcp.json','managed-settings.d']){
+      const doc={version:1,entries:[missing(join(managed,name),managed)]};
+      assert.equal(verifyConfigurationEvidence(doc,[root],hash(doc),ctx),true);
+    }
+    for(const name of ['settings.json','plugins','hooks','skills','managed-settings.json']){
+      const doc={version:1,entries:[missing(join(programFiles,'unrelated',name),join(programFiles,'unrelated'))]};
+      assert.throws(()=>verifyConfigurationEvidence(doc,[root,programFiles],hash(doc),ctx),/denied/);
+    }
+    const managedPlugin={version:1,entries:[missing(join(managed,'plugins'),managed)]};
+    assert.throws(()=>verifyConfigurationEvidence(managedPlugin,[root],hash(managedPlugin),ctx),/denied/);
+    mkdirSync(managed);const path=join(managed,'managed-settings.json');writeFileSync(path,'inert');const s=lstatSync(path);
+    const present={version:1,entries:[{path,exists:true,size:s.size,mtimeMs:s.mtimeMs,ctimeMs:s.ctimeMs}]};
+    assert.equal(verifyConfigurationEvidence(present,[root],hash(present),ctx),true);
+    const contradictory={version:1,entries:[missing(path,managed)]};
+    assert.throws(()=>verifyConfigurationEvidence(contradictory,[root],hash(contradictory),ctx),/denied/);
   }finally{
     const actual=realpathSync(root),parent=realpathSync(tmpdir());assert.equal(actual.slice(0,parent.length+1).toLowerCase(),(parent+sep).toLowerCase());
     assert.match(actual.slice(parent.length+1),/^dco-consult-[A-Za-z0-9]+$/);rmSync(actual,{recursive:true,force:true});

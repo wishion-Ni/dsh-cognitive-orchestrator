@@ -31,12 +31,28 @@ test('canonical private records reject duplicate and ambiguous JSON',()=>{
   assert.throws(()=>parseCanonicalPrivateJson(Buffer.from([0xff,0xff])),/denied/);
 });
 
-test('disabled-credits attestation is distinct and cannot authorize execution',async()=>{
-  const base={...record(),riskDecision:'operator-verified-credits-disabled',ledgerLifecycle:'create',executionApproval:'not-authorized'};
-  const attested=validateOperatorRecord(base,now);assert.equal(attested.riskDecision,'operator-verified-credits-disabled');
-  await assert.rejects(()=>executeOfficialAttempt(attested),/denied/);
-  for(const bad of [{ledgerLifecycle:'resume',executionApproval:'approved'}, {subscriptionRoute:'api-key'},
-    {resourceDigest:'missing'}, {riskEvidenceDigest:'missing'}, {expiresAt:now}, {executionApproval:'approved'}])
-    assert.throws(()=>validateOperatorRecord({...base,...bad},now),/denied/);
+test('provider-control policy binds current evidence and does not mint an execution capability',async()=>{
+  const base={...record(),riskDecision:'operator-verified-credits-disabled',model:'claude-sonnet-5-5',argvDigest:h(p0Argv('claude-sonnet-5-5'))};
+  const economicControl={version:1,purpose:base.purpose,attemptId:base.attemptId,approvalId:base.approvalId,resourceDigest:base.resourceDigest,
+    authorityEvidenceDigest:base.authorityEvidenceDigest,authenticationEvidenceDigest:base.authenticationEvidenceDigest,authorityGeneration:base.authorityGeneration,
+    configurationDigest:base.configurationDigest,configurationCoverageDigest:base.configurationCoverageDigest,disclosureDigest:base.disclosureDigest,
+    privateRootDigest:base.privateRootDigest,executablePathDigest:base.executablePathDigest,model:base.model,
+    inputDigest:base.inputDigest,argvDigest:base.argvDigest,limitsDigest:base.limitsDigest,executableDigest:base.executableDigest,
+    subscriptionRoute:'subscription',usageCredits:'operator-attested-disabled',paidFallback:'prohibited',resourceAuthority:'operator-attested-control-reliance',
+    observedAt:now-10,expiresAt:now+1000};
+  const approved={...base,economicControl,riskEvidenceDigest:h(economicControl)};
+  const validated=validateOperatorRecord(approved,now);assert.equal(validated.riskDecision,'operator-verified-credits-disabled');
+  await assert.rejects(()=>executeOfficialAttempt(validated),/denied/);
+  const preparation={...approved,ledgerLifecycle:'create',executionApproval:'not-authorized'};
+  await assert.rejects(()=>executeOfficialAttempt(validateOperatorRecord(preparation,now)),/denied/);
+  for(const bad of [{subscriptionRoute:'api-key'}, {resourceDigest:'missing'}, {riskEvidenceDigest:'missing'},
+    {expiresAt:now}, {ledgerLifecycle:'create'}, {economicControl:undefined}, {attemptId:'cccccccc-cccc-4ccc-8ccc-cccccccccccc'}])
+    assert.throws(()=>validateOperatorRecord({...approved,...bad},now),/denied/);
+  for(const change of [{usageCredits:'unknown'}, {paidFallback:'allowed'}, {resourceAuthority:'unknown'}, {subscriptionRoute:'api-key'},
+    {resourceDigest:h('other')}, {observedAt:now+1}, {observedAt:now-3600001}, {expiresAt:now}, {expiresAt:now+999}, {expiresAt:now+1001}, {approvalId:'bad'}]){
+    const evidence={...economicControl,...change};
+    assert.throws(()=>validateOperatorRecord({...approved,economicControl:evidence,riskEvidenceDigest:h(evidence)},now),/denied/);
+  }
+  assert.throws(()=>validateOperatorRecord(approved,now+1000),/denied/);
   assert.equal(validateOperatorRecord(record(),now).riskDecision,'operator-accepted');
 });

@@ -15,9 +15,25 @@ const keys=['version','purpose','attemptId','approvalId','resourceDigest','autho
   'disclosureDigest','inputDigest','argvDigest','limitsDigest','model','subscriptionRoute','authorityDecision','riskDecision',
   'authenticationDecision','configurationDecision','storageDecision','clientStorageDecision','executionApproval','ledgerLifecycle','issuedAt','expiresAt'];
 const hash=(v:unknown)=>createHash('sha256').update(JSON.stringify(v)).digest('hex');
+const controlKeys=['version','purpose','attemptId','approvalId','resourceDigest','authorityEvidenceDigest','authenticationEvidenceDigest',
+  'authorityGeneration','configurationDigest','configurationCoverageDigest','disclosureDigest','privateRootDigest','executablePathDigest','model',
+  'inputDigest','argvDigest','limitsDigest','executableDigest','subscriptionRoute','usageCredits','paidFallback','resourceAuthority','observedAt','expiresAt'];
+function verifyOfficialControl(r:Record<string,any>,now:number){
+  const e=r.economicControl;
+  if(!e||typeof e!=='object'||Array.isArray(e)||Object.keys(e).sort().join(',')!==[...controlKeys].sort().join(',')||
+    e.version!==1||e.purpose!=='private-p0'||e.usageCredits!=='operator-attested-disabled'||e.paidFallback!=='prohibited'||
+    e.resourceAuthority!=='operator-attested-control-reliance' || e.subscriptionRoute!=='subscription'||
+    r.model!=='claude-sonnet-5-5'||
+    !['attemptId','approvalId','resourceDigest','authorityEvidenceDigest','authenticationEvidenceDigest','authorityGeneration','configurationDigest',
+      'configurationCoverageDigest','disclosureDigest','privateRootDigest','executablePathDigest','model','inputDigest','argvDigest','limitsDigest','executableDigest','subscriptionRoute'].every(k=>e[k]===r[k])||
+    !Number.isSafeInteger(e.observedAt)||!Number.isSafeInteger(e.expiresAt)||e.observedAt>r.issuedAt||e.observedAt>now||
+    e.expiresAt<=now||e.expiresAt!==r.expiresAt||e.expiresAt-e.observedAt>3600000||r.riskEvidenceDigest!==hash(e))throw Error('operator record denied');
+}
 export function validateOperatorRecord(record:unknown,now:number){
-  if(!record||typeof record!=='object'||Array.isArray(record)||Object.keys(record).sort().join(',')!==[...keys].sort().join(','))throw Error('operator record denied');
+  if(!record||typeof record!=='object'||Array.isArray(record))throw Error('operator record denied');
   const r=record as Record<string,any>;
+  const expectedKeys=r.riskDecision==='operator-verified-credits-disabled'?[...keys,'economicControl']:keys;
+  if(Object.keys(record).sort().join(',')!==[...expectedKeys].sort().join(','))throw Error('operator record denied');
   if(r.version!==1||r.purpose!=='private-p0'||!Number.isSafeInteger(r.authorityGeneration)||r.authorityGeneration<1||
     typeof r.attemptId!=='string'||typeof r.approvalId!=='string'||!uuid.test(r.attemptId)||!uuid.test(r.approvalId)||
     !['resourceDigest','authorityEvidenceDigest','riskEvidenceDigest','authenticationEvidenceDigest','clientStorageEvidenceDigest','configurationDigest','configurationCoverageDigest',
@@ -27,7 +43,7 @@ export function validateOperatorRecord(record:unknown,now:number){
     /[\x00-\x1f]/.test(r.executablePath)||r.executablePathDigest!==hash(r.executablePath)||
     r.executableDigest!==P0_EXECUTABLE_SHA256||r.inputDigest!==P0_INPUT_SHA256||r.subscriptionRoute!=='subscription'||
     r.authorityDecision!=='operator-verified'||
-    !(r.riskDecision==='operator-accepted'||(r.riskDecision==='operator-verified-credits-disabled'&&r.ledgerLifecycle==='create'&&r.executionApproval==='not-authorized'))||
+    !['operator-accepted','operator-verified-credits-disabled'].includes(r.riskDecision)||
     r.authenticationDecision!=='operator-verified-child-route'||
     r.configurationDecision!=='operator-verified'||r.clientStorageDecision!=='operator-verified-private'||
     r.storageDecision!=='operator-verified-private-nonsync'||!['create','resume'].includes(r.ledgerLifecycle)||
@@ -36,7 +52,8 @@ export function validateOperatorRecord(record:unknown,now:number){
     r.issuedAt>now||r.expiresAt<=now||r.expiresAt-r.issuedAt>3600000)throw Error('operator record denied');
   let argv:readonly string[];try{argv=p0Argv(r.model);}catch{throw Error('operator record denied');}
   if(r.argvDigest!==hash(argv)||r.limitsDigest!==hash(P0_LIMITS))throw Error('operator record denied');
-  return Object.freeze({...r});
+  if(r.riskDecision==='operator-verified-credits-disabled')verifyOfficialControl(r,now);
+  return Object.freeze({...r,...(r.economicControl?{economicControl:Object.freeze({...r.economicControl})}:{})});
 }
 
 // Read only the fixed host approval file after the private-root check. The
@@ -67,8 +84,8 @@ export function parseCanonicalPrivateJson(bytes:Buffer){
 function readHostOperatorRecord(){
   const root=resolveWindowsHostRoot('inspect').root,record=validateOperatorRecord(readCanonicalFile(root,'approval.json'),Date.now());
   const configuration=readCanonicalFile(root,'configuration.json'),folders=resolveWindowsHostFolders();
-  verifyConfigurationEvidence(configuration,[folders.profile,folders.appData,folders.localAppData,folders.programData,folders.programFiles,root],record.configurationDigest,
-    {model:record.model,argvDigest:record.argvDigest,coverageDigest:record.configurationCoverageDigest,managedRoot:join(folders.programFiles,'ClaudeCode'),now:Date.now(),approvalIssuedAt:record.issuedAt,requireExternalSources:true});
+  verifyConfigurationEvidence(configuration,[folders.profile,folders.appData,folders.localAppData,folders.programData,root],record.configurationDigest,
+    {model:record.model,argvDigest:record.argvDigest,coverageDigest:record.configurationCoverageDigest,managedRoot:join(folders.programFiles,'ClaudeCode'),programFilesRoot:folders.programFiles,now:Date.now(),approvalIssuedAt:record.issuedAt,requireExternalSources:true});
   const verified=resolveWindowsHostRoot('inspect').root;
   if(verified.toLowerCase()!==root.toLowerCase()||record.privateRootDigest!==hash(root))throw Error('operator record denied');
   return Object.freeze({root,record,configuration,folders});
