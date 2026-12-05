@@ -1,10 +1,13 @@
 import {spawn} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import {lstatSync,readFileSync,realpathSync,openSync,readSync,writeSync,closeSync,readdirSync,watch} from 'node:fs';
-import {basename,resolve,join,dirname} from 'node:path';
+import {basename,resolve,join,dirname,relative,sep,isAbsolute} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {createInterface} from 'node:readline/promises';
+import {performance} from 'node:perf_hooks';
 import {captureConsultProcess} from './capture.ts';
+import {cancelFirst} from './cancellation.ts';
+import {acquirePrivateConsole,confirmPrivateConsole} from './private-console.ts';
 import {p0Argv,p0Input,P0_LIMITS} from './p0-manifest.ts';
 import {ConsultLedger} from './ledger.ts';
 import {loadHostOperatorRecord} from './host-approval.ts';
@@ -54,7 +57,7 @@ export function fixtureBindingData(mode:string,deadlineMs=5000){
 async function launch(plan:{executable:string;argv:readonly string[];cwd:string;env:NodeJS.ProcessEnv;input:Buffer;
   stdoutLimit:number;stderrLimit:number;deadlineMs:number;cleanupMs:number;signal?:AbortSignal}){
   const child=spawn(plan.executable,[...plan.argv],{shell:false,cwd:plan.cwd,env:plan.env,windowsHide:true,stdio:['pipe','pipe','pipe']});
-  const stop=new AbortController(),cancel=()=>stop.abort();let pending:ReturnType<typeof captureConsultProcess>;
+  const started=performance.now(),stop=new AbortController(),cancel=()=>stop.abort(plan.signal?.reason);let pending:ReturnType<typeof captureConsultProcess>;
   plan.signal?.addEventListener('abort',cancel,{once:true});if(plan.signal?.aborted)cancel();
   try{
     try{pending=captureConsultProcess(child,{stdoutLimit:plan.stdoutLimit,stderrLimit:plan.stderrLimit,deadlineMs:plan.deadlineMs,
@@ -62,7 +65,7 @@ async function launch(plan:{executable:string;argv:readonly string[];cwd:string;
     catch{
       child.on('error',()=>{});try{child.kill();}catch{}child.stdin?.destroy();child.stdout?.destroy();child.stderr?.destroy();throw Error('capture unavailable');
     }
-    try{child.stdin!.end(plan.input);}catch{stop.abort();}
+    try{child.stdin!.end(plan.input);}catch{cancelFirst(stop,'stdin_failure',started,'unknown','unknown','process');}
     return await pending;
   }finally{plan.signal?.removeEventListener('abort',cancel);}
 }
@@ -109,7 +112,7 @@ async function executeAttempt(ledger:ConsultLedger,binding:any,revalidate:()=>vo
 export function persistUnknownObservation(ledger:ConsultLedger,attempt:string,observed:any){
   ledger.observe(attempt,{localClosure:observed.localClosure,outcome:'unknown',resultDigest:null,
     spawnObserved:observed.spawnObserved,exitObserved:observed.exitObserved,closeObserved:observed.closeObserved,
-    exitCode:observed.exitCode,signal:observed.signal,reason:observed.reason});
+    exitCode:observed.exitCode,signal:observed.signal,reason:observed.reason,...(observed.cancellation?{cancellation:observed.cancellation}:{})});
 }
 export function persistQuarantinedObservation(ledger:ConsultLedger,attempt:string,captured:any){
   try{persistUnknownObservation(ledger,attempt,captured.evidence);return true;}
@@ -117,17 +120,31 @@ export function persistQuarantinedObservation(ledger:ConsultLedger,attempt:strin
 }
 // Notifications are an additional stop signal, not proof that all changes
 // will be observed. Pre-launch and post-close validation remain mandatory.
-export function watchHostEvidence(paths:readonly string[],controller:AbortController){
+export function watchHostEvidence(paths:readonly string[],controller:AbortController,revalidate:()=>void=()=>{},
+  started=performance.now(),expiresAt=Number.POSITIVE_INFINITY){
   const watchers:ReturnType<typeof watch>[]=[];
   try{
     for(const path of new Set(paths)){
-      let target=path;
+      const item=basename(path)==='approval.json'?'approval':basename(path)==='configuration.json'?'configuration':'entry';
+      let target=path,watchDirectoryItself=false;
       while(true){
-        try{const stat=lstatSync(target);if(stat.isSymbolicLink()||(target!==path&&!stat.isDirectory()))throw Error('evidence watch denied');break;}
+        try{const stat=lstatSync(target);if(stat.isSymbolicLink()||(target!==path&&!stat.isDirectory()))throw Error('evidence watch denied');
+          if(target===path&&stat.isDirectory())watchDirectoryItself=true;
+          else if(target===path){target=dirname(target);const parent=lstatSync(target);if(!parent.isDirectory()||parent.isSymbolicLink())throw Error('evidence watch denied');}
+          break;}
         catch(e){if((e as NodeJS.ErrnoException).code!=='ENOENT')throw e;const parent=dirname(target);if(parent===target)throw Error('evidence watch denied');target=parent;}
       }
-      const watcher=watch(target,()=>controller.abort());
-      watcher.on('error',()=>controller.abort());watchers.push(watcher);
+      const remaining=relative(target,path);if(!watchDirectoryItself&&(!remaining||isAbsolute(remaining)||remaining==='..'||remaining.startsWith('..'+sep)))throw Error('evidence watch denied');
+      const first=watchDirectoryItself?'':remaining.split(sep)[0].toLowerCase();
+      const watcher=watch(target,(kind,name)=>{
+        if(controller.signal.aborted)return;
+        const event=kind==='change'||kind==='rename'?kind:'other';
+        try{revalidate();}catch{cancelFirst(controller,Date.now()>=expiresAt?'approval_expired':'configuration_invalidated',started,item,event);return;}
+        const filename=typeof name==='string'?name:'';
+        if(event==='other'||!filename||filename.includes('/')||filename.includes('\\')){cancelFirst(controller,'ambiguous_fs_event',started,item,!filename?'missing':event);return;}
+        if(watchDirectoryItself||filename.toLowerCase()===first)cancelFirst(controller,'ambiguous_fs_event',started,item,event);
+      });
+      watcher.on('error',()=>cancelFirst(controller,'watcher_error',started,item,'unknown'));watchers.push(watcher);
     }
     return ()=>{for(const watcher of watchers)watcher.close();};
   }catch(e){for(const watcher of watchers)watcher.close();throw e;}
@@ -159,9 +176,10 @@ export function makePrivateObservation(captured:any,plan:PrivateObservationPlan)
   },discard(){captured.discard();}});
 }
 export function deliverPrivateObservation(observation:{inspect:()=>{stdout:Buffer;stderr:Buffer};discard:()=>void},
-  plan:Pick<PrivateObservationPlan,'expiresAt'|'signal'>,consoleFd:number){
+  plan:Pick<PrivateObservationPlan,'expiresAt'|'signal'>,consoleOutput:{fd:number;verify:()=>void}){
   let content:{stdout:Buffer;stderr:Buffer}|undefined,display:Buffer|undefined;
   try{
+    consoleOutput.verify();
     content=observation.inspect();
     // Hex preserves the exact bytes without executing terminal controls.
     display=Buffer.from('Private stdout (exact bytes, hex):\r\n'+content.stdout.toString('hex')+
@@ -171,7 +189,8 @@ export function deliverPrivateObservation(observation:{inspect:()=>{stdout:Buffe
       // Check the wall clock and observed cancellation immediately before
       // each write, including after any preceding synchronous partial write.
       assertPrivateApproval(plan);
-      const written=writeSync(consoleFd,display,offset,display.length-offset);
+      consoleOutput.verify();assertPrivateApproval(plan);
+      const written=writeSync(consoleOutput.fd,display,offset,display.length-offset);
       if(written<=0)throw Error('private observation denied');offset+=written;
     }
   }catch{throw Error('private observation denied');}
@@ -240,13 +259,14 @@ export async function initializeStandaloneLedger(){
 export async function runStandaloneOfficial(){
   const blocked=()=>Object.freeze({status:'blocked',reason:'host_admission_denied',launchCount:0});
   if(process.platform!=='win32'||!process.stdin.isTTY||!process.stdout.isTTY)return blocked();
-  let consoleFd:number|undefined,ledger:ConsultLedger|undefined,creationAttempted=false,intentAttempted=false,authorizationAttempted=false;
+  let consoleOutput:ReturnType<typeof acquirePrivateConsole>|undefined,ledger:ConsultLedger|undefined,creationAttempted=false,intentAttempted=false,authorizationAttempted=false;
   let closeWatchers:(()=>void)|undefined,expiryTimer:ReturnType<typeof setTimeout>|undefined;
-  const controller=new AbortController(),cancel=()=>controller.abort();
+  const started=performance.now(),controller=new AbortController(),cancel=()=>cancelFirst(controller,'host_signal',started);
   try{
-    consoleFd=openSync('CONOUT$','w');
     const initial=loadHostOperatorRecord(),{root,record,folders}=initial;
     if(record.ledgerLifecycle!=='resume')return blocked();
+    consoleOutput=acquirePrivateConsole(record.executionApproval==='approved');
+    if(!await confirmPrivateConsole(record.expiresAt,consoleOutput))return blocked();
     resolveWindowsHostRoot('resume');
     const cwd=join(root,'work'),temp=join(root,'temp');
     const environment={SystemRoot:'C:\\Windows',WINDIR:'C:\\Windows',USERPROFILE:folders.profile,APPDATA:folders.appData,
@@ -260,8 +280,8 @@ export async function runStandaloneOfficial(){
     };
     revalidate();if(readdirSync(cwd).length!==0)throw Error('host admission denied');
     const evidencePaths=(initial.configuration as {entries:{path:string}[]}).entries.map(x=>x.path);
-    closeWatchers=watchHostEvidence([join(root,'approval.json'),join(root,'configuration.json'),...evidencePaths],controller);
-    expiryTimer=setTimeout(cancel,Math.max(1,record.expiresAt-Date.now()));
+    closeWatchers=watchHostEvidence([join(root,'approval.json'),join(root,'configuration.json'),...evidencePaths],controller,revalidate,started,record.expiresAt);
+    expiryTimer=setTimeout(()=>cancelFirst(controller,'approval_expired',started),Math.max(1,record.expiresAt-Date.now()));
     const binding=officialBinding(record),rootBinding=officialRootBinding(record),ledgerCapability=Object.freeze({});
     realLedgerPlans.set(ledgerCapability,{root,rootBinding,binding,attemptId:record.attemptId,lifecycle:'resume',revalidate});
     ledger=new ConsultLedger(root,'resume',{rootBinding,capacity:1,realCapability:ledgerCapability});
@@ -274,14 +294,14 @@ export async function runStandaloneOfficial(){
       if('discard' in result)result.discard();
       return Object.freeze({status:'unknown',durability:result.durability,launchCount:creationAttempted?1:0,remote:'unknown',effects:'unknown',usage:'unknown',billing:'unknown'});
     }
-    deliverPrivateObservation(result,{expiresAt:record.expiresAt,signal:controller.signal},consoleFd);
+    deliverPrivateObservation(result,{expiresAt:record.expiresAt,signal:controller.signal},consoleOutput);
     return Object.freeze({status:'unknown',durability:'recorded',launchCount:1,remote:'unknown',effects:'unknown',usage:'unknown',billing:'unknown'});
   }catch{return intentAttempted||authorizationAttempted||creationAttempted?Object.freeze({status:'unknown',durability:'unresolved',
     dispatch:creationAttempted?'possibly_sent':'not_started_locally',launchCount:creationAttempted?1:0,remote:'unknown',effects:'unknown',usage:'unknown',billing:'unknown'}):blocked();}
   finally{
     process.removeListener('SIGINT',cancel);process.removeListener('SIGTERM',cancel);
     if(expiryTimer)clearTimeout(expiryTimer);try{closeWatchers?.();}catch{}
-    try{ledger?.close();}catch{}if(consoleFd!==undefined)try{closeSync(consoleFd);}catch{}
+    try{ledger?.close();}catch{}try{consoleOutput?.close();}catch{}
   }
 }
 export async function executeFixtureAttempt(ledger:ConsultLedger,binding:any,input:string,options:FixtureOptions={}){

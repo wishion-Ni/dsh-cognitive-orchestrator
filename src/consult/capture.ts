@@ -1,4 +1,6 @@
 import type {ChildProcess} from 'node:child_process';
+import {performance} from 'node:perf_hooks';
+import {cancellationDetail} from './cancellation.ts';
 
 // Privileged host primitive only. It neither selects nor creates a child and
 // is not connected to the ordinary DSH interface or an actual provider.
@@ -10,10 +12,11 @@ export function captureConsultProcess(child:ChildProcess,options:{stdoutLimit:nu
     (options.signal!==undefined&&(typeof options.signal.aborted!=='boolean'||typeof options.signal.addEventListener!=='function'||typeof options.signal.removeEventListener!=='function')))throw Error('invalid capture boundary');
   const stdout=child.stdout,stderr=child.stderr;
   return new Promise<any>(resolve=>{
+    const started=performance.now();
     let done=false,spawnObserved=false,exitObserved=false,closeObserved=false,reason='closed',killRequested=false,consumed=false;
     let exitCode:number|null=null,exitSignal:string|null=null,out:Buffer[]=[],err:Buffer[]=[],outBytes=0,errBytes=0;
     let cleanupTimer:ReturnType<typeof setTimeout>|undefined;
-    const clear=()=>{out=[];err=[];consumed=true;};
+    const clear=()=>{for(const b of out)b.fill(0);for(const b of err)b.fill(0);out=[];err=[];consumed=true;};
     const finish=(closeCode:number|null,closeSignal:string|null)=>{
       if(done)return;done=true;clearTimeout(deadline);if(cleanupTimer)clearTimeout(cleanupTimer);options.signal?.removeEventListener('abort',cancel);
       const validStatus=(exitCode!==null&&Number.isSafeInteger(exitCode)&&exitSignal===null)||(exitCode===null&&typeof exitSignal==='string'&&exitSignal.length>0);
@@ -23,7 +26,8 @@ export function captureConsultProcess(child:ChildProcess,options:{stdoutLimit:nu
       if(!inspectable)clear();
       const evidence=Object.freeze({spawnObserved,exitObserved,closeObserved,localClosure:closeObserved?'observed':'unknown',executionExit,
         exitCode:exitObserved?exitCode:'unknown',signal:exitObserved?exitSignal:'unknown',reason,killRequested,
-        stdoutBytes:outBytes,stderrBytes:errBytes,remote:'unknown',effects:'unknown',usage:'unknown',billing:'unknown'});
+        stdoutBytes:outBytes,stderrBytes:errBytes,...(reason==='cancelled'?{cancellation:cancellationDetail(options.signal?.reason,started)}:{}),
+        remote:'unknown',effects:'unknown',usage:'unknown',billing:'unknown'});
       resolve(Object.freeze({evidence,inspect(){
         if(consumed||!inspectable||options.authorize('inspect')!==true)throw Error('private observation denied');
         const result={stdout:Buffer.concat(out),stderr:Buffer.concat(err)};clear();return result;

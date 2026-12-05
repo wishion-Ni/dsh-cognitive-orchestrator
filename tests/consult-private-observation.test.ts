@@ -60,7 +60,7 @@ test('expiry or observed cancellation before console delivery writes nothing and
       const plan={expiresAt:1001,signal:controller.signal,revalidate:()=>{}};
       const observation=makePrivateObservation(capture,plan);
       const delayed={inspect(){content=observation.inspect();if(mode==='expired')now=1001;else controller.abort();return content;},discard:observation.discard};
-      assert.throws(()=>deliverPrivateObservation(delayed,plan,123),/denied/);assert.equal(writes,0);
+      assert.throws(()=>deliverPrivateObservation(delayed,plan,{fd:123,verify(){}}),/denied/);assert.equal(writes,0);
       assert.ok(content);assert.ok(content.stdout.every(x=>x===0));assert.ok(content.stderr.every(x=>x===0));
       assert.throws(()=>capture.inspect(),/denied/);
     }finally{Date.now=originalClock;(fs as any).writeSync=originalWrite;syncBuiltinESMExports();capture.discard();}
@@ -73,7 +73,7 @@ test('current approval permits one private observation and lossless console deli
     Date.now=()=>1000;
     (fs as any).writeSync=(_fd:number,bytes:Buffer,offset:number,length:number)=>{writes.push(Buffer.from(bytes.subarray(offset,offset+length)));return length;};syncBuiltinESMExports();
     const plan={expiresAt:1001,revalidate:()=>{}};const observation=makePrivateObservation(capture,plan);
-    deliverPrivateObservation(observation,plan,123);
+    deliverPrivateObservation(observation,plan,{fd:123,verify(){}});
     const text=Buffer.concat(writes).toString('ascii'),stdout=text.match(/Private stdout \(exact bytes, hex\):\r\n([0-9a-f]*)\r\n/);
     assert.ok(stdout);assert.match(Buffer.from(stdout[1],'hex').toString('utf8'),/inert diagnostic/);
     assert.throws(()=>observation.inspect(),/denied/);assert.throws(()=>capture.inspect(),/denied/);
@@ -86,7 +86,17 @@ test('expiry during a partial console write fences the remaining bytes',async()=
     Date.now=()=>now;
     (fs as any).writeSync=()=>{writes++;now=1001;return 1;};syncBuiltinESMExports();
     const plan={expiresAt:1001,revalidate:()=>{}};const observation=makePrivateObservation(capture,plan);
-    assert.throws(()=>deliverPrivateObservation(observation,plan,123),/denied/);assert.equal(writes,1);
+    assert.throws(()=>deliverPrivateObservation(observation,plan,{fd:123,verify(){}}),/denied/);assert.equal(writes,1);
     assert.throws(()=>capture.inspect(),/denied/);
   }finally{Date.now=originalClock;(fs as any).writeSync=originalWrite;syncBuiltinESMExports();capture.discard();}
+});
+
+test('invalid console denies private inspection and discards captured bytes',async()=>{
+  const capture=await runFixtureProcess('inert diagnostic');let writes=0;const originalWrite=fs.writeSync;
+  try{
+    (fs as any).writeSync=()=>{writes++;return 1;};syncBuiltinESMExports();
+    const plan={expiresAt:Date.now()+10000,revalidate:()=>{}},observation=makePrivateObservation(capture,plan);
+    assert.throws(()=>deliverPrivateObservation(observation,plan,{fd:123,verify(){throw Error('invalid console');}}),/denied/);
+    assert.equal(writes,0);assert.throws(()=>capture.inspect(),/denied/);
+  }finally{(fs as any).writeSync=originalWrite;syncBuiltinESMExports();capture.discard();}
 });

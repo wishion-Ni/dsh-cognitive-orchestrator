@@ -110,7 +110,7 @@ export class ConsultLedger {
   }
   observe(id:string,observation:{localClosure:'observed'|'unknown';outcome:'unknown'|'valid';resultDigest:string|null;
     spawnObserved?:boolean;exitObserved?:boolean;closeObserved?:boolean;exitCode?:number|null;signal?:string|null;
-    reason?:string;parserValid?:boolean;cancelled?:boolean;conflicting?:boolean}){
+    reason?:string;parserValid?:boolean;cancelled?:boolean;conflicting?:boolean;cancellation?:{source:string;elapsedMs:number;item:string;event:string;origin:string}}){
     if(!observation||!['observed','unknown'].includes(observation.localClosure)||!['unknown','valid'].includes(observation.outcome)||
       (observation.localClosure==='observed'&&observation.closeObserved!==true)||(observation.localClosure==='unknown'&&observation.closeObserved===true)||
       (observation.outcome==='valid'?!digestPattern.test(observation.resultDigest??''):observation.resultDigest!==null))throw Error('invalid observation');
@@ -121,9 +121,14 @@ export class ConsultLedger {
         observation.parserValid!==true||observation.cancelled!==false||observation.conflicting!==false))throw Error('success evidence incomplete');
       a.localClosure=observation.localClosure;a.outcome=observation.outcome;a.resultDigest=observation.resultDigest;
       const flag=(v:unknown)=>typeof v==='boolean'?v:null;
+      const c=observation.cancellation;
+      if(c!==undefined&&(observation.reason!=='cancelled'||!['approval_expired','host_signal','configuration_invalidated','watcher_error','ambiguous_fs_event','stdin_failure','unknown'].includes(c.source)||
+        !Number.isSafeInteger(c.elapsedMs)||c.elapsedMs<0||c.elapsedMs>600000||!['approval','configuration','entry','unknown'].includes(c.item)||
+        !['change','rename','missing','other','unknown'].includes(c.event)||!['host','process'].includes(c.origin)||
+        Object.keys(c).sort().join(',')!=='elapsedMs,event,item,origin,source'))throw Error('invalid cancellation');
       a.processObservation={spawnObserved:flag(observation.spawnObserved),exitObserved:flag(observation.exitObserved),closeObserved:flag(observation.closeObserved),
         exitCode:observation.exitCode===null?null:Number.isSafeInteger(observation.exitCode)?observation.exitCode:'unknown',signal:observation.signal===null?null:typeof observation.signal==='string'&&/^SIG[A-Z0-9]+$/.test(observation.signal)?observation.signal:'unknown',
-        reason:['closed','timeout','cancelled','stdout_limit','stderr_limit','stream_error'].includes(observation.reason??'')?observation.reason:'unknown'};
+        reason:['closed','timeout','cancelled','stdout_limit','stderr_limit','stream_error'].includes(observation.reason??'')?observation.reason:'unknown',...(c?{cancellation:copy(c)}:{})};
       a.phase=observation.localClosure==='observed'?'closed':'unknown';s.events.push({attempt:id,type:'observation'});});
   }
   cancel(id:string){
