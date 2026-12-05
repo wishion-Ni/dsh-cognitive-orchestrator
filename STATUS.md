@@ -13,3 +13,4 @@ Generated from `tasks/registry.json`. This is not a second task registry.
 | DCO-007 | 3 activation gate | Real provider authorization and safety admission | ready | DCO-006 |
 | DCO-008 | 4 evaluation | Collaboration quality and resource economy benchmark | blocked | DCO-007 |
 | DCO-009 | 5 deployment | Personal environment deployment and maintenance | blocked | DCO-008 |
+| DCO-010 | Offline collaboration | Offline Cognitive Collaboration MVP | accepted | DCO-005, DCO-006 |
