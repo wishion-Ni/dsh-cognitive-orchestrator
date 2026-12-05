@@ -1,5 +1,7 @@
 # Initial requirements (v0.1)
 
+**ADR-0010 scoped applicability:** For eligible ordinary public, non-sensitive, no-tool P0 only, R16's economic prerequisite and applicable containment requirements use ADR-0010's current official economic-control evidence, applicable authority, defined responsibility and independently verified risk-proportionate trusted-host boundary in place of an absolute subscription zero-charge guarantee and unconditional full OS isolation. Scope-appropriate containment, controlled entry and the remaining gates remain mandatory. R03 and all other scopes, including existing private diagnostic exceptions, remain unchanged. This is policy design, not execution authority.
+
 **ADR-0009 practical P0 amendment:** A separately authorized no-tool P0 can use a valid, exact-bound result with remote activity and incomplete usage honestly unknown, subject to ADR-0009's disclosure, persistence, local-close and scoped-recovery conditions. Unknown allocations remain reserved; no automatic retry or unauthorized spending. The reviewed offline reference remains intact, and this direction does not grant resource admission, ordinary release or execution authority. Registry acceptance is unchanged.
 
 These are targets, not implemented features. Priorities are provisional until architecture review.
@@ -29,7 +31,7 @@ Phase −1 compares existing projects at pinned revisions, including licenses/se
 
 ## Scope additions
 
-**ADR-0008 single private P0 exception.** For that one separately authorized diagnostic only, R16's unconditional proof of zero incremental charges is replaced by the explicitly authorized, resource-bound B3 risk contract and B5 trusted-host boundary in [ADR-0008](decisions/ADR-0008.md). R03's no additional API charges, applicable organizational authority, entitlement and supported authentication remain mandatory. The DCO-007 registry acceptance criteria and all ordinary/P1–P4 gates remain unchanged; this is not authorization to run the diagnostic.
+**ADR-0008 single private P0 exception.** For that one separately authorized diagnostic only, R16's unconditional proof of zero incremental charges is replaced by the explicitly authorized, resource-bound B3 risk contract and B5 trusted-host boundary in [ADR-0008](decisions/ADR-0008.md). R03's no additional API charges, applicable organizational authority, entitlement and supported authentication remain mandatory. At ADR-0008 adoption the DCO-007 registry acceptance criteria and ordinary/P1–P4 gates remained unchanged; the later, separately scoped ADR-0010 amendments appear above. Neither adoption authorizes the diagnostic.
 
 Authorized use of included subscription allowance is ordinary resource consumption, not an additional monetary charge. Optimize useful engineering outcomes within applicable resource constraints rather than unconditionally minimizing token use. This does not authorize deliberate exhaustion, extra charges, paid fallback, unauthorized organizational use or a real launch; engineering readiness, resource authorization and execution authorization remain distinct.
 

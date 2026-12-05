@@ -200,10 +200,10 @@
       ],
       "spec": "docs/implementation/DCO-007.md",
       "acceptance": [
-        "Applicable resource entitlement, permitted purpose, supported authentication and no incremental charges verified",
-        "Version-specific exclusive mediation and scope-appropriate containment independently verified",
+        "Applicable resource entitlement, permitted purpose and supported authentication verified; for eligible ADR-0010 ordinary P0, current official disabled Usage Credits, applicable authority for residual service uncertainty and defined monetary responsibility verified; for all other scopes the original no-incremental-charge requirement remains, subject only to existing explicitly scoped ADR-0008 private-P0 exceptions",
+        "Version-specific exclusive mediation and scope-appropriate containment independently verified; eligible ADR-0010 ordinary P0 may use its independently reviewed trusted-host boundary; all other scopes retain existing containment requirements",
         "Durable dispatch intent, single-writer recovery, reconciliation and cancellation verified",
-        "Explicit owner authorization per resource and scope before any bounded live smoke test",
+        "Explicit owner authorization per resource and scope before any bounded live smoke test; an eligible ADR-0010 grant expressly covering the bounded test session may authorize distinct in-scope Attempts with independent per-Attempt admission; outside that scope existing separate authorization requirements, including private-P0, remain",
         "No credential handling, quota evasion, unauthorized spend or production changes; unresolved gate blocks activation"
       ],
       "evidence": [
