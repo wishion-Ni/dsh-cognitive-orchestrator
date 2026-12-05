@@ -275,6 +275,28 @@
         "reference": "https://github.com/wishion-Ni/dsh-cognitive-orchestrator/pull/8#pullrequestreview-6203410888",
         "date": "2026-12-05"
       }
+    },
+    {
+      "id": "DCO-011",
+      "phase": "Offline collaboration",
+      "title": "Cognitive Escalation Protocol and Lean Skill",
+      "status": "review_ready",
+      "depends_on": [
+        "DCO-006",
+        "DCO-010"
+      ],
+      "spec": "docs/implementation/DCO-011.md",
+      "acceptance": [
+        "Concise synthetic-only Skill describes selective escalation and preserves existing authority and request contracts",
+        "Trusted candidate and attempt state bind review identity; defective, mismatched, partial and unknown results are handled explicitly",
+        "Evaluation separates unanswered and incorrect answers, proposals, denials and expert dispatches",
+        "Matched guarded DSH fixtures measure Skill loading, catalogue, request and schema bytes while preserving Fast Path",
+        "Accepted core, DSH host and DCO-010 regressions pass with sanitized evidence and independent review"
+      ],
+      "evidence": [
+        "docs/evidence/DCO-011.md"
+      ],
+      "review": null
     }
   ]
 }
