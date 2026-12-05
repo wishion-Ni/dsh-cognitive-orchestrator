@@ -246,6 +246,28 @@
       ],
       "evidence": [],
       "review": null
+    },
+    {
+      "id": "DCO-010",
+      "phase": "Offline collaboration",
+      "title": "Offline Cognitive Collaboration MVP",
+      "status": "review_ready",
+      "depends_on": [
+        "DCO-005",
+        "DCO-006"
+      ],
+      "spec": "docs/implementation/DCO-010.md",
+      "acceptance": [
+        "Reusable scripted coordinator loop uses accepted synthetic core and DSH host without extra routing requests",
+        "At least 16 public-safe scenarios cover routing, authority, budgets, expert results and independent grading",
+        "Matched offline evaluation covers B0 through B3 and reports unknowns, failures and overhead",
+        "Synthetic DSH fast path has one coordinator request and no controller, expert, ledger or receipt",
+        "Offline core, isolated host and scenario regressions pass with sanitized evidence and independent review"
+      ],
+      "evidence": [
+        "docs/evidence/DCO-010.md"
+      ],
+      "review": null
     }
   ]
 }
