@@ -19,9 +19,10 @@ import {verifyOfficialExecutable} from './official-identity.ts';
 // by the host; fixture identity never creates an official capability.
 type OfficialPlan={executable:string;model:string;cwd:string;env:NodeJS.ProcessEnv;signal?:AbortSignal;
   ledger:ConsultLedger;binding:any;attemptId:string;expiresAt:number;revalidate:()=>void;
+  continuation?:unknown;
   onIntentAttempt:()=>void;onAuthorizationAttempt:()=>void;onCreationAttempt:()=>void};
 const officialPlans=new WeakMap<object,OfficialPlan>();
-type RealLedgerPlan={root:string;rootBinding:string;binding:any;attemptId:string;lifecycle:'create'|'resume';revalidate:()=>void};
+type RealLedgerPlan={root:string;rootBinding:string;binding:any;attemptId:string;lifecycle:'create'|'resume';revalidate:()=>void;continuation?:unknown};
 const realLedgerPlans=new WeakMap<object,RealLedgerPlan>();
 // Only the standalone host loader can populate this map after its private
 // record, root, configuration and operator-decision checks have succeeded.
@@ -30,8 +31,9 @@ export function realLedgerPolicy(capability:object,root:string){
   if(!plan||plan.binding?.resource==='inert-resource'||plan.binding?.model==='inert-model'||
     resolve(root).toLowerCase()!==resolve(plan.root).toLowerCase())throw Error('real ledger denied');
   return Object.freeze({rootBinding:plan.rootBinding,capacity:1,lifecycle:plan.lifecycle,authorize:(binding:any,action:string,evidence:any)=>{
-    if(!['intent','launch'].includes(action)||JSON.stringify(binding)!==JSON.stringify(plan.binding)||evidence?.attemptId!==plan.attemptId||
-      (action==='intent'&&evidence?.allocation!==1))return false;
+    if(!['intent','launch','continuation'].includes(action)||JSON.stringify(binding)!==JSON.stringify(plan.binding)||evidence?.attemptId!==plan.attemptId||
+      (action==='intent'&&evidence?.allocation!==1)||
+      (action==='continuation'&&(!plan.continuation||evidence?.allocation!==1||JSON.stringify(evidence?.decision)!==JSON.stringify(plan.continuation))))return false;
     try{plan.revalidate();return true;}catch{return false;}
   }});
 }
@@ -104,8 +106,8 @@ export async function runFixtureProcess(input:string,options:FixtureOptions={}){
 // The ledger commits before this private dispatcher invokes either creator.
 // A failure after authorization is ambiguous and must remain unresolved.
 async function executeAttempt(ledger:ConsultLedger,binding:any,revalidate:()=>void,create:()=>Promise<any>,attemptId?:string,
-  hooks?:{intent:()=>void;authorization:()=>void}){
-  revalidate();hooks?.intent();const attempt=ledger.begin(binding,1,attemptId);revalidate();hooks?.authorization();
+  hooks?:{intent:()=>void;authorization:()=>void},continuation?:unknown){
+  revalidate();hooks?.intent();const attempt=continuation?ledger.beginContinuation(binding,continuation):ledger.begin(binding,1,attemptId);revalidate();hooks?.authorization();
   const permit=ledger.authorizeLaunch(attempt,binding);ledger.consumeLaunch(permit);
   try{return {attempt,capture:await create()};}catch{return {attempt,capture:null};}
 }
@@ -203,7 +205,7 @@ export async function executeOfficialAttempt(capability:object){
   const plan=officialPlans.get(capability);if(!plan)throw Error('official launch denied');
   officialPlans.delete(capability);
   const execution=await executeAttempt(plan.ledger,plan.binding,plan.revalidate,()=>runOfficialProcess(plan),plan.attemptId,
-    {intent:plan.onIntentAttempt,authorization:plan.onAuthorizationAttempt});
+    {intent:plan.onIntentAttempt,authorization:plan.onAuthorizationAttempt},plan.continuation);
   if(!execution.capture)return Object.freeze({status:'unknown',durability:'unresolved',remote:'unknown',effects:'unknown',usage:'unknown',billing:'unknown'});
   const captured=execution.capture,observed=captured.evidence;
   if(!persistQuarantinedObservation(plan.ledger,execution.attempt,captured))
@@ -283,10 +285,10 @@ export async function runStandaloneOfficial(){
     closeWatchers=watchHostEvidence([join(root,'approval.json'),join(root,'configuration.json'),...evidencePaths],controller,revalidate,started,record.expiresAt);
     expiryTimer=setTimeout(()=>cancelFirst(controller,'approval_expired',started),Math.max(1,record.expiresAt-Date.now()));
     const binding=officialBinding(record),rootBinding=officialRootBinding(record),ledgerCapability=Object.freeze({});
-    realLedgerPlans.set(ledgerCapability,{root,rootBinding,binding,attemptId:record.attemptId,lifecycle:'resume',revalidate});
+    realLedgerPlans.set(ledgerCapability,{root,rootBinding,binding,attemptId:record.attemptId,lifecycle:'resume',revalidate,continuation:record.continuation});
     ledger=new ConsultLedger(root,'resume',{rootBinding,capacity:1,realCapability:ledgerCapability});
     const capability=Object.freeze({});officialPlans.set(capability,{executable:record.executablePath,model:record.model,cwd,env:environment,
-      signal:controller.signal,ledger,binding,attemptId:record.attemptId,expiresAt:record.expiresAt,revalidate,
+      signal:controller.signal,ledger,binding,attemptId:record.attemptId,expiresAt:record.expiresAt,revalidate,continuation:record.continuation,
       onIntentAttempt:()=>{intentAttempted=true;},onAuthorizationAttempt:()=>{authorizationAttempted=true;},onCreationAttempt:()=>{creationAttempted=true;}});
     process.on('SIGINT',cancel);process.on('SIGTERM',cancel);
     const result=await executeOfficialAttempt(capability);
@@ -304,12 +306,12 @@ export async function runStandaloneOfficial(){
     try{ledger?.close();}catch{}try{consoleOutput?.close();}catch{}
   }
 }
-export async function executeFixtureAttempt(ledger:ConsultLedger,binding:any,input:string,options:FixtureOptions={}){
+export async function executeFixtureAttempt(ledger:ConsultLedger,binding:any,input:string,options:FixtureOptions={},continuation?:unknown){
   checkFixtureRequest(input,options);
   const revalidate=()=>{
     checkFixtureRequest(input,options);const actual=fixtureBindingData(options.mode??'normal',options.deadlineMs??5000);
     if(binding?.inputDigest!==hash(input)||binding?.resource!=='inert-resource'||binding?.model!=='inert-model'||
       Object.entries(actual).some(([key,value])=>binding?.[key]!==value))throw Error('fixture input denied');
   };
-  return await executeAttempt(ledger,binding,revalidate,()=>runFixtureProcess(input,options));
+  return await executeAttempt(ledger,binding,revalidate,()=>runFixtureProcess(input,options),(continuation as any)?.newAttemptId,undefined,continuation);
 }

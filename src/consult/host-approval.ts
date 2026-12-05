@@ -4,6 +4,7 @@ import {join,win32} from 'node:path';
 import {p0Argv,P0_EXECUTABLE_SHA256,P0_INPUT_SHA256,P0_LIMITS} from './p0-manifest.ts';
 import {resolveWindowsHostRoot,resolveWindowsHostFolders} from './windows-private-root.ts';
 import {verifyConfigurationEvidence} from './config-evidence.ts';
+import {validateContinuationDecision} from './continuation.ts';
 
 // Structural verification is not authority issuance. Only the future
 // host-private loader may treat a record as an operator attestation after
@@ -32,7 +33,8 @@ function verifyOfficialControl(r:Record<string,any>,now:number){
 export function validateOperatorRecord(record:unknown,now:number){
   if(!record||typeof record!=='object'||Array.isArray(record))throw Error('operator record denied');
   const r=record as Record<string,any>;
-  const expectedKeys=r.riskDecision==='operator-verified-credits-disabled'?[...keys,'economicControl']:keys;
+  const expectedKeys=[...keys,...(r.riskDecision==='operator-verified-credits-disabled'?['economicControl']:[]),
+    ...(Object.hasOwn(r,'continuation')?['continuation']:[])];
   if(Object.keys(record).sort().join(',')!==[...expectedKeys].sort().join(','))throw Error('operator record denied');
   if(r.version!==1||r.purpose!=='private-p0'||!Number.isSafeInteger(r.authorityGeneration)||r.authorityGeneration<1||
     typeof r.attemptId!=='string'||typeof r.approvalId!=='string'||!uuid.test(r.attemptId)||!uuid.test(r.approvalId)||
@@ -53,7 +55,8 @@ export function validateOperatorRecord(record:unknown,now:number){
   let argv:readonly string[];try{argv=p0Argv(r.model);}catch{throw Error('operator record denied');}
   if(r.argvDigest!==hash(argv)||r.limitsDigest!==hash(P0_LIMITS))throw Error('operator record denied');
   if(r.riskDecision==='operator-verified-credits-disabled')verifyOfficialControl(r,now);
-  return Object.freeze({...r,...(r.economicControl?{economicControl:Object.freeze({...r.economicControl})}:{})});
+  const continuation=Object.hasOwn(r,'continuation')?validateContinuationDecision(r.continuation,r,now):undefined;
+  return Object.freeze({...r,...(r.economicControl?{economicControl:Object.freeze({...r.economicControl})}:{}),...(continuation?{continuation}:{})});
 }
 
 // Read only the fixed host approval file after the private-root check. The

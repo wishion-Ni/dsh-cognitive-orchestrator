@@ -3,6 +3,7 @@ import {createHash,randomUUID} from 'node:crypto';
 import {existsSync,lstatSync,mkdirSync,realpathSync,writeFileSync,readFileSync} from 'node:fs';
 import {join,resolve} from 'node:path';
 import {realLedgerPolicy} from './claude-cli.ts';
+import {validateContinuationDecision} from './continuation.ts';
 
 // The constructor and authority callback belong to the trusted host, never to
 // a model-facing tool. This ledger records decisions; it cannot create external
@@ -17,7 +18,7 @@ type Binding={taskId:string;inputDigest:string;artifactDigest:string|null;resour
   executableDigest:string;model:string;argvDigest:string;configurationDigest:string;limitsDigest:string;
   disclosureDigest:string;recipient:string;baseline:string;worktree:string;reviewOf:string|null};
 type Attempt={id:string;binding:Binding;bindingDigest:string;allocation:number;phase:string;launchConsumed:boolean;
-  localClosure:string;remote:string;effects:string;usage:string;billing:string;outcome:string;resultDigest:string|null;processObservation:any};
+  localClosure:string;remote:string;effects:string;usage:string;billing:string;outcome:string;resultDigest:string|null;processObservation:any;continuation?:any};
 type State={version:number;rootBinding:string;capacity:number;attempts:Attempt[];events:any[];suspensions:any[];releases:any[];acceptances:any[]};
 const keys=['taskId','inputDigest','artifactDigest','resource','authorityGeneration','executableDigest','model','argvDigest','configurationDigest','limitsDigest','disclosureDigest','recipient','baseline','worktree','reviewOf'];
 const applies=(x:any,b:Binding)=>x.scope==='ledger'||x.scope==='resource'&&x.target===b.resource||x.scope==='worktree'&&x.target===b.worktree||x.scope==='request'&&x.target===b.taskId;
@@ -27,6 +28,23 @@ function validBinding(b:any):b is Binding {
     ['inputDigest','executableDigest','argvDigest','configurationDigest','limitsDigest','disclosureDigest'].every(k=>typeof b[k]==='string'&&digestPattern.test(b[k]))&&
     (b.artifactDigest===null||digestPattern.test(b.artifactDigest))&&(b.reviewOf===null||typeof b.reviewOf==='string'&&b.reviewOf.length>0&&b.reviewOf.length<=256)&&
     Number.isSafeInteger(b.authorityGeneration)&&b.authorityGeneration>=0;
+}
+function validContinuationState(s:State){
+  if(s.capacity!==2||s.attempts.length!==2||s.events.length<5)return false;
+  const [prior,next]=s.attempts,policy=s.events[3],link=next?.continuation;
+  if(!prior||!next||!policy||policy.type!=='continuation_policy'||!link||
+    Object.keys(link).sort().join(',')!=='decisionDigest,priorAttemptDigest,priorAttemptId'||
+    !digestPattern.test(link.decisionDigest)||link.priorAttemptId!==prior.id||link.priorAttemptDigest!==digest(prior)||
+    policy.priorAttemptId!==prior.id||policy.newAttemptId!==next.id||policy.priorAttemptDigest!==link.priorAttemptDigest||
+    policy.decisionDigest!==link.decisionDigest||!digestPattern.test(policy.expectedStateDigest??'')||
+    !['policyEvidenceDigest','overlapAuthorityEvidenceDigest','allocationAuthorityEvidenceDigest','localStopEvidenceDigest','integrityEvidenceDigest'].every(k=>digestPattern.test(policy[k]??''))||
+    s.events[4]?.type!=='intent'||s.events[4]?.attempt!==next.id||prior.allocation!==1||next.allocation!==1||
+    next.binding.taskId!=='p0-'+next.id||next.binding.authorityGeneration<=prior.binding.authorityGeneration||
+    !['resource','worktree','inputDigest','executableDigest','model','argvDigest','limitsDigest','recipient','baseline'].every(k=>(prior.binding as any)[k]===(next.binding as any)[k])||
+    prior.phase!=='closed'||prior.launchConsumed!==true||prior.localClosure!=='observed'||prior.outcome!=='unknown'||prior.resultDigest!==null||
+    !['remote','effects','usage','billing'].every(k=>(prior as any)[k]==='unknown'))return false;
+  const old={...s,capacity:1,attempts:[prior],events:s.events.slice(0,3),suspensions:[],releases:[],acceptances:[]};
+  return digest(old)===policy.expectedStateDigest;
 }
 export class ConsultLedger {
   #lock;#db;#rootBinding;#capacity;#check;#real;#closed=false;#failed=false;#handles=new WeakSet<object>();
@@ -66,7 +84,8 @@ export class ConsultLedger {
     if(this.#closed)throw Error('ledger closed');const row=this.#db.prepare('SELECT payload,checksum FROM state WHERE id=1').get();
     if(!row||hash(row.payload)!==row.checksum)throw Error('ledger checksum');
     const s=JSON.parse(row.payload);
-    if(s.version!==1||s.rootBinding!==this.#rootBinding||s.capacity!==this.#capacity||!Array.isArray(s.attempts)||!Array.isArray(s.events)||!Array.isArray(s.suspensions)||!Array.isArray(s.releases)||!Array.isArray(s.acceptances))throw Error('ledger binding');
+    if(s.version!==1||s.rootBinding!==this.#rootBinding||!Array.isArray(s.attempts)||!Array.isArray(s.events)||!Array.isArray(s.suspensions)||!Array.isArray(s.releases)||!Array.isArray(s.acceptances)||
+      (s.capacity!==this.#capacity&&!(this.#capacity===1&&validContinuationState(s))))throw Error('ledger binding');
     const ids=new Set();for(const a of s.attempts){if(!a||!validBinding(a.binding)||(!this.#real&&(a.binding.resource!=='inert-resource'||a.binding.model!=='inert-model'))||digest(a.binding)!==a.bindingDigest||!phases.has(a.phase)||!Number.isSafeInteger(a.allocation)||a.allocation<1||ids.has(a.id)||typeof a.launchConsumed!=='boolean')throw Error('invalid attempt');ids.add(a.id);}
     return s;
   }
@@ -94,6 +113,39 @@ export class ConsultLedger {
       if(s.attempts.some(a=>a.id===id))throw Error('duplicate attempt');
       const a:Attempt={id,binding:copy(binding),bindingDigest:digest(binding),allocation,phase:'intent',launchConsumed:false,localClosure:'unknown',remote:'unknown',effects:'unknown',usage:'unknown',billing:'unknown',outcome:'unknown',resultDigest:null,processObservation:null};
       s.attempts.push(a);s.events.push({attempt:a.id,type:'intent'});return a.id;
+    });
+  }
+  beginContinuation(binding:Binding,decision:unknown){
+    const d=decision as any,now=Date.now();
+    if(!validBinding(binding)||(!this.#real&&(binding.resource!=='inert-resource'||binding.model!=='inert-model'))||!d||typeof d!=='object')throw Error('continuation denied');
+    const record={...d,attemptId:d.newAttemptId,riskDecision:'operator-verified-credits-disabled',ledgerLifecycle:'resume',executionApproval:'approved'};
+    validateContinuationDecision(d,record,now,!this.#real);
+    const authorization={attemptId:d.newAttemptId,allocation:1,decision:copy(d)};
+    if(this.#capacity!==1||this.#check(copy(binding),'continuation',authorization)!==true||this.#check(copy(binding),'intent',{attemptId:d.newAttemptId,allocation:1})!==true)throw Error('continuation denied');
+    return this.#tx(s=>{
+      validateContinuationDecision(d,record,Date.now(),!this.#real);
+      if(this.#check(copy(binding),'continuation',authorization)!==true||this.#check(copy(binding),'intent',{attemptId:d.newAttemptId,allocation:1})!==true)throw Error('continuation denied');
+      if(s.capacity!==1||s.attempts.length!==1||s.events.length!==3||s.suspensions.length||s.releases.length||s.acceptances.length||
+        digest(s)!==d.expectedStateDigest||s.rootBinding!==d.rootBinding)throw Error('continuation prior state denied');
+      const prior=s.attempts[0],o=prior.processObservation;
+      if(prior.id!==d.priorAttemptId||digest(prior)!==d.priorAttemptDigest||prior.allocation!==1||prior.phase!=='closed'||prior.launchConsumed!==true||
+        prior.localClosure!=='observed'||prior.outcome!=='unknown'||prior.resultDigest!==null||!['remote','effects','usage','billing'].every(k=>(prior as any)[k]==='unknown')||
+        !o||o.spawnObserved!==true||o.exitObserved!==true||o.closeObserved!==true||o.exitCode!==null||o.signal!=='SIGTERM'||o.reason!=='cancelled'||
+        s.events.some((e,i)=>e.attempt!==prior.id||e.type!==['intent','launch_authorized','observation'][i]))throw Error('continuation prior attempt denied');
+      if(binding.taskId!=='p0-'+d.newAttemptId||binding.reviewOf!==null||binding.artifactDigest!==null||
+        binding.resource!==d.resourceDigest||binding.worktree!==d.privateRootDigest||binding.authorityGeneration!==d.authorityGeneration||
+        binding.authorityGeneration<=prior.binding.authorityGeneration||prior.binding.resource!==binding.resource||prior.binding.worktree!==binding.worktree||
+        !['inputDigest','executableDigest','model','argvDigest','limitsDigest','recipient','baseline'].every(k=>(prior.binding as any)[k]===(binding as any)[k])||
+        !['inputDigest','executableDigest','model','argvDigest','limitsDigest','disclosureDigest'].every(k=>(binding as any)[k]===d[k]))throw Error('continuation binding denied');
+      const link={priorAttemptId:prior.id,priorAttemptDigest:d.priorAttemptDigest,decisionDigest:digest(d)};
+      const next:Attempt={id:d.newAttemptId,binding:copy(binding),bindingDigest:digest(binding),allocation:1,phase:'intent',launchConsumed:false,
+        localClosure:'unknown',remote:'unknown',effects:'unknown',usage:'unknown',billing:'unknown',outcome:'unknown',resultDigest:null,processObservation:null,continuation:link};
+      s.capacity=2;s.attempts.push(next);
+      s.events.push({type:'continuation_policy',priorAttemptId:prior.id,newAttemptId:next.id,priorAttemptDigest:d.priorAttemptDigest,decisionDigest:link.decisionDigest,
+        expectedStateDigest:d.expectedStateDigest,policyEvidenceDigest:d.policyEvidenceDigest,overlapAuthorityEvidenceDigest:d.overlapAuthorityEvidenceDigest,
+        allocationAuthorityEvidenceDigest:d.allocationAuthorityEvidenceDigest,
+        localStopEvidenceDigest:d.localStopEvidenceDigest,integrityEvidenceDigest:d.integrityEvidenceDigest});
+      s.events.push({attempt:next.id,type:'intent'});return next.id;
     });
   }
   authorizeLaunch(id:string,binding:Binding){
