@@ -6,6 +6,7 @@ const root=realpathSync(process.argv[2]),parent=realpathSync(tmpdir());
 if(root.slice(0,parent.length+1).toLowerCase()!==(parent+sep).toLowerCase()||!/^dco-r15-[A-Za-z0-9]+$/.test(root.slice(parent.length+1)))throw Error('synthetic root denied');
 const ledger=new ConsultLedger(root,'resume',{rootBinding:createHash('sha256').update('synthetic-session-root').digest('hex'),capacity:2,authorize:()=>true});
 process.stdout.write('ready\n',()=>{
-  ledger.migrateSynthetic(process.argv[3],['synthetic:incident']);
+  const record='synthetic incident record';
+  ledger.migrateSynthetic(process.argv[3],[{id:'synthetic:incident',record,digest:createHash('sha256').update(record).digest('hex')}]);
   ledger.close();
 });

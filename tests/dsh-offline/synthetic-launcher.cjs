@@ -72,7 +72,9 @@ exports.createSyntheticLauncher=async function(script,scenario='success',options
         .finally(()=>request.signal.removeEventListener('abort',abort));
       return Object.freeze({result,async dispose(){await result;disposed=true;},fence(){if(own)r15Runtime.discardSynthetic(own);r15Runtime.revoke();},
         stage(){if(!disposed||!own||request.signal.aborted)throw Error('synthetic stage denied');
-          return r15Runtime.stageToScriptedHost(own,r15Packet,{authority:auth,agent,session:agent.session,token});}});
+          const staged=r15Runtime.stageToScriptedHost(own,r15Packet,{authority:auth,agent,session:agent.session,token});
+          if(options.resultAction==='revoke-release')auth.revokeRelease();
+          return staged;}});
     }};
     const managed=createManagedDcoToolPlugin(options.r15?r15Provider:owned.toolProvider,mod('dsh-tools').defineTool,a=>a===agent?authority:undefined);
     root.loader.builtins['safe-workdir']=mod('dsh-tool-working-directory');root.loader.builtins['safe-skill']=mod('dsh-tool-skill');
@@ -125,13 +127,15 @@ exports.createSyntheticLauncher=async function(script,scenario='success',options
         const {SyntheticConsultSession,syntheticPacketDigest}=require('../../src/consult/synthetic-session.ts'),{digest}=require('../../src/contracts.ts');
         const current=Date.now(),input='synthetic evidence only',grant15={id:'r15-host-grant',resource:'inert-resource',authority:'synthetic-authority',purpose:'offline-test',
           classification:'public-synthetic',scope:'P0-no-tools',recipient:'synthetic-coordinator',agent:String(a.id),session:a.session.id,envelope:'synthetic-echo-only',
-          generation:1,expiresAt:current+60000,revoked:false,capacity:2,maxTasks:2,overlap:true,bootstrapManifestDigest:null,retained:[]};
+          generation:1,expiresAt:current+60000,revoked:false,capacity:2,maxTasks:2,overlap:true,bootstrapManifestDigest:null,retained:[],
+          allowedTargets:['coordinator','result-observer','session-history','test-observer']};
         r15Packet={taskId:'task-synthetic',baseline:'synthetic-baseline',logicalId:'r15-logical',attemptId:crypto.randomUUID(),resourceId:grant15.resource,
           provider:'synthetic-process',adapterVersion:'synthetic-v1',grantId:grant15.id,inputHashes:{note:digest(input)},inputContents:{note:input},
           reviewTarget:null,reviewContent:null,effectiveScope:[],deadline:new Date(current+60000).toISOString(),request:{...f.request,requestedScope:[]}};
         const evidence=['authority','configuration','economic','route','disclosure'].map(kind=>({kind,source:'dsh-fixture',provenance:'synthetic',resource:grant15.resource,
           purpose:grant15.purpose,observedAt:current-1000,expiresAt:current+60000,status:'current',complete:true,invalidated:false}));
-        r15Create=()=>new SyntheticConsultSession(path.join(process.env.DSH_HOME,'r15-ledger'),'create',grant15,evidence,
+        const r15Root=path.join(process.env.DSH_HOME,'r15-'+crypto.randomUUID());
+        r15Create=()=>new SyntheticConsultSession(r15Root,'create',grant15,evidence,
           {'task-synthetic':{packetDigest:syntheticPacketDigest(r15Packet),input,distinctness:'r15-distinct'}});
         expectedBinding={taskId:r15Packet.taskId,classification:'synthetic',grantId:grant15.id,generation:grant15.generation};
       }

@@ -4,6 +4,7 @@ import {existsSync,lstatSync,mkdirSync,realpathSync,writeFileSync,readFileSync} 
 import {join,resolve} from 'node:path';
 import {realLedgerPolicy} from './claude-cli.ts';
 import {validateContinuationDecision} from './continuation.ts';
+import {syntheticOrdinaryPolicy} from './synthetic-session.ts';
 
 // The constructor and authority callback belong to the trusted host, never to
 // a model-facing tool. This ledger records decisions; it cannot create external
@@ -19,7 +20,7 @@ type Binding={taskId:string;inputDigest:string;artifactDigest:string|null;resour
   disclosureDigest:string;recipient:string;baseline:string;worktree:string;reviewOf:string|null};
 type Attempt={id:string;binding:Binding;bindingDigest:string;allocation:number;phase:string;launchConsumed:boolean;
   localClosure:string;remote:string;effects:string;usage:string;billing:string;outcome:string;resultDigest:string|null;processObservation:any;continuation?:any};
-type State={version:number;rootBinding:string;capacity:number;attempts:Attempt[];events:any[];suspensions:any[];releases:any[];acceptances:any[];migration?:any};
+type State={version:number;rootBinding:string;capacity:number;attempts:Attempt[];events:any[];suspensions:any[];releases:any[];acceptances:any[];migration?:any;ordinary?:any};
 const keys=['taskId','inputDigest','artifactDigest','resource','authorityGeneration','executableDigest','model','argvDigest','configurationDigest','limitsDigest','disclosureDigest','recipient','baseline','worktree','reviewOf'];
 const applies=(x:any,b:Binding)=>x.scope==='ledger'||x.scope==='resource'&&x.target===b.resource||x.scope==='worktree'&&x.target===b.worktree||x.scope==='request'&&x.target===b.taskId;
 function validBinding(b:any):b is Binding {
@@ -50,7 +51,24 @@ function validSyntheticHistory(s:State){
   if(s.attempts.reduce((n,a)=>n+a.allocation,0)>s.capacity)return false;
   for(const a of s.attempts){
     const events=s.events.filter(e=>e.attempt===a.id),intents=events.filter(e=>e.type==='intent'),launches=events.filter(e=>e.type==='launch_authorized');
+    const observations=events.filter(e=>e.type==='observation'),launchIndex=events.findIndex(e=>e.type==='launch_authorized'),observationIndex=events.findIndex(e=>e.type==='observation');
     if(intents.length!==1||launches.length!==(a.launchConsumed?1:0)||
+      events[0]?.type!=='intent'||observations.length>1||(a.launchConsumed&&launchIndex<1)||
+      events.some(e=>!['intent','launch_authorized','observation','cancelled','restart_unknown','release'].includes(e.type))||
+      events.some((e,i)=>e.type==='restart_unknown'&&(!a.launchConsumed||i<=launchIndex))||
+      (observations.length===1&&(!a.launchConsumed||observationIndex<=launchIndex))||
+      (observations.length===1&&(!a.processObservation||typeof a.processObservation!=='object'))||
+      (observations.length===1&&a.processObservation?.exitObserved!==true&&
+        (a.processObservation?.exitCode!=='unknown'||a.processObservation?.signal!=='unknown'))||
+      (observations.length===1&&typeof a.processObservation?.exitCode==='number'&&a.processObservation?.signal!==null)||
+      (observations.length===1&&typeof a.processObservation?.signal==='string'&&a.processObservation.signal!=='unknown'&&a.processObservation?.exitCode!==null)||
+      (a.phase==='intent'&&(a.launchConsumed||observations.length!==0))||
+      (a.phase==='closed'&&(!a.launchConsumed||observations.length!==1))||
+      (a.localClosure==='observed'&&(observations.length!==1||a.processObservation?.closeObserved!==true))||
+      (a.localClosure==='unknown'&&a.processObservation?.closeObserved===true)||
+      (a.outcome==='valid'&&(a.phase!=='closed'||a.processObservation?.spawnObserved!==true||
+        a.processObservation?.exitObserved!==true||a.processObservation?.closeObserved!==true||
+        a.processObservation?.exitCode!==0||a.processObservation?.signal!==null||a.processObservation?.reason!=='closed'))||
       !['observed','unknown'].includes(a.localClosure)||a.phase==='closed'&&a.localClosure!=='observed'||
       !['unknown','valid'].includes(a.outcome)||(a.outcome==='valid'?!digestPattern.test(a.resultDigest??''):a.resultDigest!==null)||
       !['remote','effects','usage','billing'].every(k=>(a as any)[k]==='unknown'))return false;
@@ -60,10 +78,13 @@ function validSyntheticHistory(s:State){
 function validSyntheticMigration(s:State){
   try{
     const m=s.migration,old=m?.source;
-    return s.version===2&&!!m&&Object.keys(m).sort().join(',')==='references,source,sourceDigest'&&
+    return s.version===2&&!!m&&Object.keys(m).sort().join(',')==='distinctness,references,source,sourceDigest'&&
       !!old&&old.version===1&&old.rootBinding===s.rootBinding&&old.capacity===s.capacity&&m.sourceDigest===digest(old)&&
-      Array.isArray(m.references)&&m.references.length>0&&new Set(m.references).size===m.references.length&&
-      m.references.every((x:any)=>typeof x==='string'&&/^synthetic:[a-z0-9-]{1,80}$/.test(x))&&
+      Array.isArray(m.references)&&m.references.length>0&&new Set(m.references.map((x:any)=>x.id)).size===m.references.length&&
+      m.references.every((x:any)=>x&&Object.keys(x).sort().join(',')==='digest,id,record'&&/^synthetic:[a-z0-9-]{1,80}$/.test(x.id)&&
+        typeof x.record==='string'&&x.record.length>0&&x.record.length<=4096&&x.digest===hash(x.record))&&
+      !!m.distinctness&&typeof m.distinctness==='object'&&!Array.isArray(m.distinctness)&&
+      Object.keys(m.distinctness).length===old.attempts.length&&old.attempts.every((a:any)=>digestPattern.test(m.distinctness[a.id]??'')&&s.ordinary.distinctness[a.id]===m.distinctness[a.id])&&
       Array.isArray(old.attempts)&&Array.isArray(old.events)&&Array.isArray(old.suspensions)&&Array.isArray(old.releases)&&Array.isArray(old.acceptances)&&
       validSyntheticHistory(old)&&s.attempts.reduce((n,a)=>n+a.allocation,0)<=s.capacity&&
       digest(s.attempts.slice(0,old.attempts.length))===digest(old.attempts)&&digest(s.events.slice(0,old.events.length))===digest(old.events)&&
@@ -73,14 +94,19 @@ function validSyntheticMigration(s:State){
   }catch{return false;}
 }
 export class ConsultLedger {
-  #lock;#db;#rootBinding;#capacity;#check;#real;#closed=false;#failed=false;#handles=new WeakSet<object>();
-  constructor(root:string,mode:'create'|'resume',options:{rootBinding:string;capacity:number;authorize?:(binding:Binding,action:string,evidence?:unknown)=>boolean;realCapability?:object}){
+  #lock;#db;#rootBinding;#capacity;#check;#real;#ordinary=false;#distinctness;#closed=false;#failed=false;#handles=new WeakSet<object>();
+  constructor(root:string,mode:'create'|'resume',options:{rootBinding:string;capacity:number;authorize?:(binding:Binding,action:string,evidence?:unknown)=>boolean;realCapability?:object;ordinaryCapability?:object}){
     if(!['create','resume'].includes(mode)||!options||!digestPattern.test(options.rootBinding)||!Number.isSafeInteger(options.capacity)||options.capacity<1)throw Error('invalid host ledger policy');
     this.#real=options.realCapability!==undefined;
     if(this.#real){
+      if(options.ordinaryCapability!==undefined)throw Error('ledger capability conflict');
       const policy=realLedgerPolicy(options.realCapability!,root);
       if(policy.rootBinding!==options.rootBinding||policy.capacity!==options.capacity||policy.lifecycle!==mode)throw Error('real ledger policy denied');
       this.#check=policy.authorize;
+    }else if(options.ordinaryCapability!==undefined){
+      const policy=syntheticOrdinaryPolicy(options.ordinaryCapability,root);
+      if(policy.rootBinding!==options.rootBinding||policy.capacity!==options.capacity||policy.lifecycle!==mode||options.authorize!==undefined)throw Error('ordinary ledger policy denied');
+      this.#ordinary=true;this.#check=policy.authorize;this.#distinctness=policy.distinctness;
     }else{
       if(typeof options.authorize!=='function')throw Error('invalid host ledger policy');this.#check=options.authorize;
     }
@@ -99,11 +125,13 @@ export class ConsultLedger {
       this.#db=new DatabaseSync(database,{timeout:0});this.#db.exec('PRAGMA journal_mode=DELETE; PRAGMA synchronous=FULL');
       if(mode==='create'){
         this.#db.exec('CREATE TABLE state (id INTEGER PRIMARY KEY CHECK(id=1), payload TEXT NOT NULL, checksum TEXT NOT NULL) STRICT');
-        this.#write({version:1,rootBinding:this.#rootBinding,capacity:this.#capacity,attempts:[],events:[],suspensions:[],releases:[],acceptances:[]});
+        this.#write({version:this.#ordinary?2:1,rootBinding:this.#rootBinding,capacity:this.#capacity,attempts:[],events:[],suspensions:[],releases:[],acceptances:[],
+          ...(this.#ordinary?{migration:null,ordinary:{authority:null,invalidations:[],distinctness:{}}}:{})});
       }
       if(this.#db.prepare('PRAGMA quick_check').get().quick_check!=='ok')throw Error('ledger integrity');
-      this.#read();
-      this.#tx(s=>{for(const a of s.attempts)if(a.phase==='authorized'){a.phase='unknown';s.events.push({attempt:a.id,type:'restart_unknown'});}});
+      const state=this.#read();
+      if(this.#ordinary&&state.version!==2)throw Error('ordinary version required');
+      if(state.version===1||this.#ordinary)this.#tx(s=>{for(const a of s.attempts)if(a.phase==='authorized'){a.phase='unknown';s.events.push({attempt:a.id,type:'restart_unknown'});}});
     }catch(e){try{this.#db?.close();}catch{}try{this.#lock.exec('ROLLBACK');}catch{}try{this.#lock.close();}catch{}throw e;}
   }
   #read():State{
@@ -113,28 +141,96 @@ export class ConsultLedger {
     if((s.version!==1&&s.version!==2)||s.rootBinding!==this.#rootBinding||!Array.isArray(s.attempts)||!Array.isArray(s.events)||!Array.isArray(s.suspensions)||!Array.isArray(s.releases)||!Array.isArray(s.acceptances)||
       (s.capacity!==this.#capacity&&!(this.#capacity===1&&validContinuationState(s))))throw Error('ledger binding');
     if(s.version===2){
-      if(this.#real||this.#rootBinding!==hash('synthetic-session-root')||!validSyntheticMigration(s))throw Error('synthetic migration integrity');
-    }else if(s.migration!==undefined)throw Error('unexpected migration');
+      if(this.#real||this.#rootBinding!==hash('synthetic-session-root')||!s.ordinary||
+        Object.keys(s.ordinary).sort().join(',')!=='authority,distinctness,invalidations'||!Array.isArray(s.ordinary.invalidations)||
+        !s.ordinary.distinctness||typeof s.ordinary.distinctness!=='object'||Array.isArray(s.ordinary.distinctness)||
+        (s.migration!==null&&!validSyntheticMigration(s)))throw Error('synthetic migration integrity');
+      const authority=s.ordinary.authority;
+      if((authority!==null&&(!authority||Object.keys(authority).sort().join(',')!=='evidence,generation,grantDigest,grantId,revoked'||
+        typeof authority.grantId!=='string'||!authority.grantId||!Number.isSafeInteger(authority.generation)||authority.generation<1||
+        !digestPattern.test(authority.grantDigest??'')||typeof authority.revoked!=='boolean'||!Array.isArray(authority.evidence)||
+        authority.evidence.length!==5||new Set(authority.evidence.map((e:any)=>e.kind)).size!==5||
+        authority.evidence.some((e:any)=>!e||Object.keys(e).sort().join(',')!=='digest,kind,observedAt'||typeof e.kind!=='string'||
+          !digestPattern.test(e.digest??'')||!Number.isSafeInteger(e.observedAt))))||
+        s.ordinary.invalidations.some((i:any)=>!i||Object.keys(i).sort().join(',')!=='digest,kind,observedAt'||
+          typeof i.kind!=='string'||!digestPattern.test(i.digest??'')||!Number.isSafeInteger(i.observedAt)))throw Error('synthetic authority integrity');
+    }else if(s.migration!==undefined||s.ordinary!==undefined)throw Error('unexpected migration');
     const ids=new Set();for(const a of s.attempts){if(!a||!validBinding(a.binding)||(!this.#real&&(a.binding.resource!=='inert-resource'||a.binding.model!=='inert-model'))||digest(a.binding)!==a.bindingDigest||!phases.has(a.phase)||!Number.isSafeInteger(a.allocation)||a.allocation<1||ids.has(a.id)||typeof a.launchConsumed!=='boolean')throw Error('invalid attempt');ids.add(a.id);}
+    if(s.version===2&&(Object.keys(s.ordinary.distinctness).length!==s.attempts.length||s.attempts.some((a:any)=>!digestPattern.test(s.ordinary.distinctness[a.id]??''))||
+      new Set(Object.values(s.ordinary.distinctness)).size!==s.attempts.length))throw Error('ordinary distinctness integrity');
+    if(s.version===2){
+      const oldReleases=s.migration?.source?.releases?.length??0,publications=s.releases.slice(oldReleases);
+      const publicationIds=new Set();
+      for(const p of publications){
+        const a=s.attempts.find((item:any)=>item.id===p.attempt);
+        if(!a||p.resultDigest!==a.resultDigest||!digestPattern.test(p.publicationDigest??'')||!attemptPattern.test(p.publicationId??'')||
+          !Number.isSafeInteger(p.bytes)||p.bytes<1||p.bytes>8192||!digestPattern.test(p.scopeDigest??'')||
+          !['agent','session','envelope','grantId','logicalId'].every(k=>typeof p[k]==='string'&&p[k].length>0)||!digestPattern.test(p.grantDigest??'')||
+          !Number.isSafeInteger(p.generation)||!Array.isArray(p.allowedTargets)||publicationIds.has(p.publicationId)||
+          !s.events.some((e:any)=>e.type==='synthetic_authority'&&e.grantId===p.grantId&&e.generation===p.generation&&e.grantDigest===p.grantDigest)||
+          !s.events.some((e:any)=>e.type==='synthetic_publication_authorized'&&e.attempt===p.attempt&&e.publicationId===p.publicationId&&e.publicationDigest===p.publicationDigest))throw Error('synthetic publication integrity');
+        publicationIds.add(p.publicationId);
+      }
+    }
     return s;
   }
   #write(s:State){const value=JSON.stringify(s);this.#db.prepare('INSERT INTO state(id,payload,checksum) VALUES(1,?,?) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload,checksum=excluded.checksum').run(value,hash(value));}
   #tx<T>(fn:(state:State)=>T):T{
     if(this.#failed)throw Error('ledger failed');let s:State;
-    try{this.#db.exec('BEGIN IMMEDIATE');s=this.#read();}catch(e){this.#failed=true;try{this.#db.exec('ROLLBACK');}catch{}throw e;}
+    try{this.#db.exec('BEGIN IMMEDIATE');s=this.#read();if(s.version===2&&!this.#ordinary)throw Error('ordinary capability required');}catch(e){this.#failed=true;try{this.#db.exec('ROLLBACK');}catch{}throw e;}
     let r:T;try{r=fn(s);}catch(e){try{this.#db.exec('ROLLBACK');}catch{this.#failed=true;}throw e;}
     try{this.#write(s);this.#db.exec('COMMIT');return r;}catch(e){this.#failed=true;try{this.#db.exec('ROLLBACK');}catch{}throw e;}
   }
   snapshot(){return copy(this.#read());}
+  bindSyntheticAuthority(next:{grantId:string;generation:number;grantDigest:string;evidence:{kind:string;digest:string;observedAt:number}[]},decision?:any){
+    if(!this.#ordinary||!next||typeof next.grantId!=='string'||!next.grantId||!Number.isSafeInteger(next.generation)||next.generation<1||
+      !digestPattern.test(next.grantDigest)||!Array.isArray(next.evidence)||next.evidence.length!==5||
+      new Set(next.evidence.map(e=>e.kind)).size!==5||next.evidence.some(e=>!e||typeof e.kind!=='string'||!digestPattern.test(e.digest)||!Number.isSafeInteger(e.observedAt)))throw Error('synthetic authority denied');
+    this.#tx(s=>{
+      const o=s.ordinary,old=o.authority;
+      if(old){
+        if(next.generation<old.generation)throw Error('stale synthetic authority');
+        if(next.generation===old.generation){
+          if(old.revoked||old.grantId!==next.grantId||old.grantDigest!==next.grantDigest||digest(old.evidence)!==digest(next.evidence)||
+            o.invalidations.some((i:any)=>next.evidence.some(e=>e.kind===i.kind&&e.digest===i.digest)))throw Error('synthetic authority invalidated');
+          return;
+        }
+        if(!decision||Object.keys(decision).sort().join(',')!=='evidenceDigest,grantDigest,kind,priorGeneration'||
+          decision.kind!=='synthetic-new-grant'||decision.priorGeneration!==old.generation||decision.grantDigest!==next.grantDigest||
+          decision.evidenceDigest!==digest(next.evidence))throw Error('new synthetic authority decision required');
+      }
+      for(const i of o.invalidations){
+        const e=next.evidence.find(x=>x.kind===i.kind);
+        if(!e||e.digest===i.digest||e.observedAt<=i.observedAt)throw Error('fresh synthetic observation required');
+      }
+      o.authority={...copy(next),revoked:false};s.events.push({type:'synthetic_authority',grantId:next.grantId,generation:next.generation,grantDigest:next.grantDigest});
+    });
+  }
+  revokeSyntheticAuthority(grantDigest:string){
+    if(!this.#ordinary)throw Error('ordinary capability required');
+    this.#tx(s=>{const a=s.ordinary.authority;if(!a||a.grantDigest!==grantDigest)throw Error('synthetic authority mismatch');
+      a.revoked=true;s.events.push({type:'synthetic_authority_revoked',grantDigest,generation:a.generation});});
+  }
+  invalidateSyntheticEvidence(grantDigest:string,kind:string,evidenceDigest:string,observedAt:number){
+    if(!this.#ordinary)throw Error('ordinary capability required');
+    this.#tx(s=>{const a=s.ordinary.authority,e=a?.evidence.find((x:any)=>x.kind===kind);
+      if(!a||a.grantDigest!==grantDigest||!e||e.digest!==evidenceDigest||e.observedAt!==observedAt)throw Error('synthetic evidence mismatch');
+      if(!s.ordinary.invalidations.some((i:any)=>i.kind===kind&&i.digest===evidenceDigest))s.ordinary.invalidations.push({kind,digest:evidenceDigest,observedAt});
+      s.events.push({type:'synthetic_evidence_invalidated',grantDigest,kind,evidenceDigest,observedAt});});
+  }
   // Deliberately restricted to the synthetic session root and synthetic
   // references. This is not a migration entry for an actual private ledger.
-  migrateSynthetic(expectedSourceDigest:string,references:string[]){
+  migrateSynthetic(expectedSourceDigest:string,references:{id:string;record:string;digest:string}[],distinctness:Record<string,string>={}){
     if(this.#real||this.#rootBinding!==hash('synthetic-session-root')||!digestPattern.test(expectedSourceDigest)||
-      !Array.isArray(references)||!references.length||new Set(references).size!==references.length||
-      references.some(x=>typeof x!=='string'||!/^synthetic:[a-z0-9-]{1,80}$/.test(x)))throw Error('synthetic migration denied');
+      !Array.isArray(references)||!references.length||new Set(references.map(x=>x.id)).size!==references.length||
+      references.some(x=>!x||Object.keys(x).sort().join(',')!=='digest,id,record'||!/^synthetic:[a-z0-9-]{1,80}$/.test(x.id)||
+        typeof x.record!=='string'||!x.record||x.record.length>4096||x.digest!==hash(x.record))||!distinctness||typeof distinctness!=='object'||Array.isArray(distinctness))throw Error('synthetic migration denied');
     this.#tx(s=>{
       if(s.version!==1||s.migration!==undefined||digest(s)!==expectedSourceDigest||s.attempts.some(a=>a.phase==='authorized')||!validSyntheticHistory(s))throw Error('synthetic migration denied');
-      const source=copy(s);s.version=2;s.migration={source,sourceDigest:expectedSourceDigest,references:copy(references)};
+      if(Object.keys(distinctness).length!==s.attempts.length||s.attempts.some(a=>!digestPattern.test(distinctness[a.id]??''))||
+        new Set(Object.values(distinctness)).size!==s.attempts.length)throw Error('synthetic migration distinctness denied');
+      const source=copy(s);s.version=2;s.migration={source,sourceDigest:expectedSourceDigest,references:copy(references),distinctness:copy(distinctness)};
+      s.ordinary={authority:null,invalidations:[],distinctness:copy(distinctness)};
       s.events.push({type:'synthetic_migration',sourceDigest:expectedSourceDigest});
       // Check the entire migrated structure before committing under the
       // existing exclusive writer and SQLite transaction.
@@ -156,6 +252,11 @@ export class ConsultLedger {
       if(s.attempts.reduce((n,a)=>n+a.allocation,0)+allocation>s.capacity)throw Error('capacity unavailable');
       if(binding.reviewOf!==null&&!s.attempts.some(a=>a.binding.taskId===binding.reviewOf&&a.resultDigest!==null&&a.resultDigest===binding.artifactDigest))throw Error('review binding unavailable');
       if(s.attempts.some(a=>a.id===id))throw Error('duplicate attempt');
+      if(this.#ordinary){
+        const distinct=this.#distinctness(copy(binding));
+        if(!digestPattern.test(distinct??'')||Object.values(s.ordinary.distinctness).includes(distinct))throw Error('synthetic task not distinct');
+        s.ordinary.distinctness[id]=distinct;
+      }
       const a:Attempt={id,binding:copy(binding),bindingDigest:digest(binding),allocation,phase:'intent',launchConsumed:false,localClosure:'unknown',remote:'unknown',effects:'unknown',usage:'unknown',billing:'unknown',outcome:'unknown',resultDigest:null,processObservation:null};
       s.attempts.push(a);s.events.push({attempt:a.id,type:'intent'});return a.id;
     });
@@ -246,11 +347,35 @@ export class ConsultLedger {
     });
   }
   release(id:string,binding:Binding,body:Buffer){
-    if(this.#real)throw Error('real release unavailable');
+    if(this.#real||this.#ordinary)throw Error('legacy release unavailable');
     if(!Buffer.isBuffer(body)||this.#check(copy(binding),'release')!==true)throw Error('release denied');
     return this.#tx(s=>{if(this.#rootBinding===hash('synthetic-session-root')&&this.#check(copy(binding),'release')!==true)throw Error('release denied');
       const a=s.attempts.find(x=>x.id===id);if(!a||a.phase!=='closed'||a.outcome!=='valid'||a.bindingDigest!==digest(binding)||a.resultDigest!==hash(body)||s.suspensions.some(x=>applies(x,binding))||s.releases.some(x=>x.attempt===id))throw Error('release denied');
       const receipt={attempt:id,resultDigest:a.resultDigest,recipient:binding.recipient};s.releases.push(receipt);s.events.push({attempt:id,type:'release'});return copy(receipt);});
+  }
+  releaseSyntheticPublication(id:string,binding:Binding,body:Buffer,json:string,publication:any){
+    if(!this.#ordinary||!Buffer.isBuffer(body)||typeof json!=='string'||!publication||this.#check(copy(binding),'release')!==true)throw Error('synthetic publication denied');
+    const keys=['agent','allowedTargets','bytes','envelope','generation','grantDigest','grantId','logicalId','publicationId','scopeDigest','session','sha256'];
+    if(Object.keys(publication).sort().join(',')!==keys.sort().join(',')||!attemptPattern.test(publication.publicationId??'')||
+      !digestPattern.test(publication.scopeDigest??'')||publication.sha256!==hash(json)||publication.bytes!==Buffer.byteLength(json,'utf8')||
+      !['agent','envelope','grantId','logicalId','session'].every(k=>typeof publication[k]==='string'&&publication[k].length>0)||
+      !Number.isSafeInteger(publication.generation)||!digestPattern.test(publication.grantDigest??'')||!Array.isArray(publication.allowedTargets)||!publication.allowedTargets.length||
+      publication.allowedTargets.some((x:any)=>!['session-history','result-observer','coordinator','compaction','test-observer'].includes(x))||
+      new Set(publication.allowedTargets).size!==publication.allowedTargets.length)throw Error('synthetic publication binding denied');
+    let value:any;try{value=JSON.parse(json);}catch{throw Error('synthetic publication binding denied');}
+    if(!value||Object.keys(value).sort().join(',')!=='attemptId,logicalId,status,text'||value.attemptId!==id||value.logicalId!==publication.logicalId||
+      value.status!=='completed'||typeof value.text!=='string'||!Buffer.from(value.text,'utf8').equals(body))throw Error('synthetic publication binding denied');
+    return this.#tx(s=>{
+      const a=s.attempts.find(x=>x.id===id),authority=s.ordinary.authority;
+      if(this.#check(copy(binding),'release')!==true||!authority||authority.revoked||authority.grantId!==publication.grantId||
+        authority.grantDigest!==publication.grantDigest||authority.generation!==publication.generation||
+        !a||a.phase!=='closed'||a.outcome!=='valid'||a.bindingDigest!==digest(binding)||a.resultDigest!==hash(body)||
+        s.suspensions.some(x=>applies(x,binding))||s.releases.some(x=>x.attempt===id||x.publicationId===publication.publicationId))throw Error('synthetic publication denied');
+      const receipt={attempt:id,resultDigest:a.resultDigest,publicationDigest:publication.sha256,bytes:publication.bytes,logicalId:publication.logicalId,
+        grantId:publication.grantId,grantDigest:publication.grantDigest,generation:publication.generation,agent:publication.agent,session:publication.session,envelope:publication.envelope,
+        allowedTargets:copy(publication.allowedTargets),scopeDigest:publication.scopeDigest,publicationId:publication.publicationId};
+      s.releases.push(receipt);s.events.push({attempt:id,type:'synthetic_publication_authorized',publicationId:publication.publicationId,publicationDigest:publication.sha256});return copy(receipt);
+    });
   }
   accept(id:string,binding:Binding,reviewId:string){
     // A successful linked review is not proof of reviewer independence or an

@@ -4,7 +4,7 @@ import {mkdtempSync,realpathSync,rmSync,existsSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join,sep} from 'node:path';
 import {digest,type TaskPacket} from '../src/contracts.ts';
-import {SyntheticConsultSession,syntheticPacketDigest,type SyntheticSessionGrant} from '../src/consult/synthetic-session.ts';
+import {SyntheticConsultSession,syntheticPacketDigest,syntheticAuthorityDecision,type SyntheticSessionGrant} from '../src/consult/synthetic-session.ts';
 import {ConsultLedger,consultBindingDigest} from '../src/consult/ledger.ts';
 import {DatabaseSync} from 'node:sqlite';
 import {createHash,randomUUID} from 'node:crypto';
@@ -17,7 +17,7 @@ function fixture(){
   const now=Date.now();
   const grant:SyntheticSessionGrant={id:'grant',resource:'inert-resource',authority:'synthetic-authority',purpose:'offline-test',
     classification:'public-synthetic',scope:'P0-no-tools',recipient:'synthetic-coordinator',agent:'synthetic-agent',session:'scripted-session',envelope:'synthetic-echo-only',
-    generation:1,expiresAt:now+60000,revoked:false,capacity:2,maxTasks:2,overlap:true,bootstrapManifestDigest:null,retained:[]};
+    generation:1,expiresAt:now+60000,revoked:false,capacity:2,maxTasks:2,overlap:true,bootstrapManifestDigest:null,retained:[],allowedTargets:['coordinator','result-observer','session-history']};
   const evidence=['authority','configuration','economic','route','disclosure'].map(kind=>({kind,source:'fixture-source',provenance:'hand-authored',
     resource:grant.resource,purpose:grant.purpose,observedAt:now-1000,expiresAt:now+60000,status:'current' as const,complete:true,invalidated:false}));
   const packet=(taskId:string,text:string):TaskPacket=>({taskId,baseline:'fixture-base',logicalId:'logical-'+taskId,attemptId:randomUUID(),
@@ -31,6 +31,20 @@ function fixture(){
 }
 function root(){return realpathSync(mkdtempSync(join(tmpdir(),'dco-r15-')));}
 function cleanup(path:string){const parent=realpathSync(tmpdir());assert.equal(path.slice(0,parent.length+1).toLowerCase(),(parent+sep).toLowerCase());assert.match(path.slice(parent.length+1),/^dco-r15-[A-Za-z0-9]+$/);rmSync(path,{recursive:true,force:true});}
+const sha=(s:string)=>createHash('sha256').update(s).digest('hex');
+const reference=(id:string,record:string)=>({id,record,digest:sha(record)});
+const refs=()=>[reference('synthetic:incident','synthetic incident record'),reference('synthetic:observation','synthetic observation record')];
+function legacyState(path:string,capacity=2){
+  const options={rootBinding:sha('synthetic-session-root'),capacity,authorize:()=>true};
+  const ledger=new ConsultLedger(path,'create',options),id=randomUUID(),input='legacy synthetic input';
+  const binding={taskId:'legacy',inputDigest:sha(input),artifactDigest:null,resource:'inert-resource',authorityGeneration:1,
+    ...fixtureBindingData('normal'),model:'inert-model',disclosureDigest:sha('legacy-private-approval'),recipient:'inert-host',
+    baseline:'legacy-baseline',worktree:'inert-worktree',reviewOf:null};
+  ledger.begin(binding,1,id);const permit=ledger.authorizeLaunch(id,binding);ledger.consumeLaunch(permit);
+  ledger.observe(id,{localClosure:'observed',outcome:'unknown',resultDigest:null,spawnObserved:true,exitObserved:true,closeObserved:true,
+    exitCode:0,signal:null,reason:'closed'});
+  return {ledger,id,options,binding,input};
+}
 function scriptedHost(grant:SyntheticSessionGrant,packet:TaskPacket){
   const session={id:grant.session,snapshotEvents:()=>[]},agent={id:grant.agent,session},token=Symbol('fixture-release'),signal=new AbortController().signal;
   const binding={taskId:packet.taskId,classification:'synthetic',grantId:grant.id,generation:grant.generation};
@@ -64,8 +78,92 @@ test('synthetic DSH finalizer releases exact bound result only after durable rel
     const released=runtime.releaseToScriptedHost(result.attempt,x.one,host),parsed=JSON.parse(released.json);
     assert.equal(parsed.text,x.one.inputContents.input);assert.equal(parsed.attemptId,x.one.attemptId);
     assert.equal(released.receipt.attemptId,x.one.attemptId);assert.equal(runtime.state().releases.length,1);
+    const durable=runtime.state().releases[0];
+    assert.equal(durable.resultDigest,sha(x.one.inputContents.input));assert.equal(durable.publicationDigest,sha(released.json));
+    assert.equal(durable.bytes,Buffer.byteLength(released.json));assert.equal(durable.publicationId,released.receipt.publicationId);
+    assert.equal(durable.publicationDigest,released.receipt.sha256);assert.equal(durable.session,released.receipt.sessionId);
+    assert.equal(durable.grantId,released.receipt.grantId);assert.equal(durable.generation,released.receipt.coreGeneration);
+    assert.equal(durable.grantDigest,runtime.state().events.find((e:any)=>e.type==='synthetic_authority').grantDigest);
+    assert.equal(durable.logicalId,released.receipt.logicalId);assert.equal(durable.agent,x.grant.agent);assert.equal(durable.envelope,x.grant.envelope);
+    assert.deepEqual(durable.allowedTargets,[...x.grant.allowedTargets].sort());assert.equal(durable.scopeDigest,released.receipt.scopeDigest);
     assert.throws(()=>runtime.releaseToScriptedHost(result.attempt,x.one,host),/denied/);
   }finally{host.authority.dispose();runtime.close();cleanup(path);}
+});
+
+test('modified staged bytes or expanded handling scope never publish',async()=>{
+  for(const variant of ['bytes','scope'] as const){
+    const x=fixture(),path=root(),runtime=new SyntheticConsultSession(path,'create',x.grant,x.evidence,x.entries);
+    const host=scriptedHost(x.grant,x.one);
+    try{
+      const result=await runtime.consult(x.one);
+      if(variant==='bytes'){
+        const original=host.authority.stage.bind(host.authority);
+        (host.authority as any).stage=(args:any)=>original({...args,json:args.json.replace('first synthetic input','altered synthetic input')});
+      }else{
+        host.authority.dispose();
+        const signal=new AbortController().signal,binding={taskId:x.one.taskId,classification:'synthetic',grantId:x.grant.id,generation:x.grant.generation};
+        host.authority=new SyntheticReleaseAuthority({agent:host.agent,session:host.session,task:x.one.taskId,route:{provider:'dco-scripted',model:'synthetic'},
+          cwd:'synthetic-cwd',config:'synthetic-config',readCwd:()=> 'synthetic-cwd',readConfig:()=> 'synthetic-config',now:()=>Date.now(),
+          releaseExpires:x.grant.expiresAt,executionExpires:x.grant.expiresAt,classification:'synthetic',expectedBinding:binding,
+          allowedTargets:['session-history','result-observer','coordinator','test-observer']});
+        host.authority.admit({agent:host.agent,session:host.session,token:host.token,task:x.one.taskId,signal});
+        host.authority.claimDispatch({agent:host.agent,session:host.session,token:host.token,signal});
+      }
+      assert.throws(()=>runtime.releaseToScriptedHost(result.attempt,x.one,host),/invalidated/);
+      assert.equal(runtime.state().releases.length,0);assert.equal(host.authority.receipts().length,0);
+      assert.throws(()=>runtime.releaseToScriptedHost(result.attempt,x.one,host),/denied/);
+    }finally{host.authority.dispose();runtime.close();cleanup(path);}
+  }
+});
+
+test('publication persistence failure prevents output and cannot be replayed after restart',async()=>{
+  const x=fixture(),path=root();let runtime=new SyntheticConsultSession(path,'create',x.grant,x.evidence,x.entries),db=new DatabaseSync(join(path,'consult.sqlite'));
+  const host=scriptedHost(x.grant,x.one);
+  try{
+    const result=await runtime.consult(x.one);
+    db.exec(`CREATE TRIGGER fail_publication BEFORE UPDATE ON state WHEN NEW.payload LIKE '%synthetic_publication_authorized%' BEGIN SELECT RAISE(ABORT,'synthetic failure'); END`);
+    assert.throws(()=>runtime.releaseToScriptedHost(result.attempt,x.one,host));assert.equal(host.authority.receipts().length,0);
+    assert.equal(runtime.state().releases.length,0);assert.throws(()=>runtime.releaseToScriptedHost(result.attempt,x.one,host));
+    db.exec('DROP TRIGGER fail_publication');db.close();runtime.close();
+    runtime=new SyntheticConsultSession(path,'resume',x.grant,x.evidence,x.entries);
+    assert.throws(()=>runtime.releaseToScriptedHost(result.attempt,x.one,host));assert.equal(runtime.state().releases.length,0);
+  }finally{try{db.close();}catch{}host.authority.dispose();runtime.close();cleanup(path);}
+});
+
+test('an ambiguous committed publication authorization cannot be delivered twice',async()=>{
+  const x=fixture(),path=root();let runtime=new SyntheticConsultSession(path,'create',x.grant,x.evidence,x.entries);
+  const host=scriptedHost(x.grant,x.one),original=DatabaseSync.prototype.exec;let injected=false;
+  try{
+    const result=await runtime.consult(x.one);
+    DatabaseSync.prototype.exec=function(sql:string){
+      const value=original.call(this,sql);
+      if(sql==='COMMIT'&&!injected){injected=true;throw Error('synthetic uncertain commit');}
+      return value;
+    };
+    assert.throws(()=>runtime.releaseToScriptedHost(result.attempt,x.one,host),/uncertain commit/);
+    DatabaseSync.prototype.exec=original;
+    assert.equal(injected,true);assert.equal(host.authority.receipts().length,0);assert.equal(runtime.state().releases.length,1);
+    assert.throws(()=>runtime.releaseToScriptedHost(result.attempt,x.one,host));
+    runtime.close();runtime=new SyntheticConsultSession(path,'resume',x.grant,x.evidence,x.entries);
+    assert.equal(runtime.state().releases.length,1);assert.throws(()=>runtime.releaseToScriptedHost(result.attempt,x.one,host));
+  }finally{DatabaseSync.prototype.exec=original;host.authority.dispose();runtime.close();cleanup(path);}
+});
+
+test('expiry after durable authorization prevents delivery and consumes that publication',async()=>{
+  const x=fixture(),path=root(),runtime=new SyntheticConsultSession(path,'create',x.grant,x.evidence,x.entries);
+  const host=scriptedHost(x.grant,x.one),originalExec=DatabaseSync.prototype.exec,originalNow=Date.now;let now=originalNow(),advanced=false;
+  try{
+    const result=await runtime.consult(x.one);Date.now=()=>now;
+    DatabaseSync.prototype.exec=function(sql:string){
+      const value=originalExec.call(this,sql);
+      if(sql==='COMMIT'&&!advanced){advanced=true;now=x.grant.expiresAt+1;}
+      return value;
+    };
+    assert.throws(()=>runtime.releaseToScriptedHost(result.attempt,x.one,host),/invalidated|expired/);
+    DatabaseSync.prototype.exec=originalExec;Date.now=originalNow;
+    assert.equal(advanced,true);assert.equal(runtime.state().releases.length,1);assert.equal(host.authority.receipts().length,0);
+    assert.throws(()=>runtime.releaseToScriptedHost(result.attempt,x.one,host));
+  }finally{DatabaseSync.prototype.exec=originalExec;Date.now=originalNow;host.authority.dispose();runtime.close();cleanup(path);}
 });
 
 test('wrong host, changed packet and revoked release authority do not disclose or record a release',async()=>{
@@ -121,15 +219,62 @@ test('a new synthetic grant must bind exact prior retained reservations',async()
     const entries={...x.entries,two:{...x.entries.two,packetDigest:syntheticPacketDigest(second)}};
     assert.throws(()=>new SyntheticConsultSession(path,'resume',next,x.evidence,entries),/retained binding/);
     next.retained=[{attempt:first.attempt,allocation:1}];
-    runtime=new SyntheticConsultSession(path,'resume',next,x.evidence,entries);
+    runtime=new SyntheticConsultSession(path,'resume',next,x.evidence,entries,syntheticAuthorityDecision(next,x.evidence,1));
     const result=await runtime.consult(second);assert.equal(result.status,'usable_synthetic');
     assert.equal(runtime.state().attempts.reduce((n:number,a:any)=>n+a.allocation,0),2);
   }finally{runtime.close();cleanup(path);}
 });
 
+test('revocation before any attempt survives close and rejects original grant',()=>{
+  const x=fixture(),path=root(),runtime=new SyntheticConsultSession(path,'create',x.grant,x.evidence,x.entries);
+  try{runtime.revoke();runtime.close();assert.throws(()=>new SyntheticConsultSession(path,'resume',x.grant,x.evidence,x.entries),/invalidated/);}
+  finally{runtime.close();cleanup(path);}
+});
+
+test('revocation and evidence invalidation cannot be replayed after restart',async()=>{
+  for(const operation of ['revoke','invalidate'] as const){
+    const x=fixture(),path=root(),runtime=new SyntheticConsultSession(path,'create',x.grant,x.evidence,x.entries);
+    try{await runtime.consult(x.one);if(operation==='revoke')runtime.revoke();else runtime.invalidateEvidence('configuration');
+      runtime.close();assert.throws(()=>new SyntheticConsultSession(path,'resume',x.grant,x.evidence,x.entries),/invalidated/);}
+    finally{runtime.close();cleanup(path);}
+  }
+});
+
+test('only an explicit newer grant with fresh invalidated evidence can resume',async()=>{
+  const x=fixture(),path=root(),runtime=new SyntheticConsultSession(path,'create',x.grant,x.evidence,x.entries);
+  try{
+    runtime.invalidateEvidence('configuration');runtime.close();
+    const next=structuredClone(x.grant);next.id='new-grant';next.generation=2;
+    assert.throws(()=>new SyntheticConsultSession(path,'resume',next,x.evidence,x.entries),/decision required/);
+    assert.throws(()=>new SyntheticConsultSession(path,'resume',next,x.evidence,x.entries,syntheticAuthorityDecision(next,x.evidence,1)),/fresh synthetic observation/);
+    const fresh=structuredClone(x.evidence),config=fresh.find(e=>e.kind==='configuration')!;
+    config.observedAt=Date.now();config.expiresAt=config.observedAt+60000;
+    const packet=structuredClone(x.one);packet.grantId=next.id;
+    const entries={...x.entries,one:{...x.entries.one,packetDigest:syntheticPacketDigest(packet)}};
+    const resumed=new SyntheticConsultSession(path,'resume',next,fresh,entries,syntheticAuthorityDecision(next,fresh,1));
+    try{
+      assert.equal(resumed.state().ordinary.invalidations.length,1);
+      const forged=structuredClone(packet);forged.resourceId='real-resource';
+      await assert.rejects(()=>resumed.consult(forged));assert.equal((await resumed.consult(packet)).status,'usable_synthetic');
+    }finally{resumed.close();}
+    assert.throws(()=>new SyntheticConsultSession(path,'resume',x.grant,x.evidence,x.entries),/stale synthetic authority/);
+  }finally{runtime.close();cleanup(path);}
+});
+
+test('historical distinctness cannot be relabelled on resume even under a new grant',async()=>{
+  const x=fixture(),path=root(),runtime=new SyntheticConsultSession(path,'create',x.grant,x.evidence,x.entries);
+  try{
+    const first=await runtime.consult(x.one);runtime.close();
+    const changed=structuredClone(x.entries);changed.one.distinctness='replacement-label';
+    assert.throws(()=>new SyntheticConsultSession(path,'resume',x.grant,x.evidence,changed),/historical distinctness/);
+    const next=structuredClone(x.grant);next.id='new-grant';next.generation=2;next.retained=[{attempt:first.attempt,allocation:1}];
+    assert.throws(()=>new SyntheticConsultSession(path,'resume',next,x.evidence,changed,syntheticAuthorityDecision(next,x.evidence,1)),/historical distinctness/);
+  }finally{runtime.close();cleanup(path);}
+});
+
 test('grant expansion, invalid evidence and forged packet are denied',async()=>{
   const x=fixture();
-  for(const change of ['cached','failed','contradictory','incomplete','over-hour','expired','resource','extra']){
+  for(const change of ['cached','failed','contradictory','incomplete','over-hour','expired','resource','extra','envelope','recipient']){
     const path=root(),g=structuredClone(x.grant),e=structuredClone(x.evidence);
     if(change==='cached')e[0].status='cached' as never;
     if(change==='failed')e[0].status='failed' as never;
@@ -139,6 +284,8 @@ test('grant expansion, invalid evidence and forged packet are denied',async()=>{
     if(change==='expired')e[0].expiresAt=Date.now()-1;
     if(change==='resource')e[0].resource='other' as never;
     if(change==='extra')(g as any).executable='claude';
+    if(change==='envelope')(g as any).envelope='unapproved';
+    if(change==='recipient')(g as any).recipient='other';
     try{assert.throws(()=>new SyntheticConsultSession(path,'create',g,e,x.entries));}finally{cleanup(path);}
   }
   const path=root(),runtime=new SyntheticConsultSession(path,'create',x.grant,x.evidence,x.entries);
@@ -203,56 +350,107 @@ test('synthetic bootstrap is quarantined and fences later launches across restar
   }finally{runtime.close();cleanup(path);}
 });
 
-test('synthetic migration preserves history and reservations, survives restart and rejects replay',async()=>{
-  const x=fixture(),path=root(),runtime=new SyntheticConsultSession(path,'create',x.grant,x.evidence,x.entries);
+test('independent legacy unknown migrates and supports one distinct ordinary publication with retained history',async()=>{
+  const x=fixture(),path=root(),legacy=legacyState(path);let runtime:SyntheticConsultSession|undefined;
   try{
-    const first=await runtime.consult(x.one);assert.equal(first.status,'usable_synthetic');runtime.close();
-    const options={rootBinding:createHash('sha256').update('synthetic-session-root').digest('hex'),capacity:2,authorize:()=>true};
-    let ledger=new ConsultLedger(path,'resume',options);
-    const before=ledger.snapshot(),beforeDigest=consultBindingDigest(before);
-    assert.throws(()=>ledger.migrateSynthetic('0'.repeat(64),['synthetic:incident']),/denied/);
-    ledger.migrateSynthetic(beforeDigest,['synthetic:incident','synthetic:human-observation']);
-    const after=ledger.snapshot();assert.equal(after.version,2);assert.deepEqual(after.migration.source,before);
-    assert.deepEqual(after.attempts,before.attempts);assert.equal(after.attempts[0].allocation,1);
-    assert.throws(()=>ledger.migrateSynthetic(beforeDigest,['synthetic:incident']),/denied/);
-    ledger.close();ledger=new ConsultLedger(path,'resume',options);
-    try{assert.deepEqual(ledger.snapshot(),after);}finally{ledger.close();}
-  }finally{runtime.close();cleanup(path);}
-});
-
-test('migration retains an independently constructed unknown historical attempt and rejects a foreign root',async()=>{
-  const x=fixture(),path=root(),entries={...x.entries,one:{...x.entries.one,mode:'invalid-utf8' as const}};
-  const runtime=new SyntheticConsultSession(path,'create',x.grant,x.evidence,entries);
-  try{
-    const result=await runtime.consult(x.one);assert.equal(result.status,'unknown');runtime.close();
-    const binding=createHash('sha256').update('synthetic-session-root').digest('hex');
-    assert.throws(()=>new ConsultLedger(path,'resume',{rootBinding:'0'.repeat(64),capacity:2,authorize:()=>true}),/binding/);
-    const ledger=new ConsultLedger(path,'resume',{rootBinding:binding,capacity:2,authorize:()=>true});
+    const before=legacy.ledger.snapshot(),expected=consultBindingDigest(before);
+    assert.equal(before.version,1);assert.equal(before.attempts[0].launchConsumed,true);assert.equal(before.attempts[0].outcome,'unknown');
+    assert.throws(()=>legacy.ledger.migrateSynthetic('0'.repeat(64),refs(),{[legacy.id]:sha('legacy-distinct')}),/denied/);
+    legacy.ledger.migrateSynthetic(expected,refs(),{[legacy.id]:sha('legacy-distinct')});
+    assert.deepEqual(legacy.ledger.snapshot().migration.source,before);
+    assert.throws(()=>new ConsultLedger(path,'resume',{rootBinding:legacy.options.rootBinding,capacity:2,ordinaryCapability:{}}),/capability denied/);
+    assert.throws(()=>legacy.ledger.begin({...legacy.binding,taskId:'forged'},1),/capability required/);
+    legacy.ledger.close();
+    x.grant.retained=[{attempt:legacy.id,allocation:1}];
+    const entries={...x.entries,legacy:{packetDigest:'0'.repeat(64),input:legacy.input,distinctness:'legacy-distinct'}};
+    runtime=new SyntheticConsultSession(path,'resume',x.grant,x.evidence,entries);
+    const result=await runtime.consult(x.one);assert.equal(result.status,'usable_synthetic');
+    const host=scriptedHost(x.grant,x.one);
     try{
-      const before=ledger.snapshot();assert.equal(before.attempts[0].launchConsumed,true);assert.equal(before.attempts[0].outcome,'unknown');
-      ledger.migrateSynthetic(consultBindingDigest(before),['synthetic:incident','synthetic:human-observation']);
-      const after=ledger.snapshot();assert.deepEqual(after.attempts,before.attempts);assert.equal(after.attempts[0].allocation,1);
-      for(const key of ['remote','effects','usage','billing'])assert.equal(after.attempts[0][key],'unknown');
-    }finally{ledger.close();}
-  }finally{runtime.close();cleanup(path);}
+      const published=runtime.releaseToScriptedHost(result.attempt,x.one,host),state=runtime.state();
+      assert.equal(state.attempts.length,2);assert.deepEqual(state.attempts[0],before.attempts[0]);
+      assert.deepEqual(state.events.slice(0,before.events.length),before.events);assert.equal(state.releases.length,1);
+      const receipt=state.releases[0];assert.equal(receipt.publicationDigest,sha(published.json));assert.equal(receipt.bytes,Buffer.byteLength(published.json));
+      assert.equal(receipt.publicationId,published.receipt.publicationId);assert.equal(receipt.scopeDigest,published.receipt.scopeDigest);
+      assert.equal(receipt.session,published.receipt.sessionId);assert.equal(receipt.logicalId,published.receipt.logicalId);
+      for(const key of ['remote','effects','usage','billing'])assert.equal(state.attempts[0][key],'unknown');
+      runtime.close();runtime=new SyntheticConsultSession(path,'resume',x.grant,x.evidence,entries);
+      assert.deepEqual(runtime.state().releases,state.releases);assert.deepEqual(runtime.state().attempts[0],before.attempts[0]);
+    }finally{host.authority.dispose();}
+  }finally{runtime?.close();legacy.ledger.close();cleanup(path);}
 });
 
-test('failed migration transaction keeps version one; recomputed checksum cannot hide altered history',async()=>{
-  const x=fixture(),path=root(),runtime=new SyntheticConsultSession(path,'create',x.grant,x.evidence,x.entries);
+test('ordinary sessions cannot open an unmigrated legacy ledger',()=>{
+  const x=fixture(),path=root(),legacy=legacyState(path),before=legacy.ledger.snapshot();
   try{
-    await runtime.consult(x.one);runtime.close();
-    const options={rootBinding:createHash('sha256').update('synthetic-session-root').digest('hex'),capacity:2,authorize:()=>true};
-    let ledger=new ConsultLedger(path,'resume',options),db=new DatabaseSync(join(path,'consult.sqlite'));
+    legacy.ledger.close();x.grant.retained=[{attempt:legacy.id,allocation:1}];
+    const entries={...x.entries,legacy:{packetDigest:'0'.repeat(64),input:legacy.input,distinctness:'legacy-distinct'}};
+    assert.throws(()=>new SyntheticConsultSession(path,'resume',x.grant,x.evidence,entries),/ordinary version required/);
+    const read=new ConsultLedger(path,'resume',legacy.options);try{assert.deepEqual(read.snapshot(),before);}finally{read.close();}
+  }finally{legacy.ledger.close();cleanup(path);}
+});
+
+test('migration rejects contradictory history, forged references, replay and insufficient remaining capacity',async()=>{
+  const x=fixture(),path=root(),legacy=legacyState(path,1);let runtime:SyntheticConsultSession|undefined;
+  try{
+    const before=legacy.ledger.snapshot(),expected=consultBindingDigest(before),dist={[legacy.id]:sha('legacy-distinct')};
+    const bad=refs();bad[0].record='changed';assert.throws(()=>legacy.ledger.migrateSynthetic(expected,bad,dist),/denied/);
+    legacy.ledger.close();let db:DatabaseSync,ledger:ConsultLedger,payload:string;
+    for(const contradiction of ['missing-observation','observation-before-launch','not-consumed','missing-close','contradictory-exit'] as const){
+      db=new DatabaseSync(join(path,'consult.sqlite'));const corrupt=structuredClone(before);
+      if(contradiction==='missing-observation')corrupt.events=corrupt.events.filter((e:any)=>e.type!=='observation');
+      if(contradiction==='observation-before-launch')[corrupt.events[1],corrupt.events[2]]=[corrupt.events[2],corrupt.events[1]];
+      if(contradiction==='not-consumed')corrupt.attempts[0].launchConsumed=false;
+      if(contradiction==='missing-close')corrupt.attempts[0].processObservation.closeObserved=false;
+      if(contradiction==='contradictory-exit')corrupt.attempts[0].processObservation.signal='SIGTERM';
+      payload=JSON.stringify(corrupt);db.prepare('UPDATE state SET payload=?, checksum=? WHERE id=1').run(payload,sha(payload));db.close();
+      ledger=new ConsultLedger(path,'resume',legacy.options);
+      assert.throws(()=>ledger.migrateSynthetic(consultBindingDigest(ledger.snapshot()),refs(),dist),/denied/);ledger.close();
+    }
+    db=new DatabaseSync(join(path,'consult.sqlite'));payload=JSON.stringify(before);db.prepare('UPDATE state SET payload=?, checksum=? WHERE id=1').run(payload,sha(payload));db.close();
+    ledger=new ConsultLedger(path,'resume',legacy.options);ledger.migrateSynthetic(expected,refs(),dist);
+    assert.throws(()=>ledger.migrateSynthetic(expected,refs(),dist),/capability required/);ledger.close();
+    x.grant.capacity=1;x.grant.retained=[{attempt:legacy.id,allocation:1}];
+    const entries={...x.entries,legacy:{packetDigest:'0'.repeat(64),input:legacy.input,distinctness:'legacy-distinct'}};
+    runtime=new SyntheticConsultSession(path,'resume',x.grant,x.evidence,entries);
+    await assert.rejects(()=>runtime!.consult(x.one),/capacity unavailable/);
+  }finally{runtime?.close();legacy.ledger.close();cleanup(path);}
+});
+
+test('failed migration commit rolls back; modified synthetic evidence record fails integrity',()=>{
+  const path=root(),options={rootBinding:sha('synthetic-session-root'),capacity:2,authorize:()=>true};
+  let ledger=new ConsultLedger(path,'create',options),db=new DatabaseSync(join(path,'consult.sqlite'));
+  try{
     const before=ledger.snapshot(),expected=consultBindingDigest(before);
     db.exec("CREATE TRIGGER fail_migration BEFORE UPDATE ON state BEGIN SELECT RAISE(ABORT,'synthetic failure'); END");
-    assert.throws(()=>ledger.migrateSynthetic(expected,['synthetic:incident']));
-    assert.equal(ledger.snapshot().version,1);db.exec('DROP TRIGGER fail_migration');db.close();ledger.close();
-    ledger=new ConsultLedger(path,'resume',options);ledger.migrateSynthetic(expected,['synthetic:incident']);ledger.close();
+    assert.throws(()=>ledger.migrateSynthetic(expected,refs()));assert.equal(ledger.snapshot().version,1);
+    db.exec('DROP TRIGGER fail_migration');db.close();ledger.close();
+    ledger=new ConsultLedger(path,'resume',options);ledger.migrateSynthetic(expected,refs());ledger.close();
     db=new DatabaseSync(join(path,'consult.sqlite'));const row=db.prepare('SELECT payload FROM state WHERE id=1').get() as any;
-    const corrupt=JSON.parse(row.payload);corrupt.attempts[0].remote='none';const payload=JSON.stringify(corrupt);
-    db.prepare('UPDATE state SET payload=?, checksum=? WHERE id=1').run(payload,createHash('sha256').update(payload).digest('hex'));db.close();
+    const corrupt=JSON.parse(row.payload);corrupt.migration.references[0].record='tampered';const payload=JSON.stringify(corrupt);
+    db.prepare('UPDATE state SET payload=?, checksum=? WHERE id=1').run(payload,sha(payload));db.close();
     assert.throws(()=>new ConsultLedger(path,'resume',options),/migration integrity/);
-  }finally{runtime.close();cleanup(path);}
+  }finally{try{db.close();}catch{}ledger.close();cleanup(path);}
+});
+
+test('uncertain committed migration is fenced until a verified reopen and new ordinary authority',()=>{
+  const path=root(),legacy=legacyState(path),before=legacy.ledger.snapshot(),original=DatabaseSync.prototype.exec;let injected=false;
+  try{
+    DatabaseSync.prototype.exec=function(sql:string){const value=original.call(this,sql);
+      if(sql==='COMMIT'&&!injected){injected=true;throw Error('synthetic uncertain migration');}return value;};
+    assert.throws(()=>legacy.ledger.migrateSynthetic(consultBindingDigest(before),refs(),{[legacy.id]:sha('legacy-distinct')}),/uncertain migration/);
+    DatabaseSync.prototype.exec=original;
+    assert.equal(legacy.ledger.snapshot().version,2);assert.throws(()=>legacy.ledger.begin({...legacy.binding,taskId:'forged'},1));
+    legacy.ledger.close();
+    const readOnly=new ConsultLedger(path,'resume',legacy.options);
+    try{assert.deepEqual(readOnly.snapshot().migration.source,before);assert.throws(()=>readOnly.begin({...legacy.binding,taskId:'forged'},1),/capability required/);}
+    finally{readOnly.close();}
+    const x=fixture();x.grant.retained=[{attempt:legacy.id,allocation:1}];
+    const entries={...x.entries,legacy:{packetDigest:'0'.repeat(64),input:legacy.input,distinctness:'legacy-distinct'}};
+    const runtime=new SyntheticConsultSession(path,'resume',x.grant,x.evidence,entries);
+    try{assert.equal(runtime.state().version,2);assert.equal(runtime.state().ordinary.authority.grantId,x.grant.id);}
+    finally{runtime.close();}
+  }finally{DatabaseSync.prototype.exec=original;legacy.ledger.close();cleanup(path);}
 });
 
 test('an interrupted synthetic migration rolls back before restart',async()=>{

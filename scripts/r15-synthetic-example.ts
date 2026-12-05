@@ -10,7 +10,7 @@ import {SyntheticReleaseAuthority} from '../src/dsh/release.ts';
 const now=Date.now();
 const grant={id:'example-grant',resource:'inert-resource' as const,authority:'synthetic-authority' as const,purpose:'offline-test' as const,
   classification:'public-synthetic' as const,scope:'P0-no-tools' as const,recipient:'synthetic-coordinator' as const,
-  agent:'synthetic-agent' as const,session:'example-session',envelope:'synthetic-echo-only' as const,generation:1,expiresAt:now+60000,revoked:false,capacity:2,maxTasks:2,overlap:true,bootstrapManifestDigest:null,retained:[]};
+  agent:'synthetic-agent' as const,session:'example-session',envelope:'synthetic-echo-only' as const,generation:1,expiresAt:now+60000,revoked:false,capacity:2,maxTasks:2,overlap:true,bootstrapManifestDigest:null,retained:[],allowedTargets:['coordinator','result-observer','session-history']};
 const evidence=['authority','configuration','economic','route','disclosure'].map(kind=>({kind,source:'example-fixture',provenance:'synthetic',
   resource:grant.resource,purpose:grant.purpose,observedAt:now-1000,expiresAt:now+60000,status:'current' as const,complete:true,invalidated:false}));
 const packet=(taskId:string,text:string):TaskPacket=>({taskId,baseline:'synthetic-baseline',logicalId:'logical-'+taskId,attemptId:randomUUID(),

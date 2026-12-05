@@ -54,7 +54,7 @@ export class SyntheticReleaseAuthority {
     return true;
     } finally {this.#busy=false;}
   }
-  stage({token,logicalId,attemptId,json,binding,validate}) {
+  stage({token,logicalId,attemptId,json,binding,validate,publicationId}) {
     if(this.#busy)throw Error('reentrant stage denied');
     const entry=this.#pending;
     if(!entry||entry.token!==token)throw Error('invalid candidate stage');
@@ -69,9 +69,10 @@ export class SyntheticReleaseAuthority {
       const parsed=JSON.parse(json);
       if(parsed.logicalId!==logicalId||parsed.attemptId!==attemptId||!['completed','partial'].includes(parsed.status))throw Error('candidate identity mismatch');
       if(!binding||!Number.isSafeInteger(binding.generation)||binding.generation<0)throw Error('candidate host binding mismatch');
+      if(publicationId!==undefined&&(typeof publicationId!=='string'||!/^[a-f0-9-]{36}$/.test(publicationId)))throw Error('invalid publication authorization');
       const {generation,...staticBinding}=binding;
       if(JSON.stringify(staticBinding)!==this.#expectedBinding)throw Error('candidate host binding mismatch');
-      Object.assign(entry,{logicalId,attemptId,json,digest:sha256(json),bytes,validate,binding:JSON.stringify(binding)});
+      Object.assign(entry,{logicalId,attemptId,json,digest:sha256(json),bytes,validate,binding:JSON.stringify(binding),publicationId});
       return Object.freeze({ready:true});
     } catch(error) {this.cancelPending();throw error;} finally {this.#busy=false;}
   }
@@ -88,16 +89,18 @@ export class SyntheticReleaseAuthority {
     if(entry.signal.aborted||this.#releaseRevoked||now>=this.#releaseExpires||
       this.#generation!==entry.epoch||this.#directoryVersion()!==entry.version)throw Error('release invalidated');
     if(sha256(entry.json)!==entry.digest||Buffer.byteLength(entry.json,'utf8')!==entry.bytes)throw Error('candidate digest mismatch');
-    if(JSON.stringify(entry.validate())!==entry.binding)throw Error('candidate validation failed');
+    const publication=Object.freeze({publicationId:entry.publicationId,sha256:entry.digest,bytes:entry.bytes,sessionId:session.id,scopeDigest:this.#scopeDigest,allowedTargets:this.#allowedTargets});
+    if(JSON.stringify(entry.validate(publication))!==entry.binding)throw Error('candidate validation failed');
     const after=this.#context(agent,session),version=this.#directoryVersion();
     if(entry.signal.aborted||this.#releaseRevoked||after>=this.#releaseExpires||
       version!==entry.version||this.#generation!==entry.epoch)throw Error('release invalidated');
     // Trusted synchronous context readers ran after the first core check.
     // Revalidate the core last, before the primitive receipt/return operations.
-    if(JSON.stringify(entry.validate())!==entry.binding)throw Error('candidate validation failed');
+    if(JSON.stringify(entry.validate(publication))!==entry.binding)throw Error('candidate validation failed');
     if(entry.signal.aborted||this.#releaseRevoked||this.#generation!==entry.epoch)throw Error('release invalidated');
     const receipt=Object.freeze({task:this.#task,sessionId:session.id,logicalId:entry.logicalId,attemptId:entry.attemptId,
-      sha256:entry.digest,bytes:entry.bytes,generation:entry.epoch,coreGeneration:JSON.parse(entry.binding).generation,grantId:JSON.parse(entry.binding).grantId,scopeDigest:this.#scopeDigest});
+      sha256:entry.digest,bytes:entry.bytes,generation:entry.epoch,coreGeneration:JSON.parse(entry.binding).generation,grantId:JSON.parse(entry.binding).grantId,scopeDigest:this.#scopeDigest,
+      ...(entry.publicationId!==undefined?{publicationId:entry.publicationId}:{})});
     this.#receipts.push(receipt);
     return Object.freeze({json:entry.json,receipt});
     } finally {this.#busy=false;}
