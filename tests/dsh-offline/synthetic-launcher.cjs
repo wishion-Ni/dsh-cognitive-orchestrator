@@ -12,11 +12,14 @@ const {SyntheticReleaseAuthority}=require('../../src/dsh/release.ts'),{createGua
 // provider, Agent, adapter, Session or arbitrary RPC/config capabilities.
 exports.createSyntheticLauncher=async function(script,scenario='success',options={}) {
   options=Object.freeze({...options});
-  const allowedOptions=['compaction','retry','disableDco','observeResult','retryAction','resultAction'];
+  const allowedOptions=['compaction','retry','disableDco','observeResult','retryAction','resultAction','skillVersion'];
   if(Object.keys(options).some(k=>!allowedOptions.includes(k))||
     ['compaction','retry','disableDco','observeResult'].some(k=>options[k]!==undefined&&typeof options[k]!=='boolean')||
     (options.retryAction!==undefined&&!['revoke','expire','cancel'].includes(options.retryAction))||
-    (options.resultAction!==undefined&&!['revoke-execution','revoke-release','expire','cancel'].includes(options.resultAction)))throw Error('invalid launcher options');
+    (options.resultAction!==undefined&&!['revoke-execution','revoke-release','expire','cancel'].includes(options.resultAction))||
+    (options.skillVersion!==undefined&&!['accepted','candidate'].includes(options.skillVersion)))throw Error('invalid launcher options');
+  // Test-only closed choice: never accept a caller-supplied Skill path.
+  const skillRoot=options.skillVersion==='accepted'?path.join(process.cwd(),'tests/fixtures/dco011-accepted'):path.join(process.cwd(),'skills');
   const compactionConfig=options.compaction?Object.freeze({auto:false,summarizationProvider:'dco-scripted',summarizationModel:'synthetic',maxTokens:512}):null;
   const root=new Context(),f=fixture(scenario);let controller,authority,agent,handle,closed=false,config='fixed-synthetic-v1',now=10,markStarted,purpose='coordinator',busy=false;
   const mockStarted=new Promise(resolve=>{markStarted=resolve;});
@@ -25,7 +28,7 @@ exports.createSyntheticLauncher=async function(script,scenario='success',options
     for(const n of ['dsh-session-projection','dsh-system-prompt','dsh-fs-local','dsh-working-directory','dsh-subagent','dsh-tools','dsh-session','dsh-llm','dsh-agent','dsh-agent-loop','cordis-plugin-loader','dsh-skill'])await root.plugin(mod(n).default,{});
     await root.plugin(mod('dsh-tool-executor-native'),{});
     if(options.compaction||options.retry)await root.plugin(mod('dsh-token-meter').default,{});
-    await root.plugin(mod('dsh-skill-filesystem'),{includeDefaultRoots:false,customSkillDirs:options.disableDco?[]:[path.join(process.cwd(),'skills')],watch:false});
+    await root.plugin(mod('dsh-skill-filesystem'),{includeDefaultRoots:false,customSkillDirs:options.disableDco?[]:[skillRoot],watch:false});
     const owned=createDcoProvider(()=>{controller=new OfflineController(f.options);markStarted();return controller;});
     if(options.observeResult)root.on('tools/result',(exec,result)=>{
       if(exec.name!=='dco_delegate')return;
@@ -76,7 +79,7 @@ exports.createSyntheticLauncher=async function(script,scenario='success',options
       const cwd=root.workingDirectory.get(a.session);
       const fileHash=p=>crypto.createHash('sha256').update(fs.readFileSync(p)).digest('hex');
       const readConfig=()=>JSON.stringify({marker:config,retryPolicy:retryPolicy??null,retryPlugin:!!options.retry,compactionConfig,resultObserver:!!options.observeResult,profileHash:fileHash(path.join(profile,'cordis.patch.yml')),
-        skillHash:options.disableDco?null:fileHash(path.join(process.cwd(),'skills/dco/SKILL.md')),
+        skillHash:options.disableDco?null:fileHash(path.join(skillRoot,'dco/SKILL.md')),
         schemas:root.tools.schemas(a).sort((x,y)=>x.name.localeCompare(y.name)),
         providers:root.llm.listProviders(),forkProvider:root.subagents.getProvider('fork')!==undefined,
         dcoProvider:root.subagents.getProvider('dco')!==undefined,
@@ -105,7 +108,7 @@ exports.createSyntheticLauncher=async function(script,scenario='success',options
       receipts(){ensure();return authority.receipts();},
       stats(){ensure();const snap=controller?.snapshot(),events=agent.session.snapshotEvents(),start=events.findLastIndex(e=>e.type==='turn/start'),end=events.findLastIndex(e=>e.type==='turn/end');
         const usage=(options.retry&&start>=0&&end>=start)?require(base+'dsh-token-meter/lib/types/client.js').deriveTurnTokenUsage(events.slice(start,end+1)):undefined;
-        return {calls:calls.length,handoffs,mockCalls:snap?.providerCalls??0,reservations:snap?.reservations??0,attempts:snap?.attempts??0,controllers:owned.metrics.controllers,pending:managed.pending(),managedCounts:managed.counts(),tools:calls[0]?.tools.map(x=>x.name).sort()??[],requestBytes:calls[0]?.requestBytes??null,schemaBytes:calls[0]?.schemaBytes??null,retryEvents:events.filter(e=>e.type==='llm/retry').length,retryObserved:[...retryObserved],turnUsage:usage??null};},
+        return {calls:calls.length,handoffs,mockCalls:snap?.providerCalls??0,reservations:snap?.reservations??0,attempts:snap?.attempts??0,controllers:owned.metrics.controllers,pending:managed.pending(),managedCounts:managed.counts(),tools:calls[0]?.tools.map(x=>x.name).sort()??[],requestBytes:calls[0]?.requestBytes??null,schemaBytes:calls[0]?.schemaBytes??null,requestBytesByCall:calls.map(x=>x.requestBytes),schemaBytesByCall:calls.map(x=>x.schemaBytes),retryEvents:events.filter(e=>e.type==='llm/retry').length,retryObserved:[...retryObserved],turnUsage:usage??null};},
       messages(index){ensure();return structuredClone(calls[index]?.messages??[]);},
       observedResults(){ensure();return structuredClone(resultObserved);},
       toolEvents(){ensure();return structuredClone(agent.session.snapshotEvents().filter(e=>e.type==='tool/result').map(e=>e.data));},

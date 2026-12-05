@@ -2,7 +2,7 @@ import {performance} from 'node:perf_hooks';
 import {fixture} from './synthetic.ts';
 import {OfflineController,routeOffline} from '../src/delegate.ts';
 import {digest} from '../src/contracts.ts';
-import {review} from '../src/evidence.ts';
+import {checkSyntheticReview} from './dco011-review.ts';
 import {syntheticResult} from '../src/providers/mock.ts';
 
 // This independent fixture check examines the candidate; no grading key is read.
@@ -25,7 +25,8 @@ export async function executeScenario(s,arm) {
   else if(decision==='direct'){
     const route=routeOffline(false,()=>{throw Error('direct initialized controller');},{});
     if(route.controllerCreated||route.providerCalls)throw Error('direct boundary');
-    result.status='direct';result.answer=s.direct;
+    // The original fixture uses the literal `unknown` as an unanswered sentinel.
+    result.status='direct';result.answer=s.direct==='unknown'?null:s.direct;
   }else{
     const f=fixture(s.response==='unknown'?'ambiguous':s.response==='failed'?'known_failure':s.response==='unknown_usage'?'unknown_usage':'manual');
     f.options.inputs.note=s.input;
@@ -67,7 +68,7 @@ export async function executeScenario(s,arm) {
           const rr={revision:candidate.manifest.revision,logicalId:x.logicalId,attemptId:x.attemptId,
             artifactId:candidate.manifest.artifactId,sha256:candidate.manifest.sha256,
             reviewer:'independent-fixture-reviewer',criteria:[...s.criteria],verdict:'REVISE'};
-          result.independentReview=review(candidate.manifest,rr,'implementer',rr).verdict;
+          result.independentReview=checkSyntheticReview(c,rr).verdict;
           result.defectDetected=true;result.rework=1;result.status='rejected';
         }else if(x.status==='partial'){
           result.handoff=c.handoff(x.logicalId,'independent fixture reviewer').remaining;
@@ -85,5 +86,8 @@ export async function executeScenario(s,arm) {
     if(snap.providerCalls&&result.usageSource==='not_applicable'){result.usageSource='unknown';result.usageCoverage='unknown';}
   }
   result.localMs=Number((performance.now()-start).toFixed(3));
+  result.consultationProposals=decision==='consult'?1:0;
+  result.admissionDenials=result.status==='denied'?1:0;
+  result.expertDispatches=result.expertRequests;
   return result;
 }
