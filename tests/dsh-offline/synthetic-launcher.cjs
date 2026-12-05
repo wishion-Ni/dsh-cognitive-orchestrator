@@ -12,13 +12,32 @@ const {SyntheticReleaseAuthority}=require('../../src/dsh/release.ts'),{createGua
 // provider, Agent, adapter, Session or arbitrary RPC/config capabilities.
 exports.createSyntheticLauncher=async function(script,scenario='success',options={}) {
   options=Object.freeze({...options});
-  const allowedOptions=['compaction','retry','disableDco','observeResult','retryAction','resultAction'];
+  const allowedOptions=['compaction','retry','disableDco','observeResult','retryAction','resultAction','durableFault','r7','r7Large'];
   if(Object.keys(options).some(k=>!allowedOptions.includes(k))||
-    ['compaction','retry','disableDco','observeResult'].some(k=>options[k]!==undefined&&typeof options[k]!=='boolean')||
+    ['compaction','retry','disableDco','observeResult','r7Large'].some(k=>options[k]!==undefined&&typeof options[k]!=='boolean')||
     (options.retryAction!==undefined&&!['revoke','expire','cancel'].includes(options.retryAction))||
-    (options.resultAction!==undefined&&!['revoke-execution','revoke-release','expire','cancel'].includes(options.resultAction)))throw Error('invalid launcher options');
+    (options.resultAction!==undefined&&!['revoke-execution','revoke-release','expire','cancel'].includes(options.resultAction))||
+    (options.durableFault!==undefined&&!['none','begin_fail','settle_fail','cancel_fail','expiry','expiry_not_sent_fail','baseline'].includes(options.durableFault))||
+    (options.r7!==undefined&&(!['normal','hang','invalid-utf8','exit-nonzero'].includes(options.r7)||options.durableFault===undefined||!globalThis.__DCO_OFFLINE_GUARD__.r7SyntheticChild)))throw Error('invalid launcher options');
   const compactionConfig=options.compaction?Object.freeze({auto:false,summarizationProvider:'dco-scripted',summarizationModel:'synthetic',maxTokens:512}):null;
-  const root=new Context(),f=fixture(scenario);let controller,authority,agent,handle,closed=false,config='fixed-synthetic-v1',now=10,markStarted,purpose='coordinator',busy=false;
+  const durableRoot=path.join(process.env.DSH_HOME,'db-'+crypto.randomUUID().slice(0,8));
+  const root=new Context(),f=fixture(scenario);let controller,durable,factoryError=null,authority,agent,handle,closed=false,config='fixed-synthetic-v1',now=10,markStarted,purpose='coordinator',busy=false;
+  let r7Backend=null,r7BeforeLaunch=null,markR7Started,markR7Spawned;
+  const r7Started=new Promise(resolve=>{markR7Started=resolve;});
+  const r7Spawned=new Promise(resolve=>{markR7Spawned=resolve;});
+  if(options.r7!==undefined){
+    const {createR7SyntheticBackend,r7Identity}=require('../../src/providers/r7-synthetic.ts');
+    Object.assign(f.options.host,r7Identity);Object.assign(f.options.grant,r7Identity);
+    if(options.r7Large){f.options.inputs.note='x'.repeat(8100);f.options.grant.inputHashes.note=crypto.createHash('sha256').update(f.options.inputs.note).digest('hex');f.options.budget.maxContextBytes=16000;}
+    const {mockOnly,...capability}=f.options.capability;f.options.capability={...capability,provider:r7Identity.provider,adapterVersion:r7Identity.adapterVersion,syntheticProcessOnly:true};
+    r7Backend=createR7SyntheticBackend(options.r7,info=>{
+      const snap=durable.snapshot(),item=snap.items[0];
+      assert.equal(item.phase,'intent');assert.equal(snap.reservations,1);assert.equal(item.coreAttemptId,info.attemptId);assert.equal(item.coreLogicalId,info.logicalId);assert.equal(item.inputDigest,info.inputDigest);
+      r7BeforeLaunch={phase:item.phase,reservations:snap.reservations,inputDigest:info.inputDigest,attemptId:info.attemptId};markR7Started();
+    },()=>markR7Spawned());
+    f.options.syntheticBackend=r7Backend;
+  }
+  if(['expiry','expiry_not_sent_fail'].includes(options.durableFault)){let checks=0;f.options.clock=()=>++checks===1?f.now.value:Date.parse('2027-01-01T00:00:00.000Z');}
   const mockStarted=new Promise(resolve=>{markStarted=resolve;});
   const calls=[],retryObserved=[],resultObserved=[];let handoffs=0;
   try {
@@ -26,7 +45,7 @@ exports.createSyntheticLauncher=async function(script,scenario='success',options
     await root.plugin(mod('dsh-tool-executor-native'),{});
     if(options.compaction||options.retry)await root.plugin(mod('dsh-token-meter').default,{});
     await root.plugin(mod('dsh-skill-filesystem'),{includeDefaultRoots:false,customSkillDirs:options.disableDco?[]:[path.join(process.cwd(),'skills')],watch:false});
-    const owned=createDcoProvider(()=>{controller=new OfflineController(f.options);markStarted();return controller;});
+    const owned=createDcoProvider(()=>{try{if(options.durableFault!==undefined){const {DurableOfflineCoordinator}=require('../../src/durable.ts');const fault=['none','expiry','baseline'].includes(options.durableFault)?null:options.durableFault==='expiry_not_sent_fail'?'not_sent_fail':options.durableFault;durable=new DurableOfflineCoordinator(durableRoot,f.options,fault,({evidence})=>evidence==='fixture-confirmed','create');controller=durable.controller();if(options.durableFault==='baseline')controller.changeBaseline('synthetic-changed-revision');}else controller=new OfflineController(f.options);markStarted();return controller;}catch(e){factoryError=String(e.message);throw e;}});
     if(options.observeResult)root.on('tools/result',(exec,result)=>{
       if(exec.name!=='dco_delegate')return;
       resultObserved.push({content:structuredClone(result.content),receipts:authority.receipts(),
@@ -75,7 +94,7 @@ exports.createSyntheticLauncher=async function(script,scenario='success',options
       await root.agentPresets.mount(ctx,'dco-test');agent=a;owned.bindParent(a);
       const cwd=root.workingDirectory.get(a.session);
       const fileHash=p=>crypto.createHash('sha256').update(fs.readFileSync(p)).digest('hex');
-      const readConfig=()=>JSON.stringify({marker:config,retryPolicy:retryPolicy??null,retryPlugin:!!options.retry,compactionConfig,resultObserver:!!options.observeResult,profileHash:fileHash(path.join(profile,'cordis.patch.yml')),
+      const readConfig=()=>JSON.stringify({marker:config,retryPolicy:retryPolicy??null,retryPlugin:!!options.retry,compactionConfig,durableFault:options.durableFault??null,resultObserver:!!options.observeResult,profileHash:fileHash(path.join(profile,'cordis.patch.yml')),
         skillHash:options.disableDco?null:fileHash(path.join(process.cwd(),'skills/dco/SKILL.md')),
         schemas:root.tools.schemas(a).sort((x,y)=>x.name.localeCompare(y.name)),
         providers:root.llm.listProviders(),forkProvider:root.subagents.getProvider('fork')!==undefined,
@@ -101,15 +120,22 @@ exports.createSyntheticLauncher=async function(script,scenario='success',options
       resolveMock(){ensure();if(!controller)throw Error('no synthetic controller');controller.resolveMock();},
       resolveSynthetic(text,remaining=[]){ensure();if(!controller||typeof text!=='string'||text.length>9000||!Array.isArray(remaining))throw Error('invalid synthetic result');controller.resolveMock(syntheticResult(remaining.length?'partial':'completed',{text,remaining}));},
       whenMockStarted(){ensure();return mockStarted;},
+      whenR7Started(){ensure();return r7Started;},
+      whenR7Spawned(){ensure();return r7Spawned;},
+      r7BeforeLaunch(){ensure();return structuredClone(r7BeforeLaunch);},
+      r7Process(){ensure();return r7Backend?.getProcessEvidence()??null;},
+      r7Quiescent(){ensure();return r7Backend?.isQuiescent()??true;},
       async compact(){ensure();if(!options.compaction||busy)throw Error('compaction unavailable');busy=true;purpose='compaction';try{return await root.compaction.compactNow(agent,new AbortController().signal);}finally{purpose='coordinator';busy=false;}},
       receipts(){ensure();return authority.receipts();},
+      durableSnapshot(){ensure();return durable?durable.snapshot():null;},
+      reconcileDurable(){ensure();if(!durable)throw Error('no durable controller');const item=durable.snapshot().items.find(x=>['intent','cancelled','unknown_in_flight'].includes(x.phase));if(!item)throw Error('no uncertain attempt');durable.reconcile({attemptId:item.attemptId,quiescence:'confirmed',effects:'none',evidence:'fixture-confirmed'});},
       stats(){ensure();const snap=controller?.snapshot(),events=agent.session.snapshotEvents(),start=events.findLastIndex(e=>e.type==='turn/start'),end=events.findLastIndex(e=>e.type==='turn/end');
         const usage=(options.retry&&start>=0&&end>=start)?require(base+'dsh-token-meter/lib/types/client.js').deriveTurnTokenUsage(events.slice(start,end+1)):undefined;
-        return {calls:calls.length,handoffs,mockCalls:snap?.providerCalls??0,reservations:snap?.reservations??0,attempts:snap?.attempts??0,controllers:owned.metrics.controllers,pending:managed.pending(),managedCounts:managed.counts(),tools:calls[0]?.tools.map(x=>x.name).sort()??[],requestBytes:calls[0]?.requestBytes??null,schemaBytes:calls[0]?.schemaBytes??null,retryEvents:events.filter(e=>e.type==='llm/retry').length,retryObserved:[...retryObserved],turnUsage:usage??null};},
+        return {calls:calls.length,handoffs,mockCalls:options.r7===undefined?(snap?.providerCalls??0):0,adapterCalls:r7Backend?.invocations??0,reservations:snap?.reservations??0,attempts:snap?.attempts??0,controllers:owned.metrics.controllers,factoryError,pending:managed.pending(),managedCounts:managed.counts(),tools:calls[0]?.tools.map(x=>x.name).sort()??[],requestBytes:calls[0]?.requestBytes??null,schemaBytes:calls[0]?.schemaBytes??null,retryEvents:events.filter(e=>e.type==='llm/retry').length,retryObserved:[...retryObserved],turnUsage:usage??null};},
       messages(index){ensure();return structuredClone(calls[index]?.messages??[]);},
       observedResults(){ensure();return structuredClone(resultObserved);},
       toolEvents(){ensure();return structuredClone(agent.session.snapshotEvents().filter(e=>e.type==='tool/result').map(e=>e.data));},
-      async dispose(settleMock=false){if(closed)return;closed=true;managed.dispose();authority.dispose();if(settleMock&&controller)controller.resolveMock();await handle.dispose();const snapshot=controller?.snapshot(),events=agent.session.snapshotEvents().filter(e=>e.type==='tool/result').map(e=>e.data);await root.loader.root.update([]);await root.loader.await();await root.fiber.dispose();return {managedCounts:managed.counts(),pending:managed.pending(),receipts:authority.receipts().length,snapshot,events};},
+      async dispose(settleMock=false){if(closed)return;closed=true;managed.dispose();authority.dispose();if(settleMock&&controller)controller.resolveMock();await handle.dispose();const snapshot=controller?.snapshot(),events=agent.session.snapshotEvents().filter(e=>e.type==='tool/result').map(e=>e.data);await root.loader.root.update([]);await root.loader.await();await root.fiber.dispose();if(durable)durable.close();return {managedCounts:managed.counts(),pending:managed.pending(),receipts:authority.receipts().length,snapshot,events};},
     });
   } catch(error) {await root.fiber.dispose();throw error;}
 };

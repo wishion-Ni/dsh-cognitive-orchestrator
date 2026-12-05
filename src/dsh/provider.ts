@@ -51,7 +51,7 @@ export function createDcoProvider(createController) {
         return {output:[{type:'text',text:JSON.stringify({status:value.status})}],diagnostic:'Synthetic delegation did not produce a verified candidate.',stopReason:'error'};
       }).finally(()=>request.signal.removeEventListener('abort',onAbort));
       return {
-        id:'dco-mock-'+randomUUID(),result,
+        id:(controller.syntheticProviderKind()==='r7-synthetic-subprocess'?'dco-r7-synthetic-':'dco-mock-')+randomUUID(),result,
         checkAfterDispose() {
           if(!disposed||!projectable)throw Error('candidate unavailable for publication');
           if(request.signal.aborted){onAbort();throw Error('delegation cancelled before publication');}

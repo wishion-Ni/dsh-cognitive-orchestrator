@@ -1,7 +1,8 @@
 
 param(
   [Parameter(Mandatory=$true)][string]$DshExecutable,
-  [string]$HostScript = 'tests/dsh-offline/host-probe.cjs'
+  [string]$HostScript = 'tests/dsh-offline/host-probe.cjs',
+  [switch]$R7SyntheticChild
 )
 $ErrorActionPreference = 'Stop'
 $workspace = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
@@ -18,6 +19,7 @@ Assert-NoReparseAncestors $workspace
 $hostPath = [IO.Path]::GetFullPath((Join-Path $workspace $HostScript))
 $testPrefix = [IO.Path]::GetFullPath((Join-Path $workspace 'tests/dsh-offline')) + [IO.Path]::DirectorySeparatorChar
 if (-not $hostPath.StartsWith($testPrefix,[StringComparison]::OrdinalIgnoreCase) -or -not (Test-Path -LiteralPath $hostPath -PathType Leaf)) { throw 'Host test must be an existing DCO offline test.' }
+if ($R7SyntheticChild -and $hostPath -ne [IO.Path]::GetFullPath((Join-Path $workspace 'tests/dsh-offline/r7-managed-host.cjs'))) { throw 'R7 child permission is restricted to its host fixture.' }
 $exe = [IO.Path]::GetFullPath($DshExecutable)
 if ((Get-Item -LiteralPath $exe).VersionInfo.FileVersion -ne '0.2.2-rc.5') { throw 'Unsupported DSH executable version.' }
 $asar = Join-Path (Split-Path $exe -Parent) 'resources/app.asar/dsh'
@@ -36,6 +38,7 @@ try {
   $psi.Environment.Clear()
   $psi.Environment['ELECTRON_RUN_AS_NODE']='1'
   $psi.Environment['DSH_TELEMETRY_DISABLED']='1'
+  if ($R7SyntheticChild) { $psi.Environment['DCO_R7_SYNTHETIC_CHILD']='1' }
   $psi.Environment['SystemRoot']='C:\Windows'; $psi.Environment['WINDIR']='C:\Windows'
   foreach($name in @('DSH_HOME','HOME','USERPROFILE','APPDATA','LOCALAPPDATA','TEMP','TMP')) { $psi.Environment[$name]=$state }
   $psi.Environment['DCO_ASAR_ROOT']=$asar

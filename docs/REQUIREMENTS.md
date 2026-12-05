@@ -1,5 +1,7 @@
 # Initial requirements (v0.1)
 
+**ADR-0009 practical P0 amendment:** A separately authorized no-tool P0 can use a valid, exact-bound result with remote activity and incomplete usage honestly unknown, subject to ADR-0009's disclosure, persistence, local-close and scoped-recovery conditions. Unknown allocations remain reserved; no automatic retry or unauthorized spending. The reviewed offline reference remains intact, and this direction does not grant resource admission, ordinary release or execution authority. Registry acceptance is unchanged.
+
 These are targets, not implemented features. Priorities are provisional until architecture review.
 
 | ID | Priority | Requirement |
@@ -26,6 +28,11 @@ Task correctness against human or deterministic ground truth, critical defect de
 Phase −1 compares existing projects at pinned revisions, including licenses/security/maintenance. Phase 0 verifies installed DSH, model eligibility, supported auth, actual native plugin configuration, tool/session/usage APIs, safe test profile and permission isolation. ADR for MVP must reconcile both reports. If model entitlement or supported invocation is unresolved, continue offline mock testing only.
 
 ## Scope additions
+
+**ADR-0008 single private P0 exception.** For that one separately authorized diagnostic only, R16's unconditional proof of zero incremental charges is replaced by the explicitly authorized, resource-bound B3 risk contract and B5 trusted-host boundary in [ADR-0008](decisions/ADR-0008.md). R03's no additional API charges, applicable organizational authority, entitlement and supported authentication remain mandatory. The DCO-007 registry acceptance criteria and all ordinary/P1–P4 gates remain unchanged; this is not authorization to run the diagnostic.
+
+Authorized use of included subscription allowance is ordinary resource consumption, not an additional monetary charge. Optimize useful engineering outcomes within applicable resource constraints rather than unconditionally minimizing token use. This does not authorize deliberate exhaustion, extra charges, paid fallback, unauthorized organizational use or a real launch; engineering readiness, resource authorization and execution authorization remain distinct.
+
 | ID | Priority | Requirement |
 |---|---|---|
 | R15 | Must | DCO runtime works independently of GPT/Codex; no mandatory cross-ecosystem calls. |

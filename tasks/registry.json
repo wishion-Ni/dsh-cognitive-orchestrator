@@ -194,7 +194,7 @@
       "id": "DCO-007",
       "phase": "3 activation gate",
       "title": "Real provider authorization and safety admission",
-      "status": "ready",
+      "status": "blocked",
       "depends_on": [
         "DCO-006"
       ],
@@ -206,7 +206,11 @@
         "Explicit owner authorization per resource and scope before any bounded live smoke test",
         "No credential handling, quota evasion, unauthorized spend or production changes; unresolved gate blocks activation"
       ],
-      "evidence": [],
+      "evidence": [
+        "docs/evidence/DCO-007.md",
+        "docs/research/DCO-007-PROVIDER_ADMISSION.md",
+        "docs/implementation/DCO-007-OFFLINE.md"
+      ],
       "review": null
     },
     {
