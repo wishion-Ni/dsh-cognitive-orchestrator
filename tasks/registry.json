@@ -280,7 +280,7 @@
       "id": "DCO-011",
       "phase": "Offline collaboration",
       "title": "Cognitive Escalation Protocol and Lean Skill",
-      "status": "review_ready",
+      "status": "accepted",
       "depends_on": [
         "DCO-006",
         "DCO-010"
@@ -296,7 +296,14 @@
       "evidence": [
         "docs/evidence/DCO-011.md"
       ],
-      "review": null
+      "review": {
+        "result": "pass",
+        "reviewer": "Independent ChatGPT review",
+        "reviewed_commit": "75af25b6f75dfb4c3b80aacc4a99b854bf891727",
+        "review_id": 6203597973,
+        "reference": "https://github.com/wishion-Ni/dsh-cognitive-orchestrator/pull/9#pullrequestreview-6203597973",
+        "date": "2026-12-05"
+      }
     }
   ]
 }
