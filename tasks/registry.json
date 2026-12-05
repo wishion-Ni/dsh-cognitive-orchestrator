@@ -251,7 +251,7 @@
       "id": "DCO-010",
       "phase": "Offline collaboration",
       "title": "Offline Cognitive Collaboration MVP",
-      "status": "review_ready",
+      "status": "accepted",
       "depends_on": [
         "DCO-005",
         "DCO-006"
@@ -267,7 +267,14 @@
       "evidence": [
         "docs/evidence/DCO-010.md"
       ],
-      "review": null
+      "review": {
+        "result": "pass",
+        "reviewer": "Independent ChatGPT review",
+        "reviewed_commit": "7449f6b726446556ead039c741767807f7fc96ba",
+        "review_id": 6203410888,
+        "reference": "https://github.com/wishion-Ni/dsh-cognitive-orchestrator/pull/8#pullrequestreview-6203410888",
+        "date": "2026-12-05"
+      }
     }
   ]
 }
