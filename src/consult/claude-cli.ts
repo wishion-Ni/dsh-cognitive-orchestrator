@@ -46,7 +46,8 @@ function hashFile(path:string){
   finally{closeSync(fd);}
 }
 const fixtureCwd=()=>realpathSync(fileURLToPath(new URL('../..',import.meta.url)));
-const fixtureEnv=()=>({SystemRoot:process.env.SystemRoot??'C:\\Windows',WINDIR:process.env.WINDIR??'C:\\Windows'});
+const fixtureEnv=()=>({SystemRoot:process.env.SystemRoot??'C:\\Windows',WINDIR:process.env.WINDIR??'C:\\Windows',
+  ...((globalThis as any).__DCO_OFFLINE_GUARD__?.r7SyntheticChild===true&&process.versions.electron?{ELECTRON_RUN_AS_NODE:'1'}:{})});
 export function fixtureBindingData(mode:string,deadlineMs=5000){
   checkFixtureIdentity();
   return {executableDigest:hash(JSON.stringify({node:hashFile(process.execPath),fixture:fixtureHash})),
@@ -85,15 +86,18 @@ async function runOfficialProcess(plan:OfficialPlan){
 }
 
 export function checkFixtureIdentity(){
-  if(process.release.name!=='node'||!/^node(?:\.exe)?$/i.test(basename(process.execPath))||lstatSync(fixture).isSymbolicLink()||
+  const node=process.release.name==='node'&&/^node(?:\.exe)?$/i.test(basename(process.execPath));
+  const guardedElectron=!!process.versions.electron&&process.env.ELECTRON_RUN_AS_NODE==='1'&&(globalThis as any).__DCO_OFFLINE_GUARD__?.r7SyntheticChild===true;
+  if((!node&&!guardedElectron)||lstatSync(fixture).isSymbolicLink()||
     hash(readFileSync(fixture,'utf8').replace(/\r\n/g,'\n'))!==fixtureHash)throw Error('fixture identity');
   realpathSync(process.execPath);
 }
-type FixtureOptions={mode?:'normal'|'stderr'|'hang'|'overflow-out'|'overflow-err'|'invalid-utf8'|'exit-nonzero';deadlineMs?:number;signal?:AbortSignal};
+type FixtureOptions={mode?:'normal'|'stderr'|'hang'|'overflow-out'|'overflow-err'|'invalid-utf8'|'exit-nonzero';deadlineMs?:number;signal?:AbortSignal;notAfter?:number};
 function checkFixtureRequest(input:string,options:FixtureOptions){
   const mode=options.mode??'normal',deadlineMs=options.deadlineMs??5000;
   if(typeof input!=='string'||!input.isWellFormed()||Buffer.byteLength(input)>8192||!['normal','stderr','hang','overflow-out','overflow-err','invalid-utf8','exit-nonzero'].includes(mode)||
-    !Number.isSafeInteger(deadlineMs)||deadlineMs<1||deadlineMs>5000||options.signal?.aborted)throw Error('fixture input denied');
+    !Number.isSafeInteger(deadlineMs)||deadlineMs<1||deadlineMs>5000||options.signal?.aborted||
+    (options.notAfter!==undefined&&(!Number.isSafeInteger(options.notAfter)||Date.now()>=options.notAfter)))throw Error('fixture input denied');
   return {mode,deadlineMs};
 }
 export async function runFixtureProcess(input:string,options:FixtureOptions={}){
@@ -106,9 +110,10 @@ export async function runFixtureProcess(input:string,options:FixtureOptions={}){
 // The ledger commits before this private dispatcher invokes either creator.
 // A failure after authorization is ambiguous and must remain unresolved.
 async function executeAttempt(ledger:ConsultLedger,binding:any,revalidate:()=>void,create:()=>Promise<any>,attemptId?:string,
-  hooks?:{intent:()=>void;authorization:()=>void},continuation?:unknown){
+  hooks?:{intent:()=>void;authorization:()=>void},continuation?:unknown,fixtureNotAfter?:number){
   revalidate();hooks?.intent();const attempt=continuation?ledger.beginContinuation(binding,continuation):ledger.begin(binding,1,attemptId);revalidate();hooks?.authorization();
   const permit=ledger.authorizeLaunch(attempt,binding);ledger.consumeLaunch(permit);
+  if(fixtureNotAfter!==undefined&&Date.now()>=fixtureNotAfter)throw Error('fixture launch expired');
   try{return {attempt,capture:await create()};}catch{return {attempt,capture:null};}
 }
 export function persistUnknownObservation(ledger:ConsultLedger,attempt:string,observed:any){
@@ -306,12 +311,13 @@ export async function runStandaloneOfficial(){
     try{ledger?.close();}catch{}try{consoleOutput?.close();}catch{}
   }
 }
-export async function executeFixtureAttempt(ledger:ConsultLedger,binding:any,input:string,options:FixtureOptions={},continuation?:unknown){
+export async function executeFixtureAttempt(ledger:ConsultLedger,binding:any,input:string,options:FixtureOptions={},continuation?:unknown,fixtureAttemptId?:string){
   checkFixtureRequest(input,options);
   const revalidate=()=>{
     checkFixtureRequest(input,options);const actual=fixtureBindingData(options.mode??'normal',options.deadlineMs??5000);
     if(binding?.inputDigest!==hash(input)||binding?.resource!=='inert-resource'||binding?.model!=='inert-model'||
       Object.entries(actual).some(([key,value])=>binding?.[key]!==value))throw Error('fixture input denied');
   };
-  return await executeAttempt(ledger,binding,revalidate,()=>runFixtureProcess(input,options),(continuation as any)?.newAttemptId,undefined,continuation);
+  if(continuation&&fixtureAttemptId!==undefined)throw Error('fixture attempt denied');
+  return await executeAttempt(ledger,binding,revalidate,()=>runFixtureProcess(input,options),(continuation as any)?.newAttemptId??fixtureAttemptId,undefined,continuation,options.notAfter);
 }

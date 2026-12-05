@@ -19,7 +19,7 @@ Assert-NoReparseAncestors $workspace
 $hostPath = [IO.Path]::GetFullPath((Join-Path $workspace $HostScript))
 $testPrefix = [IO.Path]::GetFullPath((Join-Path $workspace 'tests/dsh-offline')) + [IO.Path]::DirectorySeparatorChar
 if (-not $hostPath.StartsWith($testPrefix,[StringComparison]::OrdinalIgnoreCase) -or -not (Test-Path -LiteralPath $hostPath -PathType Leaf)) { throw 'Host test must be an existing DCO offline test.' }
-if ($R7SyntheticChild -and $hostPath -ne [IO.Path]::GetFullPath((Join-Path $workspace 'tests/dsh-offline/r7-managed-host.cjs'))) { throw 'R7 child permission is restricted to its host fixture.' }
+if ($R7SyntheticChild -and $hostPath -notin @([IO.Path]::GetFullPath((Join-Path $workspace 'tests/dsh-offline/r7-managed-host.cjs')),[IO.Path]::GetFullPath((Join-Path $workspace 'tests/dsh-offline/r15-managed-host.cjs')))) { throw 'Synthetic child permission is restricted to its host fixtures.' }
 $exe = [IO.Path]::GetFullPath($DshExecutable)
 if ((Get-Item -LiteralPath $exe).VersionInfo.FileVersion -ne '0.2.2-rc.5') { throw 'Unsupported DSH executable version.' }
 $asar = Join-Path (Split-Path $exe -Parent) 'resources/app.asar/dsh'
