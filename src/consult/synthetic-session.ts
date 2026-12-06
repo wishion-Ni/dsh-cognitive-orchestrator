@@ -5,6 +5,7 @@ import {ConsultLedger} from './ledger.ts';
 import {parseConsultResponse} from './response.ts';
 import {SyntheticReleaseAuthority} from '../dsh/release.ts';
 import {resolve} from 'node:path';
+import {syntheticBootstrapManifest,validateSyntheticBootstrap} from './bootstrap-readiness.ts';
 
 // This is a closed synthetic host, not a real authority issuer or a model tool.
 // Only the pinned fixture can execute and all identifiers below are synthetic.
@@ -106,7 +107,9 @@ export class SyntheticConsultSession {
   }
   async consult(packet:TaskPacket){return this.#execute(packet,false);}
   async bootstrap(packet:TaskPacket){return this.#execute(packet,true);}
-  async #execute(packet:TaskPacket,bootstrap:boolean){
+  // R16 readiness exercises the existing fixture path, never an official CLI.
+  async bootstrapReadiness(packet:TaskPacket,contract:unknown){if(contract==null)throw Error('bootstrap contract required');return this.#execute(packet,true,structuredClone(contract));}
+  async #execute(packet:TaskPacket,bootstrap:boolean,contract?:unknown){
     this.#check();validatePacket(packet);
     const p=snapshot(packet),entry=this.#entries[p.taskId],text=entry?.input;
     if(p.taskId.startsWith('bootstrap-')!==bootstrap||(bootstrap&&this.#grant.bootstrapManifestDigest!==digest(p))||
@@ -125,6 +128,7 @@ export class SyntheticConsultSession {
     const binding={taskId:p.taskId,inputDigest:hash(text),artifactDigest:null,resource:'inert-resource',authorityGeneration:this.#grant.generation,
       ...fixtureBindingData(mode,deadlineMs),model:'inert-model',disclosureDigest:digest({grant:this.#grant,evidence:this.#evidence,packetDigest:digest(p)}),recipient:this.#grant.recipient,
       baseline:p.baseline,worktree:'inert-worktree',reviewOf:null};
+    if(contract!==undefined)validateSyntheticBootstrap(contract,syntheticBootstrapManifest(p,binding,state,this.#grant),Date.parse(p.deadline));
     this.#active.set(p.taskId,{packetDigest:digest(p),binding:snapshot(binding),deadline:Date.parse(p.deadline),distinctness:hash(entry.distinctness)});this.#busy=true;
     const abort=new AbortController();this.#abort=abort;
     const expiry=Math.min(this.#grant.expiresAt,Date.parse(p.deadline),...this.#evidence.map(e=>e.expiresAt));
