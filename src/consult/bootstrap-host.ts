@@ -23,6 +23,20 @@ const provenances:Record<string,string>={owner:'operator-approved',resource:'ope
   manifestReview:'operator-attested-independent-review',distinctWork:'operator-attested-independent-review'};
 const nonplaceholder=(x:any)=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x)&&!/^([a-f0-9])\1{63}$/.test(x);
 
+// Decision expiry also bounds the actual nested configuration observations;
+// a watcher cannot detect an observation becoming stale merely with time.
+export function validateBootstrapConfigurationDeadline(configuration:any,decision:any,coverageDigest:string){
+  const sources=configuration?.externalSources;
+  if(!Array.isArray(sources)||sources.length!==2||new Set(sources.map((x:any)=>x?.kind)).size!==2||
+    !Number.isSafeInteger(decision?.observedAt)||!Number.isSafeInteger(decision?.expiresAt))throw Error('bootstrap configuration deadline denied');
+  for(const kind of ['windows-registry','server-managed']){
+    const s=sources.find((x:any)=>x?.kind===kind),deadline=s?.observedAt+3600000;
+    if(!strict(s,['kind','assertion','evidenceDigest','observedAt'])||s.assertion!=='operator-attested'||s.evidenceDigest!==coverageDigest||
+      !Number.isSafeInteger(s.observedAt)||!Number.isSafeInteger(deadline)||s.observedAt>decision.observedAt||decision.expiresAt>deadline)
+      throw Error('bootstrap configuration deadline denied');
+  }
+}
+
 // Pure structural checks, shared with fixtures; evidence is an operator
 // attestation, not cryptographic authentication of an outside organization.
 export function validateHostBootstrapEvidence(record:any,configuration:any,association:any,root:string,context:{cwd:string;temp:string;env:Record<string,string>},now=Date.now()){
@@ -33,6 +47,7 @@ export function validateHostBootstrapEvidence(record:any,configuration:any,assoc
     ![record.decision?.rootDigest,record.decision?.resourceDigest,record.decision?.sourceDigest,record.decision?.manifestDigest,record.decision?.referencesDigest].every(nonplaceholder)||
     !Array.isArray(record.refs)||record.refs.some((r:any)=>!nonplaceholder(r.fileDigest)||!nonplaceholder(r.corroborationDigest)))throw Error('bootstrap host record denied');
   validateBootstrapDecision(record.decision,record.source,record.binding,record.manifest,record.refs,now);
+  validateBootstrapConfigurationDeadline(configuration,record.decision,record.configurationCoverageDigest);
   if(!strict(association,['version','incident','human-observation'])||association.version!==1)throw Error('bootstrap association denied');
   for(const kind of ['incident','human-observation']){
     const a=association[kind],r=record.refs.find((x:any)=>x.kind===kind);
@@ -48,17 +63,29 @@ export function validateHostBootstrapEvidence(record:any,configuration:any,assoc
     context.env.TEMP!==context.temp||context.env.TMP!==context.temp)throw Error('bootstrap candidate denied');
   for(const [kind,assertion] of Object.entries(assertions)){
     const e=record.evidence[kind],d=record.decision.decisions[kind];
-    const extra:Record<string,string[]>={execution:['approvalId'],resource:['scope'],economic:['control','paidFallback'],responsibility:['responsibleRole','riskScope'],manifestReview:['reviewReference'],distinctWork:['basis']};
-    const evidenceKeys=['kind','assertion','source','provenance','resourceDigest','manifestDigest','observedAt','expiresAt',...(extra[kind]??[])];
-    if(!strict(e,evidenceKeys)||e.kind!==kind||e.assertion!==assertion||(kind==='execution'&&e.approvalId!==record.decision.executionApprovalId)||
+    const extra:Record<string,string[]>={resource:['scope'],economic:['control','paidFallback'],responsibility:['responsibleRole','riskScope'],manifestReview:['reviewReference'],distinctWork:['basis'],
+      safety:['processing','hostStorage','clientRetention','clientRetentionDetails','observer','observerBindingDigest','disclosureScope','residualRiskDetails','riskAuthorityReference']};
+    const scoped=['owner','migration','allocation','execution'].includes(kind);
+    const bindingKeys=['sourceDigest','referencesDigest','previousCapacity','newCapacity','newAllocation','attemptId','authorityGeneration','approvalId','observer','observerBindingDigest'];
+    const evidenceKeys=['kind','assertion','source','provenance','resourceDigest','manifestDigest','observedAt','expiresAt',...(scoped?bindingKeys:[]),...(extra[kind]??[])];
+    if(!strict(e,evidenceKeys)||e.kind!==kind||e.assertion!==assertion||
       hash(e)!==d.evidenceDigest||e.source!==d.source||e.provenance!==d.provenance||e.resourceDigest!==d.resourceDigest||e.manifestDigest!==d.manifestDigest||
       e.observedAt!==d.observedAt||e.expiresAt!==d.expiresAt||e.provenance!==provenances[kind]||!nonplaceholder(d.evidenceDigest)||
       typeof e.source!=='string'||e.source.trim().length<5||e.source.length>256||/fixture|synthetic|placeholder/i.test(e.source))throw Error('bootstrap host evidence denied');
+    if(scoped&&(e.sourceDigest!==record.decision.sourceDigest||e.referencesDigest!==record.decision.referencesDigest||
+      e.previousCapacity!==record.decision.previousCapacity||e.newCapacity!==record.decision.newCapacity||e.newAllocation!==record.decision.newAllocation||
+      e.attemptId!==record.decision.newAttempt||e.authorityGeneration!==record.binding.authorityGeneration||e.approvalId!==record.decision.executionApprovalId||
+      e.observer!==record.manifest.observer||!nonplaceholder(e.observerBindingDigest)||e.observerBindingDigest!==record.evidence.safety?.observerBindingDigest))throw Error('bootstrap authorization scope denied');
     if(kind==='resource'&&e.scope!=='public-non-sensitive-no-tools-native-subscription'||
       kind==='economic'&&(e.control!=='official-disabled-credits'||e.paidFallback!=='prohibited')||
       kind==='responsibility'&&(typeof e.responsibleRole!=='string'||e.responsibleRole.trim().length<3||e.responsibleRole.length>256||e.riskScope!=='residual-service-uncertainty')||
       kind==='manifestReview'&&(typeof e.reviewReference!=='string'||e.reviewReference.trim().length<8||e.reviewReference.length>1024)||
-      kind==='distinctWork'&&(typeof e.basis!=='string'||e.basis.trim().length<20||e.basis.length>2048))throw Error('bootstrap host evidence denied');
+      kind==='distinctWork'&&(typeof e.basis!=='string'||e.basis.trim().length<20||e.basis.length>2048)||
+      kind==='safety'&&(e.processing!=='operator-attested-authorized'||e.hostStorage!=='private-nonsynchronized'||e.clientRetention!=='operator-attested-approved'||
+        e.observer!=='private-human-console'||!nonplaceholder(e.observerBindingDigest)||e.disclosureScope!=='private-observation-only'||
+        typeof e.clientRetentionDetails!=='string'||e.clientRetentionDetails.trim().length<8||e.clientRetentionDetails.length>2048||
+        typeof e.residualRiskDetails!=='string'||e.residualRiskDetails.trim().length<20||e.residualRiskDetails.length>4096||
+        typeof e.riskAuthorityReference!=='string'||e.riskAuthorityReference.trim().length<8||e.riskAuthorityReference.length>1024))throw Error('bootstrap host evidence denied');
   }
   for(const name of Object.values(record.referenceFiles))if(typeof name!=='string'||basename(name)!==name||! /^[^\\/:*?"<>|\x00-\x1f]{1,128}\.md$/i.test(name))throw Error('bootstrap reference denied');
   if(record.referenceFiles.incident.toLowerCase()===record.referenceFiles['human-observation'].toLowerCase())throw Error('bootstrap reference denied');

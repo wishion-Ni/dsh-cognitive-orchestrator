@@ -11,7 +11,7 @@ import {ConsultLedger,inspectBootstrapSnapshot} from '../src/consult/ledger.ts';
 import {inspectBootstrapFixtureReadOnly} from '../src/consult/bootstrap-inspection.ts';
 import {fixtureBindingData,executeBootstrapFixture,executeOfficialAttempt,executeOfficialBootstrap,runBootstrapFixtureHost,runStandaloneBootstrap} from '../src/consult/claude-cli.ts';
 import {createLegacyBootstrapFixture,planLegacyBootstrap} from '../src/consult/legacy-bootstrap.ts';
-import {validateHostBootstrapEvidence,REAL_BOOTSTRAP_ENABLED} from '../src/consult/bootstrap-host.ts';
+import {validateHostBootstrapEvidence,validateBootstrapConfigurationDeadline,REAL_BOOTSTRAP_ENABLED} from '../src/consult/bootstrap-host.ts';
 import {BOOTSTRAP_CANDIDATE,BOOTSTRAP_INPUT,BOOTSTRAP_INPUT_SHA256} from '../src/consult/bootstrap-manifest.ts';
 import {validateUsage} from '../src/contracts.ts';
 
@@ -49,6 +49,17 @@ function writeHostRecords(x:any){
 }
 async function spawns<T>(fn:(n:()=>number)=>Promise<T>){let count=0;const old=childProcess.spawn;try{(childProcess as any).spawn=(...a:any[])=>{count++;return (old as any)(...a);};syncBuiltinESMExports();return await fn(()=>count);}finally{(childProcess as any).spawn=old;syncBuiltinESMExports();}}
 
+test('nested configuration observations cannot expire before the execution decision without any filesystem event',()=>{
+  const now=Date.now(),coverage=sha('fictional coverage'),decision={observedAt:now-1000,expiresAt:now+60000};
+  for(const kind of ['windows-registry','server-managed']){
+    const configuration={externalSources:['windows-registry','server-managed'].map(k=>({kind:k,assertion:'operator-attested',evidenceDigest:coverage,
+      observedAt:k===kind?decision.expiresAt-3600001:decision.observedAt}))};
+    const deadline=configuration.externalSources.find(x=>x.kind===kind)!.observedAt+3600000;
+    assert.ok(deadline>now&&deadline<decision.expiresAt);assert.throws(()=>validateBootstrapConfigurationDeadline(configuration,decision,coverage),/deadline denied/);
+    assert.doesNotThrow(()=>validateBootstrapConfigurationDeadline(configuration,{...decision,expiresAt:deadline},coverage));
+  }
+});
+
 test('fixed-record fixture host composes loading, migration, one launch, private capture and cleanup',async()=>{
   const x=setup();try{writeHostRecords(x);await spawns(async count=>{
     const out=await runBootstrapFixtureHost(x.f);assert.equal(out.durability,'recorded');assert.ok(out.stdoutBytes>0&&out.stdoutBytes<=65536);assert.ok(out.stderrBytes>0&&out.stderrBytes<=16384);
@@ -62,7 +73,7 @@ test('exact public candidate and operator evidence are structurally bound but re
     assert.equal(sha(BOOTSTRAP_INPUT),BOOTSTRAP_INPUT_SHA256);assert.equal(Buffer.byteLength(BOOTSTRAP_INPUT),630);
     const usage={source:'unknown',unit:'tokens',observedAt:'2026-01-01T00:00:00.000Z',coverage:'unknown',inputTokens:null,outputTokens:null,reasoningTokens:null,estimatedCost:null,actualBilling:0};
     assert.throws(()=>validateUsage(usage),/billing is not actual/);assert.doesNotThrow(()=>validateUsage({...usage,actualBilling:null}));
-    const configuration={version:1,entries:['fictional metadata']},binding={...x.binding,inputDigest:BOOTSTRAP_INPUT_SHA256,model:BOOTSTRAP_CANDIDATE.model,
+    const coverage=sha('coverage'),configuration={version:1,entries:['fictional metadata'],externalSources:['windows-registry','server-managed'].map(kind=>({kind,assertion:'operator-attested',evidenceDigest:coverage,observedAt:x.decision.observedAt}))},binding={...x.binding,inputDigest:BOOTSTRAP_INPUT_SHA256,model:BOOTSTRAP_CANDIDATE.model,
       executableDigest:BOOTSTRAP_CANDIDATE.executableDigest,argvDigest:digest(BOOTSTRAP_CANDIDATE.argv),limitsDigest:digest(BOOTSTRAP_CANDIDATE.limits),
       configurationDigest:digest(configuration),baseline:BOOTSTRAP_CANDIDATE.sourceCommit};
     const context={cwd:'fixture-cwd',temp:'fixture-temp',env:{TEMP:'fixture-temp',TMP:'fixture-temp'}};
@@ -75,17 +86,23 @@ test('exact public candidate and operator evidence are structurally bound but re
     const provenances:any={owner:'operator-approved',resource:'operator-attested-authority',migration:'operator-approved',allocation:'operator-approved',execution:'operator-approved',
       economic:'operator-attested-official',authentication:'operator-attested-technical',configuration:'operator-attested-technical',safety:'operator-attested-technical',
       localStop:'operator-attested-technical',overlap:'operator-attested-authority',responsibility:'operator-attested-authority',manifestReview:'operator-attested-independent-review',distinctWork:'operator-attested-independent-review'};
-    const evidence:any={},decisions:any={};for(const [kind,assertion] of Object.entries(assertions)){
-      const extra:any={execution:{approvalId:x.decision.executionApprovalId},resource:{scope:'public-non-sensitive-no-tools-native-subscription'},
-        economic:{control:'official-disabled-credits',paidFallback:'prohibited'},responsibility:{responsibleRole:'authorized operator',riskScope:'residual-service-uncertainty'},
-        manifestReview:{reviewReference:'operator-held review record'},distinctWork:{basis:'Different source and independently checkable accounting question.'}};
-      const e={kind,assertion,source:'operator-private-record',provenance:provenances[kind],resourceDigest:x.f.resourceDigest,manifestDigest:digest(manifest),observedAt:x.decision.observedAt,expiresAt:x.decision.expiresAt,...(extra[kind]??{})};
-      evidence[kind]=e;decisions[kind]={status:'verified',source:e.source,provenance:e.provenance,evidenceDigest:digest(e),resourceDigest:e.resourceDigest,manifestDigest:e.manifestDigest,observedAt:e.observedAt,expiresAt:e.expiresAt};
-    }
     const refs=structuredClone(x.refs),association:any={version:1};for(const ref of refs){const {corroborationDigest,...rest}=ref;
       association[ref.kind]={...rest,basis:'Operator reviewed supporting resource scope.',corroboration:'Operator-held supporting reference.'};ref.corroborationDigest=digest(association[ref.kind]);}
+    const evidence:any={},decisions:any={};for(const [kind,assertion] of Object.entries(assertions)){
+      const observerBindingDigest=sha('fictional approved observer');
+      const scope={sourceDigest:x.decision.sourceDigest,referencesDigest:digest(refs),previousCapacity:1,newCapacity:2,newAllocation:1,attemptId:x.id,
+        authorityGeneration:binding.authorityGeneration,approvalId:x.decision.executionApprovalId,observer:manifest.observer,observerBindingDigest};
+      const extra:any={resource:{scope:'public-non-sensitive-no-tools-native-subscription'},
+        economic:{control:'official-disabled-credits',paidFallback:'prohibited'},responsibility:{responsibleRole:'authorized operator',riskScope:'residual-service-uncertainty'},
+        manifestReview:{reviewReference:'operator-held review record'},distinctWork:{basis:'Different source and independently checkable accounting question.'},
+        safety:{processing:'operator-attested-authorized',hostStorage:'private-nonsynchronized',clientRetention:'operator-attested-approved',clientRetentionDetails:'Operator reviewed applicable client retention.',
+          observer:'private-human-console',observerBindingDigest,disclosureScope:'private-observation-only',residualRiskDetails:'Operator reviewed residual client and host processing risks.',riskAuthorityReference:'Operator-held applicable authority.'}};
+      const e={kind,assertion,source:'operator-private-record',provenance:provenances[kind],resourceDigest:x.f.resourceDigest,manifestDigest:digest(manifest),observedAt:x.decision.observedAt,expiresAt:x.decision.expiresAt,
+        ...(['owner','migration','allocation','execution'].includes(kind)?scope:{}),...(extra[kind]??{})};
+      evidence[kind]=e;decisions[kind]={status:'verified',source:e.source,provenance:e.provenance,evidenceDigest:digest(e),resourceDigest:e.resourceDigest,manifestDigest:e.manifestDigest,observedAt:e.observedAt,expiresAt:e.expiresAt};
+    }
     const decision={...x.decision,bindingDigest:digest(binding),manifestDigest:digest(manifest),referencesDigest:digest(refs),decisions};
-    const record={source:x.source,binding,manifest,refs,decision,evidence,executablePath:'fictional-only',configurationDigest:digest(configuration),configurationCoverageDigest:sha('coverage'),
+    const record={source:x.source,binding,manifest,refs,decision,evidence,executablePath:'fictional-only',configurationDigest:digest(configuration),configurationCoverageDigest:coverage,
       referenceFiles:{incident:'incident.md','human-observation':'observation.md'}};
     assert.equal(validateHostBootstrapEvidence(record,configuration,association,x.f.root,context),true);
     const bad=structuredClone(record);bad.evidence.economic.assertion='unknown';bad.decision.decisions.economic.evidenceDigest=digest(bad.evidence.economic);
@@ -95,6 +112,25 @@ test('exact public candidate and operator evidence are structurally bound but re
     assert.throws(()=>validateHostBootstrapEvidence(record,configuration,{...association,incident:{...association.incident,basis:'changed basis'}},x.f.root,context));
     assert.throws(()=>validateHostBootstrapEvidence(record,configuration,association,x.f.root,{...context,temp:'different'}));
     assert.throws(()=>validateHostBootstrapEvidence({...record,executablePath:'different'},configuration,association,x.f.root,context));
+    const mismatches:any={sourceDigest:sha('other source'),referencesDigest:sha('other references'),previousCapacity:2,newCapacity:3,newAllocation:2,
+      attemptId:randomUUID(),authorityGeneration:binding.authorityGeneration+1,approvalId:randomUUID(),observer:'other-observer',observerBindingDigest:sha('other observer')};
+    for(const kind of ['owner','migration','allocation','execution'])for(const [field,value] of Object.entries(mismatches)){
+      const wrong=structuredClone(record);wrong.evidence[kind][field]=value;wrong.decision.decisions[kind].evidenceDigest=digest(wrong.evidence[kind]);
+      assert.throws(()=>validateHostBootstrapEvidence(wrong,configuration,association,x.f.root,context),/authorization scope/);
+    }
+    for(const field of ['processing','hostStorage','clientRetention','clientRetentionDetails','observer','observerBindingDigest','disclosureScope','residualRiskDetails','riskAuthorityReference']){
+      const missing=structuredClone(record);delete missing.evidence.safety[field];missing.decision.decisions.safety.evidenceDigest=digest(missing.evidence.safety);
+      assert.throws(()=>validateHostBootstrapEvidence(missing,configuration,association,x.f.root,context));
+    }
+    for(const kind of ['windows-registry','server-managed']){
+      const cfg=structuredClone(configuration),early=cfg.externalSources.find(s=>s.kind===kind)!;early.observedAt=decision.expiresAt-3600000-1;
+      assert.ok(early.observedAt+3600000>Date.now());
+      const revised=structuredClone(record);revised.configurationDigest=digest(cfg);revised.binding.configurationDigest=revised.configurationDigest;
+      revised.manifest.configurationDigest=revised.configurationDigest;revised.decision.bindingDigest=digest(revised.binding);revised.decision.manifestDigest=digest(revised.manifest);
+      for(const k of Object.keys(revised.evidence)){revised.evidence[k].manifestDigest=revised.decision.manifestDigest;revised.decision.decisions[k].manifestDigest=revised.decision.manifestDigest;
+        revised.decision.decisions[k].evidenceDigest=digest(revised.evidence[k]);}
+      assert.throws(()=>validateHostBootstrapEvidence(revised,cfg,association,x.f.root,context),/configuration deadline/);
+    }
     assert.equal(REAL_BOOTSTRAP_ENABLED,false);await spawns(async count=>{assert.equal((await runStandaloneBootstrap()).status,'blocked');assert.equal(count(),0);});
   }finally{cleanup(x);}
 });
@@ -141,6 +177,21 @@ test('ambiguous approval-fence commit never reaches migration and blocks the ori
     let injected=false;DatabaseSync.prototype.exec=function(sql:string){const result=old.call(this,sql);if(sql==='COMMIT'&&!injected){injected=true;throw Error('fictional uncertain fence');}return result;};
     await assert.rejects(()=>runBootstrapFixtureHost(x.f),/denied/);DatabaseSync.prototype.exec=old;assert.equal(injected,true);assert.equal(count(),0);
     await assert.rejects(()=>runBootstrapFixtureHost(x.f),/denied/);const l=open(x,cap(x));try{assert.deepEqual(l.snapshot(),x.source);}finally{l.close();}
+    const inspected=inspectBootstrapFixtureReadOnly(x.f,x.decision.executionApprovalId);assert.equal(inspected.version,1);assert.equal(inspected.sourceConsistent,true);
+    assert.equal(inspected.fencePresent,true);assert.equal(inspected.spentApprovalMatch,true);assert.equal(JSON.stringify(inspected).includes(x.decision.executionApprovalId),false);
+  });}finally{DatabaseSync.prototype.exec=old;cleanup(x);}
+});
+
+test('an initial fence failure before commit is unresolved and does not claim a persisted consumption',async()=>{
+  const x=setup(),old=DatabaseSync.prototype.exec;try{writeHostRecords(x);await spawns(async count=>{
+    let injected=false;DatabaseSync.prototype.exec=function(sql:string){if(sql==='COMMIT'&&!injected){injected=true;throw Error('fictional precommit failure');}return old.call(this,sql);};
+    await assert.rejects(()=>runBootstrapFixtureHost(x.f),/denied/);DatabaseSync.prototype.exec=old;assert.equal(injected,true);assert.equal(count(),0);
+    const checked=inspectBootstrapFixtureReadOnly(x.f,x.decision.executionApprovalId);assert.equal(checked.version,1);assert.equal(checked.fencePresent,false);
+    assert.equal(checked.spentApprovalMatch,false);assert.equal(checked.dispatchEligible,false);
+    // Recovery is an explicit new trusted decision; absence alone is not a retry.
+    const path=join(x.f.root,'bootstrap-fixture.json'),r=JSON.parse(readFileSync(path,'utf8'));r.decision.executionApprovalId=randomUUID();
+    r.decision.decisions.execution.evidenceDigest=sha('new fictional recovery authorization');writeFileSync(path,JSON.stringify(r));
+    const out=await runBootstrapFixtureHost(x.f);assert.equal(out.durability,'recorded');assert.equal(count(),1);
   });}finally{DatabaseSync.prototype.exec=old;cleanup(x);}
 });
 
@@ -173,8 +224,27 @@ test('locked read-only recovery interprets an unobserved authorized attempt with
     const files=['consult.sqlite','writer.sqlite','consult.initialized'].map(n=>join(x.f.root,n)),before=files.map(p=>sha(readFileSync(p).toString('hex')));
     Date.now=()=>x.decision.expiresAt+1;assert.equal(inspectBootstrapSnapshot(state,x.f.rootDigest).unresolved,true);
     const result=inspectBootstrapFixtureReadOnly(x.f);assert.equal(result.version,3);assert.equal(result.phase,'authorized');assert.equal(result.unresolved,true);assert.equal(result.dispatchEligible,false);
+    assert.equal(result.sourceConsistent,true);assert.equal(result.fencePresent,true);assert.equal(result.fenceConsistent,true);assert.equal(result.spentApprovalMatch,true);
     assert.deepEqual(files.map(p=>sha(readFileSync(p).toString('hex'))),before);
   }finally{Date.now=old;l.close();cleanup(x);}
+});
+
+test('read-only recovery flags a missing V3 approval fence without exposing identifiers',()=>{
+  const x=setup(),c=cap(x),l=open(x,c);try{
+    l.migrateBootstrapFixture();l.authorizeLaunch(x.id,x.binding);l.close();
+    const db=new DatabaseSync(join(x.f.root,'consult.sqlite'));try{db.exec('DROP TABLE bootstrap_approval_fence');}finally{db.close();}
+    const result=inspectBootstrapFixtureReadOnly(x.f);assert.equal(result.version,3);assert.equal(result.sourceConsistent,true);
+    assert.equal(result.fencePresent,false);assert.equal(result.fenceConsistent,false);assert.equal(result.spentApprovalMatch,false);assert.equal(result.dispatchEligible,false);
+    assert.equal(JSON.stringify(result).includes(x.decision.executionApprovalId),false);
+  }finally{l.close();cleanup(x);}
+});
+
+test('read-only recovery denies malformed persisted approval-fence identities',()=>{
+  const x=setup(),db=new DatabaseSync(join(x.f.root,'consult.sqlite'));try{
+    db.exec('CREATE TABLE bootstrap_approval_fence (id TEXT PRIMARY KEY CHECK(length(id)=64)) STRICT');
+    db.prepare('INSERT INTO bootstrap_approval_fence(id) VALUES(?)').run('g'.repeat(64));db.close();
+    assert.throws(()=>inspectBootstrapFixtureReadOnly(x.f,x.decision.executionApprovalId),/inspection denied/);
+  }finally{try{db.close();}catch{}cleanup(x);}
 });
 
 test('atomic fictional migration preserves the capacity-one source and one private fixture observation',async()=>{
