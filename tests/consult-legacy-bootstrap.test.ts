@@ -1,15 +1,19 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash,randomUUID} from 'node:crypto';
-import {writeFileSync,rmSync,realpathSync} from 'node:fs';
+import {writeFileSync,readFileSync,rmSync,realpathSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join,sep} from 'node:path';
 import {DatabaseSync} from 'node:sqlite';
 import childProcess from 'node:child_process';
 import {syncBuiltinESMExports} from 'node:module';
-import {ConsultLedger} from '../src/consult/ledger.ts';
-import {fixtureBindingData,executeBootstrapFixture,executeOfficialAttempt,executeOfficialBootstrap} from '../src/consult/claude-cli.ts';
+import {ConsultLedger,inspectBootstrapSnapshot} from '../src/consult/ledger.ts';
+import {inspectBootstrapFixtureReadOnly} from '../src/consult/bootstrap-inspection.ts';
+import {fixtureBindingData,executeBootstrapFixture,executeOfficialAttempt,executeOfficialBootstrap,runBootstrapFixtureHost,runStandaloneBootstrap} from '../src/consult/claude-cli.ts';
 import {createLegacyBootstrapFixture,planLegacyBootstrap} from '../src/consult/legacy-bootstrap.ts';
+import {validateHostBootstrapEvidence,REAL_BOOTSTRAP_ENABLED} from '../src/consult/bootstrap-host.ts';
+import {BOOTSTRAP_CANDIDATE,BOOTSTRAP_INPUT,BOOTSTRAP_INPUT_SHA256} from '../src/consult/bootstrap-manifest.ts';
+import {validateUsage} from '../src/contracts.ts';
 
 const sha=(s:string)=>createHash('sha256').update(s).digest('hex'),digest=(v:any)=>sha(JSON.stringify(v));
 function setup(){
@@ -22,13 +26,13 @@ function setup(){
   const binding={taskId:'bootstrap-'+id,inputDigest:sha(input),artifactDigest:null,resource:f.resourceDigest,authorityGeneration:2,
     ...fixtureBindingData('stderr'),model:'fictional-model',disclosureDigest:sha('fixture disclosure'),recipient:'private-host',baseline:'new',worktree:f.rootDigest,reviewOf:null};
   const manifest={purpose:'private-response-schema-bootstrap',classification:'public-non-sensitive',scope:'pure-text-no-tools',route:'official-native-subscription',observer:'private-host',
-    attempt:id,resource:f.resourceDigest,root:f.rootDigest,executableDigest:binding.executableDigest,executableVersion:'fictional-fixture-version',model:binding.model,argvDigest:binding.argvDigest,inputDigest:binding.inputDigest,
-    configurationDigest:binding.configurationDigest,limitsDigest:binding.limitsDigest,baseline:binding.baseline};
+    attempt:id,resource:f.resourceDigest,root:f.rootDigest,executableDigest:binding.executableDigest,executablePathDigest:digest('fictional-executable'),executableVersion:'fictional-fixture-version',model:binding.model,argvDigest:binding.argvDigest,inputDigest:binding.inputDigest,
+    configurationDigest:binding.configurationDigest,limitsDigest:binding.limitsDigest,cwdDigest:digest('fixture-cwd'),tempDigest:digest('fixture-temp'),environmentDigest:digest('fixture-env'),baseline:binding.baseline};
   const refs=['incident','human-observation'].map(kind=>({kind,fileDigest:sha('fictional '+kind),resourceDigest:f.resourceDigest,provenance:'reviewed-corroboration',scope:'verified-resource',
     attemptAssociation:kind==='incident'?'external-not-ledger-attempt':'unknown',attemptId:null,corroborationDigest:sha('fictional authority '+kind),limitations:'Fictional fixture; actual attribution unverified.'}));
   const decisions=Object.fromEntries(['owner','resource','migration','allocation','execution','economic','authentication','configuration','safety','localStop','overlap','responsibility','manifestReview','distinctWork'].map(k=>[k,
     {status:'verified',source:'fictional-source',provenance:'fixture-only',evidenceDigest:sha('fictional '+k),resourceDigest:f.resourceDigest,manifestDigest:digest(manifest),observedAt:now-1000,expiresAt:now+60000}]));
-  const decision={purpose:'private-response-schema-bootstrap',rootDigest:f.rootDigest,resourceDigest:f.resourceDigest,sourceDigest:digest(source),priorAttempt:prior,newAttempt:id,
+  const decision={purpose:'private-response-schema-bootstrap',rootDigest:f.rootDigest,resourceDigest:f.resourceDigest,sourceDigest:digest(source),priorAttempt:prior,newAttempt:id,executionApprovalId:randomUUID(),
     bindingDigest:digest(binding),manifestDigest:digest(manifest),referencesDigest:digest(refs),previousCapacity:1,newCapacity:2,newAllocation:1,decisions,observedAt:now-1000,expiresAt:now+60000};
   const db=new DatabaseSync(join(f.root,'consult.sqlite'));db.exec('CREATE TABLE state (id INTEGER PRIMARY KEY CHECK(id=1), payload TEXT NOT NULL, checksum TEXT NOT NULL) STRICT');
   const payload=JSON.stringify(source);db.prepare('INSERT INTO state VALUES(1,?,?)').run(payload,sha(payload));db.close();
@@ -38,7 +42,140 @@ function setup(){
 function cap(x:any){return x.f.issue(x.source,x.binding,x.manifest,x.refs,x.decision);}
 function open(x:any,c:any){return new ConsultLedger(x.f.root,'resume',{rootBinding:x.f.rootBinding,capacity:2,bootstrapFixtureCapability:c});}
 function cleanup(x:any){const parent=realpathSync(tmpdir());assert.equal(x.f.root.slice(0,parent.length+1).toLowerCase(),(parent+sep).toLowerCase());assert.match(x.f.root.slice(parent.length+1),/^dco-b1-fixture-[A-Za-z0-9]+$/);rmSync(x.f.root,{recursive:true,force:true});}
+function writeHostRecords(x:any){
+  writeFileSync(join(x.f.root,'fixture-incident.md'),'fictional incident',{flag:'wx'});
+  writeFileSync(join(x.f.root,'fixture-observation.md'),'fictional human-observation',{flag:'wx'});
+  writeFileSync(join(x.f.root,'bootstrap-fixture.json'),JSON.stringify({source:x.source,binding:x.binding,manifest:x.manifest,refs:x.refs,decision:x.decision,input:x.input}),{flag:'wx'});
+}
 async function spawns<T>(fn:(n:()=>number)=>Promise<T>){let count=0;const old=childProcess.spawn;try{(childProcess as any).spawn=(...a:any[])=>{count++;return (old as any)(...a);};syncBuiltinESMExports();return await fn(()=>count);}finally{(childProcess as any).spawn=old;syncBuiltinESMExports();}}
+
+test('fixed-record fixture host composes loading, migration, one launch, private capture and cleanup',async()=>{
+  const x=setup();try{writeHostRecords(x);await spawns(async count=>{
+    const out=await runBootstrapFixtureHost(x.f);assert.equal(out.durability,'recorded');assert.ok(out.stdoutBytes>0&&out.stdoutBytes<=65536);assert.ok(out.stderrBytes>0&&out.stderrBytes<=16384);
+    assert.equal('stdout' in out,false);assert.equal(count(),1);const l=open(x,cap(x));try{const s=l.snapshot();assert.deepEqual(s.bootstrap.source,x.source);assert.equal(s.releases.length,0);}finally{l.close();}
+    await assert.rejects(()=>runBootstrapFixtureHost(x.f),/denied/);assert.equal(count(),1);
+  });}finally{cleanup(x);}
+});
+
+test('exact public candidate and operator evidence are structurally bound but real activation stays disabled',async()=>{
+  const x=setup();try{
+    assert.equal(sha(BOOTSTRAP_INPUT),BOOTSTRAP_INPUT_SHA256);assert.equal(Buffer.byteLength(BOOTSTRAP_INPUT),630);
+    const usage={source:'unknown',unit:'tokens',observedAt:'2026-01-01T00:00:00.000Z',coverage:'unknown',inputTokens:null,outputTokens:null,reasoningTokens:null,estimatedCost:null,actualBilling:0};
+    assert.throws(()=>validateUsage(usage),/billing is not actual/);assert.doesNotThrow(()=>validateUsage({...usage,actualBilling:null}));
+    const configuration={version:1,entries:['fictional metadata']},binding={...x.binding,inputDigest:BOOTSTRAP_INPUT_SHA256,model:BOOTSTRAP_CANDIDATE.model,
+      executableDigest:BOOTSTRAP_CANDIDATE.executableDigest,argvDigest:digest(BOOTSTRAP_CANDIDATE.argv),limitsDigest:digest(BOOTSTRAP_CANDIDATE.limits),
+      configurationDigest:digest(configuration),baseline:BOOTSTRAP_CANDIDATE.sourceCommit};
+    const context={cwd:'fixture-cwd',temp:'fixture-temp',env:{TEMP:'fixture-temp',TMP:'fixture-temp'}};
+    const manifest={...x.manifest,inputDigest:binding.inputDigest,model:binding.model,executableDigest:binding.executableDigest,executablePathDigest:digest('fictional-only'),executableVersion:BOOTSTRAP_CANDIDATE.executableVersion,
+      argvDigest:binding.argvDigest,limitsDigest:binding.limitsDigest,configurationDigest:binding.configurationDigest,cwdDigest:digest(context.cwd),tempDigest:digest(context.temp),environmentDigest:digest(context.env),baseline:binding.baseline};
+    const assertions:any={owner:'operator-approved',resource:'operator-attested-authorized',migration:'operator-approved-migration',allocation:'operator-approved-cumulative-allocation',
+      execution:'operator-approved-single-execution',economic:'operator-attested-official-credits-disabled-no-paid-fallback',authentication:'operator-attested-native-subscription',
+      configuration:'operator-attested-effective-configuration',safety:'operator-attested-no-tool-safety',localStop:'operator-attested-historical-local-stop',
+      overlap:'operator-attested-overlap-authority',responsibility:'operator-attested-monetary-responsibility',manifestReview:'operator-attested-independent-manifest-review',distinctWork:'operator-attested-distinct-work'};
+    const provenances:any={owner:'operator-approved',resource:'operator-attested-authority',migration:'operator-approved',allocation:'operator-approved',execution:'operator-approved',
+      economic:'operator-attested-official',authentication:'operator-attested-technical',configuration:'operator-attested-technical',safety:'operator-attested-technical',
+      localStop:'operator-attested-technical',overlap:'operator-attested-authority',responsibility:'operator-attested-authority',manifestReview:'operator-attested-independent-review',distinctWork:'operator-attested-independent-review'};
+    const evidence:any={},decisions:any={};for(const [kind,assertion] of Object.entries(assertions)){
+      const extra:any={execution:{approvalId:x.decision.executionApprovalId},resource:{scope:'public-non-sensitive-no-tools-native-subscription'},
+        economic:{control:'official-disabled-credits',paidFallback:'prohibited'},responsibility:{responsibleRole:'authorized operator',riskScope:'residual-service-uncertainty'},
+        manifestReview:{reviewReference:'operator-held review record'},distinctWork:{basis:'Different source and independently checkable accounting question.'}};
+      const e={kind,assertion,source:'operator-private-record',provenance:provenances[kind],resourceDigest:x.f.resourceDigest,manifestDigest:digest(manifest),observedAt:x.decision.observedAt,expiresAt:x.decision.expiresAt,...(extra[kind]??{})};
+      evidence[kind]=e;decisions[kind]={status:'verified',source:e.source,provenance:e.provenance,evidenceDigest:digest(e),resourceDigest:e.resourceDigest,manifestDigest:e.manifestDigest,observedAt:e.observedAt,expiresAt:e.expiresAt};
+    }
+    const refs=structuredClone(x.refs),association:any={version:1};for(const ref of refs){const {corroborationDigest,...rest}=ref;
+      association[ref.kind]={...rest,basis:'Operator reviewed supporting resource scope.',corroboration:'Operator-held supporting reference.'};ref.corroborationDigest=digest(association[ref.kind]);}
+    const decision={...x.decision,bindingDigest:digest(binding),manifestDigest:digest(manifest),referencesDigest:digest(refs),decisions};
+    const record={source:x.source,binding,manifest,refs,decision,evidence,executablePath:'fictional-only',configurationDigest:digest(configuration),configurationCoverageDigest:sha('coverage'),
+      referenceFiles:{incident:'incident.md','human-observation':'observation.md'}};
+    assert.equal(validateHostBootstrapEvidence(record,configuration,association,x.f.root,context),true);
+    const bad=structuredClone(record);bad.evidence.economic.assertion='unknown';bad.decision.decisions.economic.evidenceDigest=digest(bad.evidence.economic);
+    assert.throws(()=>validateHostBootstrapEvidence(bad,configuration,association,x.f.root,context));
+    const fake=structuredClone(record);fake.evidence.economic.source='synthetic-source';fake.decision.decisions.economic.source='synthetic-source';
+    fake.decision.decisions.economic.evidenceDigest=digest(fake.evidence.economic);assert.throws(()=>validateHostBootstrapEvidence(fake,configuration,association,x.f.root,context));
+    assert.throws(()=>validateHostBootstrapEvidence(record,configuration,{...association,incident:{...association.incident,basis:'changed basis'}},x.f.root,context));
+    assert.throws(()=>validateHostBootstrapEvidence(record,configuration,association,x.f.root,{...context,temp:'different'}));
+    assert.throws(()=>validateHostBootstrapEvidence({...record,executablePath:'different'},configuration,association,x.f.root,context));
+    assert.equal(REAL_BOOTSTRAP_ENABLED,false);await spawns(async count=>{assert.equal((await runStandaloneBootstrap()).status,'blocked');assert.equal(count(),0);});
+  }finally{cleanup(x);}
+});
+
+test('composed host rejects old approval after a rolled-back migration and reopen',async()=>{
+  const x=setup(),db=new DatabaseSync(join(x.f.root,'consult.sqlite'));try{writeHostRecords(x);await spawns(async count=>{
+    db.exec("CREATE TRIGGER reject_bootstrap BEFORE UPDATE ON state WHEN NEW.payload LIKE '%bootstrap_migration%' BEGIN SELECT RAISE(ABORT,'fixture failure'); END");
+    await assert.rejects(()=>runBootstrapFixtureHost(x.f),/denied/);db.exec('DROP TRIGGER reject_bootstrap');
+    await assert.rejects(()=>runBootstrapFixtureHost(x.f),/denied/);assert.equal(count(),0);
+    const path=join(x.f.root,'bootstrap-fixture.json'),record=JSON.parse(readFileSync(path,'utf8'));record.decision.decisions.execution.evidenceDigest=sha('fictional relabel of old approval');writeFileSync(path,JSON.stringify(record));
+    await assert.rejects(()=>runBootstrapFixtureHost(x.f),/denied/);assert.equal(count(),0);
+    const l=open(x,cap(x));try{assert.equal(l.snapshot().version,1);assert.deepEqual(l.snapshot(),x.source);}finally{l.close();}
+  });}finally{db.close();cleanup(x);}
+});
+
+test('a separately replaced fixture approval can proceed after a fenced rollback',async()=>{
+  const x=setup(),db=new DatabaseSync(join(x.f.root,'consult.sqlite'));try{writeHostRecords(x);await spawns(async count=>{
+    db.exec("CREATE TRIGGER reject_bootstrap BEFORE UPDATE ON state WHEN NEW.payload LIKE '%bootstrap_migration%' BEGIN SELECT RAISE(ABORT,'fixture failure'); END");
+    await assert.rejects(()=>runBootstrapFixtureHost(x.f),/denied/);db.exec('DROP TRIGGER reject_bootstrap');assert.equal(count(),0);
+    const path=join(x.f.root,'bootstrap-fixture.json'),r=JSON.parse(readFileSync(path,'utf8'));r.decision.executionApprovalId=randomUUID();
+    r.decision.decisions.execution.evidenceDigest=sha('explicit new fictional authorization');writeFileSync(path,JSON.stringify(r));
+    const result=await runBootstrapFixtureHost(x.f);assert.equal(result.durability,'recorded');assert.equal(count(),1);
+  });}finally{db.close();cleanup(x);}
+});
+
+test('fixed-record fixture loader rejects a changed historical reference before dispatch',async()=>{
+  const x=setup();try{writeHostRecords(x);writeFileSync(join(x.f.root,'fixture-incident.md'),'changed');await spawns(async count=>{
+    await assert.rejects(()=>runBootstrapFixtureHost(x.f),/denied/);assert.equal(count(),0);
+  });}finally{cleanup(x);}
+});
+
+for(const point of ['migration','authorization'] as const)test(`composed host fences ambiguous ${point} commit across reopen`,async()=>{
+  const x=setup(),old=DatabaseSync.prototype.exec;try{writeHostRecords(x);await spawns(async count=>{
+    let commits=0;DatabaseSync.prototype.exec=function(sql:string){const result=old.call(this,sql);if(sql==='COMMIT'&&++commits===(point==='migration'?2:3))throw Error('fictional ambiguous commit');return result;};
+    await assert.rejects(()=>runBootstrapFixtureHost(x.f),/denied/);DatabaseSync.prototype.exec=old;assert.equal(count(),0);
+    await assert.rejects(()=>runBootstrapFixtureHost(x.f),/denied/);assert.equal(count(),0);
+    const l=open(x,cap(x));try{const state=l.snapshot();assert.deepEqual(state.attempts[0],x.source.attempts[0]);assert.equal(state.capacity,2);
+      assert.equal(state.attempts[1].phase,point==='migration'?'intent':'authorized');}finally{l.close();}
+  });}finally{DatabaseSync.prototype.exec=old;cleanup(x);}
+});
+
+test('ambiguous approval-fence commit never reaches migration and blocks the original approval',async()=>{
+  const x=setup(),old=DatabaseSync.prototype.exec;try{writeHostRecords(x);await spawns(async count=>{
+    let injected=false;DatabaseSync.prototype.exec=function(sql:string){const result=old.call(this,sql);if(sql==='COMMIT'&&!injected){injected=true;throw Error('fictional uncertain fence');}return result;};
+    await assert.rejects(()=>runBootstrapFixtureHost(x.f),/denied/);DatabaseSync.prototype.exec=old;assert.equal(injected,true);assert.equal(count(),0);
+    await assert.rejects(()=>runBootstrapFixtureHost(x.f),/denied/);const l=open(x,cap(x));try{assert.deepEqual(l.snapshot(),x.source);}finally{l.close();}
+  });}finally{DatabaseSync.prototype.exec=old;cleanup(x);}
+});
+
+test('approval fenced before interruption cannot be reused after reopen',async()=>{
+  const x=setup(),c=cap(x);let l=open(x,c);try{await spawns(async count=>{
+    l.prepareBootstrapApproval();assert.deepEqual(l.snapshot(),x.source);l.close();l=open(x,c);
+    assert.throws(()=>l.migrateBootstrapFixture());await assert.rejects(()=>executeBootstrapFixture(l,x.binding,x.input,x.id));assert.equal(count(),0);
+  });}finally{l.close();cleanup(x);}
+});
+
+test('composed host denies a changed exact source before any subprocess',async()=>{
+  const x=setup();try{writeHostRecords(x);const path=join(x.f.root,'bootstrap-fixture.json'),r=JSON.parse(readFileSync(path,'utf8'));
+    r.source.attempts[0].binding.baseline='different';r.source.attempts[0].bindingDigest=digest(r.source.attempts[0].binding);r.decision.sourceDigest=digest(r.source);writeFileSync(path,JSON.stringify(r));
+    await spawns(async count=>{await assert.rejects(()=>runBootstrapFixtureHost(x.f),/denied/);assert.equal(count(),0);});
+  }finally{cleanup(x);}
+});
+
+test('composed host invalidation aborts the inert process and does not disclose bytes',async()=>{
+  const x=setup(),old=childProcess.spawn;let calls=0,timer:ReturnType<typeof setTimeout>|undefined;try{writeHostRecords(x);
+    (childProcess as any).spawn=(...args:any[])=>{calls++;const p=(old as any)(...args);timer=setTimeout(()=>writeFileSync(join(x.f.root,'fixture-incident.md'),'changed during fixture'),10);return p;};syncBuiltinESMExports();
+    let value:any;try{value=await runBootstrapFixtureHost(x.f);}catch{value={status:'denied'};}
+    assert.equal(calls,1);assert.notEqual(value.durability,'recorded');assert.equal('stdout' in value,false);assert.equal('stderr' in value,false);
+  }finally{if(timer)clearTimeout(timer);(childProcess as any).spawn=old;syncBuiltinESMExports();cleanup(x);}
+});
+
+test('locked read-only recovery interprets an unobserved authorized attempt without current approval',()=>{
+  const x=setup(),c=cap(x),l=open(x,c);const old=Date.now;try{
+    l.migrateBootstrapFixture();l.authorizeLaunch(x.id,x.binding);const state=l.snapshot();
+    assert.throws(()=>inspectBootstrapFixtureReadOnly(x.f),/inspection denied/);l.close();
+    const files=['consult.sqlite','writer.sqlite','consult.initialized'].map(n=>join(x.f.root,n)),before=files.map(p=>sha(readFileSync(p).toString('hex')));
+    Date.now=()=>x.decision.expiresAt+1;assert.equal(inspectBootstrapSnapshot(state,x.f.rootDigest).unresolved,true);
+    const result=inspectBootstrapFixtureReadOnly(x.f);assert.equal(result.version,3);assert.equal(result.phase,'authorized');assert.equal(result.unresolved,true);assert.equal(result.dispatchEligible,false);
+    assert.deepEqual(files.map(p=>sha(readFileSync(p).toString('hex'))),before);
+  }finally{Date.now=old;l.close();cleanup(x);}
+});
 
 test('atomic fictional migration preserves the capacity-one source and one private fixture observation',async()=>{
   const x=setup(),c=cap(x);let l=open(x,c);try{await spawns(async count=>{
@@ -60,6 +197,7 @@ test('fixture plan rejects unresolved references and missing or mismatched decis
       (y:any)=>y.decision.decisions.allocation='missing',(y:any)=>y.decision.decisions.migration='missing',(y:any)=>y.decision.expiresAt=Date.now()-1,
       (y:any)=>y.decision.decisions.economic.expiresAt=Date.now()-1,(y:any)=>y.decision.decisions.authentication.resourceDigest=sha('other'),
       (y:any)=>y.decision.decisions.economic.observedAt=y.decision.observedAt+1,
+      (y:any)=>{y.binding.authorityGeneration=y.source.attempts[0].binding.authorityGeneration;y.decision.bindingDigest=digest(y.binding);},
       (y:any)=>y.manifest.inputDigest=sha('changed'),(y:any)=>y.decision.rootDigest=sha('other'),(y:any)=>y.source.events.push({type:'release'}),
       (y:any)=>y.source.attempts[0].billing='none'];
     for(const change of cases){const y=structuredClone({source:x.source,binding:x.binding,manifest:x.manifest,refs:x.refs,decision:x.decision});change(y);
@@ -123,14 +261,32 @@ test('checksum-correct contradictory closure observation is denied',async()=>{
   }finally{db.close();l.close();cleanup(x);}
 });
 
+test('exit observed with known absent spawn is rejected without a private result',async()=>{
+  const x=setup(),c=cap(x),l=open(x,c);try{
+    l.migrateBootstrapFixture();l.authorizeLaunch(x.id,x.binding);
+    assert.throws(()=>l.observe(x.id,{localClosure:'unknown',outcome:'unknown',resultDigest:null,spawnObserved:false,exitObserved:true,closeObserved:false,exitCode:0,signal:null,reason:'unknown'}),/integrity/);
+    assert.equal(l.snapshot().attempts[1].phase,'authorized');
+  }finally{l.close();cleanup(x);}
+});
+
+test('legitimate incomplete process evidence stays unknown and cannot be dispatched after restart',()=>{
+  const x=setup(),c=cap(x);let l=open(x,c);try{
+    l.migrateBootstrapFixture();l.authorizeLaunch(x.id,x.binding);
+    l.observe(x.id,{localClosure:'unknown',outcome:'unknown',resultDigest:null,spawnObserved:true,exitObserved:false,closeObserved:false,exitCode:null,signal:null,reason:'unknown'});
+    assert.equal(l.snapshot().attempts[1].phase,'unknown');l.close();l=open(x,c);assert.equal(l.snapshot().attempts[1].outcome,'unknown');
+    assert.throws(()=>l.authorizeLaunch(x.id,x.binding),/recovery denied/);
+  }finally{l.close();cleanup(x);}
+});
+
 for(const failure of ['rollback','ambiguous'] as const)test(`${failure} migration commit does not authorize a fixture launch`,async()=>{
   const x=setup(),c=cap(x);let l=open(x,c),db:DatabaseSync|undefined;const old=DatabaseSync.prototype.exec;
   try{await spawns(async count=>{
     if(failure==='rollback'){db=new DatabaseSync(join(x.f.root,'consult.sqlite'));db.exec("CREATE TRIGGER reject_bootstrap BEFORE UPDATE ON state WHEN NEW.payload LIKE '%bootstrap_migration%' BEGIN SELECT RAISE(ABORT,'fixture failure'); END");}
-    else DatabaseSync.prototype.exec=function(sql:string){const result=old.call(this,sql);if(sql==='COMMIT')throw Error('fixture uncertain commit');return result;};
+    else {let commits=0;DatabaseSync.prototype.exec=function(sql:string){const result=old.call(this,sql);if(sql==='COMMIT'&&++commits===2)throw Error('fixture uncertain commit');return result;};}
     assert.throws(()=>l.migrateBootstrapFixture());DatabaseSync.prototype.exec=old;
-    await assert.rejects(()=>executeBootstrapFixture(l,x.binding,x.input,x.id));assert.equal(count(),0);db?.close();db=undefined;l.close();
+    await assert.rejects(()=>executeBootstrapFixture(l,x.binding,x.input,x.id));assert.equal(count(),0);if(db){db.exec('DROP TRIGGER reject_bootstrap');db.close();db=undefined;}l.close();
     l=open(x,c);const s=l.snapshot();assert.deepEqual(s.attempts[0],x.source.attempts[0]);assert.equal(s.capacity,failure==='rollback'?1:2);
+    assert.throws(()=>l.migrateBootstrapFixture());
     await assert.rejects(()=>executeBootstrapFixture(l,x.binding,x.input,x.id));assert.equal(count(),0);
   });}finally{DatabaseSync.prototype.exec=old;db?.close();l.close();cleanup(x);}
 });

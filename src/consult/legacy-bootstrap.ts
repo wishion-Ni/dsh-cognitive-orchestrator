@@ -1,7 +1,8 @@
 import {createHash} from 'node:crypto';
-import {mkdtempSync,realpathSync} from 'node:fs';
+import {mkdtempSync,realpathSync,lstatSync,readFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join,resolve} from 'node:path';
+import {loadHostBootstrapRecord} from './bootstrap-host.ts';
 
 // Pure validation and transition planning. These functions never issue a
 // capability, open a ledger, migrate a real database, or start a process.
@@ -55,8 +56,8 @@ export function validateLegacyBootstrapSource(s:any,rootDigest:string,resource:s
 }
 
 export function validateBootstrapDecision(d:any,source:any,binding:any,manifest:any,refs:any,now=Date.now()){
-  if(!keys(d,['purpose','rootDigest','resourceDigest','sourceDigest','priorAttempt','newAttempt','bindingDigest','manifestDigest','referencesDigest','previousCapacity','newCapacity','newAllocation','decisions','observedAt','expiresAt'])||
-    d.purpose!=='private-response-schema-bootstrap'||!hex(d.manifestDigest)||!uuid(d.newAttempt)||d.newAttempt===d.priorAttempt||
+  if(!keys(d,['purpose','rootDigest','resourceDigest','sourceDigest','priorAttempt','newAttempt','executionApprovalId','bindingDigest','manifestDigest','referencesDigest','previousCapacity','newCapacity','newAllocation','decisions','observedAt','expiresAt'])||
+    d.purpose!=='private-response-schema-bootstrap'||!hex(d.manifestDigest)||!uuid(d.newAttempt)||!uuid(d.executionApprovalId)||d.newAttempt===d.priorAttempt||
     d.previousCapacity!==1||d.newCapacity!==2||d.newAllocation!==1||d.priorAttempt!==source?.attempts?.[0]?.id||
     validateLegacyBootstrapSource(source,d.rootDigest,d.resourceDigest)!==d.sourceDigest||d.bindingDigest!==hash(binding)||d.referencesDigest!==hash(refs)||
     !Number.isSafeInteger(d.observedAt)||!Number.isSafeInteger(d.expiresAt)||d.observedAt>now||now>=d.expiresAt||d.expiresAt-d.observedAt>3600000)throw Error('bootstrap decision denied');
@@ -69,12 +70,13 @@ export function validateBootstrapDecision(d:any,source:any,binding:any,manifest:
   const bindingKeys=['taskId','inputDigest','artifactDigest','resource','authorityGeneration','executableDigest','model','argvDigest','configurationDigest','limitsDigest','disclosureDigest','recipient','baseline','worktree','reviewOf'];
   if(!keys(binding,bindingKeys)||!['inputDigest','executableDigest','argvDigest','configurationDigest','limitsDigest','disclosureDigest'].every(k=>hex(binding[k]))||
     !['taskId','resource','model','recipient','baseline','worktree'].every(k=>typeof binding[k]==='string'&&binding[k].length>0&&binding[k].length<=256)||
-    !Number.isSafeInteger(binding.authorityGeneration)||binding.authorityGeneration<1||binding.resource!==d.resourceDigest||binding.worktree!==d.rootDigest||binding.taskId!=='bootstrap-'+d.newAttempt||
+    !Number.isSafeInteger(binding.authorityGeneration)||binding.authorityGeneration<=source.attempts[0].binding.authorityGeneration||binding.resource!==d.resourceDigest||binding.worktree!==d.rootDigest||binding.taskId!=='bootstrap-'+d.newAttempt||
     binding.inputDigest===source.attempts[0].binding.inputDigest||binding.artifactDigest!==null||binding.reviewOf!==null||binding.recipient!=='private-host')throw Error('bootstrap binding denied');
-  if(!keys(manifest,['purpose','classification','scope','route','observer','attempt','resource','root','executableDigest','executableVersion','model','argvDigest','inputDigest','configurationDigest','limitsDigest','baseline'])||
+  if(!keys(manifest,['purpose','classification','scope','route','observer','attempt','resource','root','executableDigest','executablePathDigest','executableVersion','model','argvDigest','inputDigest','configurationDigest','limitsDigest','cwdDigest','tempDigest','environmentDigest','baseline'])||
     manifest.purpose!=='private-response-schema-bootstrap'||manifest.classification!=='public-non-sensitive'||manifest.scope!=='pure-text-no-tools'||
     manifest.route!=='official-native-subscription'||manifest.observer!=='private-host'||manifest.attempt!==d.newAttempt||
     typeof manifest.executableVersion!=='string'||!manifest.executableVersion.trim()||manifest.executableVersion.length>100||
+    !['executablePathDigest','cwdDigest','tempDigest','environmentDigest'].every(k=>hex(manifest[k]))||
     manifest.resource!==d.resourceDigest||manifest.root!==d.rootDigest||hash(manifest)!==d.manifestDigest||
     !['executableDigest','model','argvDigest','inputDigest','configurationDigest','limitsDigest','baseline'].every(k=>manifest[k]===binding[k]))throw Error('bootstrap manifest denied');
 }
@@ -95,9 +97,23 @@ export function planLegacyBootstrap(source:any,binding:any,manifest:any,refs:any
 // function itself created and for fictional, fixed resource identity. It is
 // never an official capability or an issuer for actual roots/resources.
 const fixturePlans=new WeakMap<object,any>();
-// Reserved for a future independently reviewed host issuer. No code in this
-// revision populates this map; legacy and fixture capabilities cannot match.
+const fixtureHosts=new WeakMap<object,any>();
+export function legacyBootstrapFixtureRoot(host:object){const h=fixtureHosts.get(host);if(!h||realpathSync(h.root)!==h.root)throw Error('fixture host denied');return h.root;}
+// The only issuer below first calls the hard-disabled fixed-host loader;
+// legacy and fixture capabilities cannot match this separate map.
 const realPlans=new WeakMap<object,any>();
+// Only fixed host-owned records may produce this real plan. The loader's hard
+// interlock is checked before any private access; there is no request argument.
+export function issueHostBootstrapLedger(){
+  const initial=loadHostBootstrapRecord(),stable=JSON.stringify(initial),p=initial.record;
+  const revalidate=()=>{if(JSON.stringify(loadHostBootstrapRecord())!==stable||Date.now()>=p.decision.expiresAt)throw Error('bootstrap host changed');};
+  const policy=Object.freeze({root:initial.root,rootBinding:hash({root:p.decision.rootDigest,resource:p.decision.resourceDigest}),capacity:2,
+    sourceDigest:p.decision.sourceDigest,binding:copy(p.binding),manifest:copy(p.manifest),references:copy(p.refs),decision:copy(p.decision),
+    authorize(binding:any,action:string,detail:any){try{revalidate();return ['migration','launch','observe'].includes(action)&&hash(binding)===hash(p.binding)&&
+      detail?.attemptId===p.decision.newAttempt;}catch{return false;}}});
+  const capability=Object.freeze({});realPlans.set(capability,policy);
+  return Object.freeze({capability,initial,revalidate});
+}
 export function realBootstrapLedgerPolicy(capability:object,root:string){
   const p=realPlans.get(capability);
   if(!p||resolve(root)!==p.root)throw Error('real bootstrap capability unavailable');
@@ -106,13 +122,36 @@ export function realBootstrapLedgerPolicy(capability:object,root:string){
 export function createLegacyBootstrapFixture(){
   const root=realpathSync(mkdtempSync(join(tmpdir(),'dco-b1-fixture-')));
   const rootDigest=hash(root),resourceDigest=hash('fictional-bootstrap-resource');
-  return Object.freeze({root,rootDigest,resourceDigest,rootBinding:hash({root:rootDigest,resource:resourceDigest}),
+  const host=Object.freeze({root,rootDigest,resourceDigest,rootBinding:hash({root:rootDigest,resource:resourceDigest}),
     issue(source:any,binding:any,manifest:any,refs:any,decision:any){
       const plan=structuredClone({source,binding,manifest,refs,decision});
       if(plan.decision.rootDigest!==rootDigest||plan.decision.resourceDigest!==resourceDigest)throw Error('fixture identity denied');
       validateBootstrapDecision(plan.decision,plan.source,plan.binding,plan.manifest,plan.refs);
       const cap=Object.freeze({});fixturePlans.set(cap,{root,...plan});return cap;
     }});
+  fixtureHosts.set(host,{root,rootDigest,resourceDigest});return host;
+}
+
+// Fixed filenames and opaque fixture-host identity; no caller-supplied path,
+// route or executable becomes an actual authority. This loader cannot open
+// the actual private root and does not issue a real capability.
+export function loadLegacyBootstrapFixture(host:object){
+  const h=fixtureHosts.get(host);if(!h||realpathSync(h.root)!==h.root)throw Error('fixture host denied');
+  const read=(name:string)=>{const path=join(h.root,name),before=lstatSync(path);
+    if(before.isSymbolicLink()||!before.isFile()||before.size<1||before.size>65536||realpathSync(path).toLowerCase()!==path.toLowerCase())throw Error('fixture record denied');
+    const bytes=readFileSync(path),after=lstatSync(path);
+    if(before.size!==after.size||before.mtimeMs!==after.mtimeMs||before.ctimeMs!==after.ctimeMs||bytes.length!==before.size)throw Error('fixture record changed');return bytes;};
+  const bytes=read('bootstrap-fixture.json'),text=new TextDecoder('utf-8',{fatal:true}).decode(bytes),record=JSON.parse(text);
+  if(JSON.stringify(record)!==text||!keys(record,['source','binding','manifest','refs','decision','input'])||typeof record.input!=='string'||
+    createHash('sha256').update(record.input,'utf8').digest('hex')!==record.binding?.inputDigest||
+    record.decision?.rootDigest!==h.rootDigest||record.decision?.resourceDigest!==h.resourceDigest)throw Error('fixture record denied');
+  for(const [kind,name] of [['incident','fixture-incident.md'],['human-observation','fixture-observation.md']]){
+    const ref=record.refs?.find((x:any)=>x.kind===kind);
+    if(!ref||createHash('sha256').update(read(name)).digest('hex')!==ref.fileDigest)throw Error('fixture reference denied');
+  }
+  validateBootstrapDecision(record.decision,record.source,record.binding,record.manifest,record.refs);
+  const cap=(host as any).issue(record.source,record.binding,record.manifest,record.refs,record.decision);
+  return Object.freeze({root:h.root,rootBinding:hash({root:h.rootDigest,resource:h.resourceDigest}),cap,record:copy(record)});
 }
 export function legacyBootstrapFixturePolicy(capability:object,root:string){
   const p=fixturePlans.get(capability);

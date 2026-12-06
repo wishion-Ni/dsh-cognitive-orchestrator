@@ -5,7 +5,7 @@ import {join,resolve} from 'node:path';
 import {realLedgerPolicy} from './claude-cli.ts';
 import {validateContinuationDecision} from './continuation.ts';
 import {syntheticOrdinaryPolicy} from './synthetic-session.ts';
-import {legacyBootstrapFixturePolicy,realBootstrapLedgerPolicy,validateBootstrapDecision} from './legacy-bootstrap.ts';
+import {legacyBootstrapFixturePolicy,realBootstrapLedgerPolicy,validateBootstrapDecision,validateLegacyBootstrapSource} from './legacy-bootstrap.ts';
 
 // The constructor and authority callback belong to the trusted host, never to
 // a model-facing tool. This ledger records decisions; it cannot create external
@@ -100,6 +100,10 @@ function validBootstrapObservation(n:Attempt){
     !(o.exitCode===null||o.exitCode==='unknown'||Number.isSafeInteger(o.exitCode))||
     !(o.signal===null||o.signal==='unknown'||typeof o.signal==='string'&&/^SIG[A-Z0-9]+$/.test(o.signal))||
     !['closed','timeout','cancelled','stdout_limit','stderr_limit','stream_error','unknown'].includes(o.reason)||
+    (o.spawnObserved===false&&o.exitObserved===true)||
+    (o.exitObserved===false&&(Number.isSafeInteger(o.exitCode)||typeof o.signal==='string'&&o.signal!=='unknown'))||
+    (o.exitObserved===true&&o.exitCode===null&&o.signal===null)||
+    (Number.isSafeInteger(o.exitCode)&&typeof o.signal==='string'&&o.signal!=='unknown')||
     (n.localClosure==='observed'?o.closeObserved!==true:o.closeObserved===true))return false;
   if(o.cancellation!==undefined){const c=o.cancellation;
     if(o.reason!=='cancelled'||!c||Object.keys(c).sort().join(',')!=='elapsedMs,event,item,origin,source'||
@@ -129,8 +133,26 @@ function validBootstrapFixtureState(s:State){
       validBootstrapObservation(n)&&(n.phase==='closed'?n.localClosure==='observed':n.localClosure==='unknown');
   }catch{return false;}
 }
+// Pure, sanitized projection for a separately locked read-only inspector. It
+// never creates a capability or requires a still-valid execution approval.
+export function inspectBootstrapSnapshot(s:any,rootDigest:string){
+  if(!digestPattern.test(rootDigest)||!s||!Array.isArray(s.attempts)||!Array.isArray(s.events))throw Error('inspection denied');
+  if(s.version===3){
+    if(!validBootstrapFixtureState(s)||s.bootstrap.decision.rootDigest!==rootDigest)throw Error('inspection denied');
+    const next=s.attempts[1];return Object.freeze({version:3,capacity:s.capacity,attempts:2,retainedAllocation:2,
+      phase:next.phase,unresolved:next.phase!=='closed'||next.outcome==='unknown',dispatchEligible:false});
+  }
+  if(s.version===1){
+    const a=s.attempts[0];if(!a)throw Error('inspection denied');
+    const root=a.binding?.worktree,resource=a.binding?.resource;if(root!==rootDigest)throw Error('inspection denied');
+    // Validation uses the retained binding, not a new authority record.
+    validateLegacyBootstrapSource(s,root,resource);
+    return Object.freeze({version:1,capacity:1,attempts:1,retainedAllocation:1,phase:a.phase,unresolved:true,dispatchEligible:false});
+  }
+  throw Error('inspection denied');
+}
 export class ConsultLedger {
-  #lock;#db;#rootBinding;#capacity;#check;#real;#ordinary=false;#bootstrap=false;#bootstrapFixture=false;#bootstrapReady=false;#bootstrapPolicy:any;#distinctness;#closed=false;#failed=false;#handles=new WeakSet<object>();
+  #lock;#db;#rootBinding;#capacity;#check;#real;#ordinary=false;#bootstrap=false;#bootstrapFixture=false;#bootstrapReady=false;#bootstrapApprovalPrepared=false;#bootstrapPolicy:any;#distinctness;#closed=false;#failed=false;#handles=new WeakSet<object>();
   constructor(root:string,mode:'create'|'resume',options:{rootBinding:string;capacity:number;authorize?:(binding:Binding,action:string,evidence?:unknown)=>boolean;realCapability?:object;ordinaryCapability?:object;bootstrapFixtureCapability?:object;bootstrapRealCapability?:object}){
     if(!['create','resume'].includes(mode)||!options||!digestPattern.test(options.rootBinding)||!Number.isSafeInteger(options.capacity)||options.capacity<1)throw Error('invalid host ledger policy');
     this.#real=options.realCapability!==undefined;
@@ -357,10 +379,32 @@ export class ConsultLedger {
   }
   // This path accepts only the opaque disposable-fixture capability; no
   // actual-root bootstrap capability is issued in this revision.
+  #consumeBootstrapApproval(){
+    const p=this.#bootstrapPolicy,d=p.decision,b=p.binding,id=digest({kind:'bootstrap-execution-approval',id:d.executionApprovalId});
+    if(!digestPattern.test(id)||this.#check(copy(b),'migration',{attemptId:d.newAttempt})!==true)throw Error('bootstrap approval denied');
+    const schema='CREATE TABLE bootstrap_approval_fence (id TEXT PRIMARY KEY CHECK(length(id)=64)) STRICT';
+    try{
+      this.#db.exec('BEGIN IMMEDIATE');
+      const source=this.#read();
+      if(source.version!==1||digest(source)!==p.sourceDigest||this.#check(copy(b),'migration',{attemptId:d.newAttempt})!==true)throw Error('bootstrap approval denied');
+      const old=this.#db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='bootstrap_approval_fence'").get() as any;
+      if(!old)this.#db.exec(schema);else if(old.sql!==schema)throw Error('bootstrap approval fence invalid');
+      this.#db.prepare('INSERT INTO bootstrap_approval_fence(id) VALUES(?)').run(id);
+      this.#db.exec('COMMIT');
+    }catch(e){this.#failed=true;try{this.#db.exec('ROLLBACK');}catch{}throw e;}
+  }
+  prepareBootstrapApproval(){
+    if(!this.#bootstrap||this.#bootstrapApprovalPrepared||this.#bootstrapReady||this.#read().version!==1)throw Error('bootstrap approval denied');
+    this.#consumeBootstrapApproval();this.#bootstrapApprovalPrepared=true;
+  }
   migrateBootstrap(){
     if(!this.#bootstrap)throw Error('bootstrap capability denied');
     const p=this.#bootstrapPolicy,d=p.decision,b=p.binding;
     if(this.#check(copy(b),'migration',{attemptId:d.newAttempt})!==true)throw Error('bootstrap migration denied');
+    if(this.#read().version!==1)throw Error('bootstrap migration denied');
+    // Consume the exact execution approval first. If migration later rolls
+    // back, the old approval is still spent and cannot be replayed on reopen.
+    if(!this.#bootstrapApprovalPrepared)this.prepareBootstrapApproval();
     const id=this.#tx(s=>{
       if(s.version!==1||digest(s)!==p.sourceDigest||this.#check(copy(b),'migration',{attemptId:d.newAttempt})!==true)throw Error('bootstrap migration denied');
       validateBootstrapDecision(d,s,b,p.manifest,p.references);
@@ -374,7 +418,7 @@ export class ConsultLedger {
   }
   migrateBootstrapFixture(){if(!this.#bootstrapFixture)throw Error('bootstrap fixture denied');return this.migrateBootstrap();}
   bootstrapFixtureBound(binding:Binding,id:string){return this.#bootstrapFixture&&this.#bootstrapReady&&this.#check(copy(binding),'launch',{attemptId:id})===true;}
-  bootstrapRealPrepared(binding:Binding,id:string,manifest:unknown){return this.#bootstrap&&!this.#bootstrapFixture&&!this.#bootstrapReady&&
+  bootstrapRealPrepared(binding:Binding,id:string,manifest:unknown){return this.#bootstrap&&!this.#bootstrapFixture&&!this.#bootstrapReady&&this.#bootstrapApprovalPrepared&&
     digest(manifest)===digest(this.#bootstrapPolicy.manifest)&&this.#check(copy(binding),'migration',{attemptId:id})===true;}
   bootstrapRealBound(binding:Binding,id:string,manifest:unknown){return this.#bootstrap&&!this.#bootstrapFixture&&this.#bootstrapReady&&
     digest(manifest)===digest(this.#bootstrapPolicy.manifest)&&this.#check(copy(binding),'launch',{attemptId:id})===true;}

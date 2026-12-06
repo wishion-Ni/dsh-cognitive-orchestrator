@@ -40,9 +40,10 @@ $volume=[System.IO.DriveInfo]::new([System.IO.Path]::GetPathRoot($r.root))
 if($volume.DriveType -ne 'Fixed' -or $volume.DriveFormat -ne 'NTFS'){exit 14}
 Write-Output 'DCO_PRIVATE_ROOT_OK'
 `;
-function checkWindowsPrivateRoot(root:string,boundary:string,requiredFiles:readonly string[]){
+function checkWindowsPrivateRoot(root:string,boundary:string,requiredFiles:readonly string[],bootstrapFiles=false){
   if(process.platform!=='win32'||typeof root!=='string'||typeof boundary!=='string'||!isAbsolute(root)||!isAbsolute(boundary)||
-    !Array.isArray(requiredFiles)||requiredFiles.some(x=>typeof x!=='string'||!['approval.json','configuration.json','consult.initialized','consult.sqlite','writer.sqlite'].includes(x)))throw Error('private root denied');
+    !Array.isArray(requiredFiles)||requiredFiles.some(x=>typeof x!=='string'||!(['approval.json','configuration.json','consult.initialized','consult.sqlite','writer.sqlite'].includes(x)||
+      bootstrapFiles&&(['bootstrap-approval.json','bootstrap-configuration.json','bootstrap-association.json'].includes(x)||/^[^\\/:*?"<>|\x00-\x1f]{1,128}\.md$/i.test(x)))))throw Error('private root denied');
   const actualRoot=resolve(root),actualBoundary=resolve(boundary),inside=relative(actualBoundary,actualRoot);
   if(!inside||inside==='..'||inside.startsWith('..'+sep)||isAbsolute(inside))throw Error('private root denied');
   const ancestors:string[]=[];let current=actualRoot;
@@ -65,6 +66,11 @@ function checkWindowsPrivateRoot(root:string,boundary:string,requiredFiles:reado
     throw Error('private root denied (ACL check '+(result.status??'unavailable')+(diagnostic?', ancestor '+diagnostic[1]+', rights '+diagnostic[2]:'')+')');
   }
   return Object.freeze({root:actualRoot});
+}
+// Bounded host-owned bootstrap records and historical Markdown references;
+// callers must derive names from the fixed private host record, not a request.
+export function verifyWindowsBootstrapRoot(root:string,boundary:string,requiredFiles:readonly string[]){
+  try{return checkWindowsPrivateRoot(root,boundary,requiredFiles,true);}catch{throw Error('private root denied');}
 }
 export function verifyWindowsPrivateRoot(root:string,boundary:string,requiredFiles:readonly string[]){
   try{return checkWindowsPrivateRoot(root,boundary,requiredFiles);}catch(e){

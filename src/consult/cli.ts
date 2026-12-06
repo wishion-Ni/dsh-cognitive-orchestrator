@@ -1,10 +1,11 @@
 import {InertConsultRuntime} from './inert-runtime.ts';
-import {initializeStandaloneLedger,runStandaloneOfficial} from './claude-cli.ts';
+import {initializeStandaloneLedger,runStandaloneOfficial,runStandaloneBootstrap} from './claude-cli.ts';
 
 // Standalone host entry points; neither route is a DSH provider registration.
 async function main(){
   if(process.argv.slice(2).join(' ')==='consult-init'){process.stdout.write(JSON.stringify(await initializeStandaloneLedger())+'\n');return;}
   if(process.argv.slice(2).join(' ')==='consult'){process.stdout.write(JSON.stringify(await runStandaloneOfficial())+'\n');return;}
+  if(process.argv.slice(2).join(' ')==='consult-bootstrap'){process.stdout.write(JSON.stringify(await runStandaloneBootstrap())+'\n');return;}
   if(process.argv.slice(2).join(' ')!=='consult-inert'){process.stdout.write(JSON.stringify({status:'blocked',reason:'real_admission_unavailable'})+'\n');return;}
   const root=process.env.DCO_CONSULT_INERT_ROOT;if(!root)throw Error('inert host root required');
   let bytes=0;const chunks:Buffer[]=[];
