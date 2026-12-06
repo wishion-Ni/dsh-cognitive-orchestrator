@@ -29,10 +29,16 @@ const evidenceIdentity=(evidence:Observation[])=>evidence.map(e=>({kind:e.kind,d
 export function syntheticAuthorityDecision(grant:SyntheticSessionGrant,evidence:Observation[],priorGeneration:number){
   return {kind:'synthetic-new-grant',priorGeneration,grantDigest:digest(grant),evidenceDigest:hash(JSON.stringify(evidenceIdentity(evidence)))};
 }
+// Only the trusted synthetic host may make this explicit decision after an
+// uncertain prior session; it does not attest any real external authority.
+export function syntheticRecoveryDecision(grant:SyntheticSessionGrant,evidence:Observation[],priorGeneration:number,fenceId:string,resolvedEvents:string[]=[]){
+  return {kind:'synthetic-recovery',priorGeneration,grantDigest:digest(grant),evidenceDigest:hash(JSON.stringify(evidenceIdentity(evidence))),
+    fenceId,resolution:'trusted-reauthorization',resolvedEvents:[...resolvedEvents]};
+}
 
 export class SyntheticConsultSession {
   #grant:SyntheticSessionGrant;#evidence:Observation[];#entries:Record<string,Entry>;#ledger:ConsultLedger;
-  #pending=new Map<string,Pending>();#bootstrapPending=new Map<string,{bytes:Buffer;packetDigest:string}>();#active=new Map<string,{packetDigest:string;binding:any;deadline:number;distinctness:string}>();#revoked=false;#busy=false;#abort?:AbortController;
+  #pending=new Map<string,Pending>();#bootstrapPending=new Map<string,{bytes:Buffer;packetDigest:string}>();#active=new Map<string,{packetDigest:string;binding:any;deadline:number;distinctness:string}>();#revoked=false;#busy=false;#closed=false;#uncertainInvalidation=false;#fenceId!:string;#abort?:AbortController;
   constructor(root:string,mode:'create'|'resume',grant:SyntheticSessionGrant,evidence:Observation[],entries:Record<string,Entry>,decision?:unknown){
     this.#grant=snapshot(grant);this.#evidence=snapshot(evidence);this.#entries=snapshot(entries);
     const g=this.#grant;
@@ -71,7 +77,7 @@ export class SyntheticConsultSession {
         const current=entry&&a.binding.disclosureDigest===digest({grant:g,evidence:this.#evidence,packetDigest:entry.packetDigest});
         if(!current&&!g.retained.some(r=>r.attempt===a.id&&r.allocation===a.allocation))throw Error('synthetic retained binding denied');
       }
-      this.#ledger.bindSyntheticAuthority({grantId:g.id,generation:g.generation,grantDigest:digest(g),evidence:evidenceIdentity(this.#evidence)},decision);
+      this.#fenceId=this.#ledger.bindSyntheticAuthority({grantId:g.id,generation:g.generation,grantDigest:digest(g),evidence:evidenceIdentity(this.#evidence)},decision);
     }catch(error){this.#ledger.close();throw error;}
   }
   #check(){
@@ -88,13 +94,15 @@ export class SyntheticConsultSession {
         e.expiresAt-e.observedAt>3600000)throw Error('synthetic evidence denied');
     }
   }
-  revoke(){this.#revoked=true;this.#abort?.abort();for(const pending of this.#pending.values())pending.body.fill(0);this.#pending.clear();for(const pending of this.#bootstrapPending.values())pending.bytes.fill(0);this.#bootstrapPending.clear();this.#ledger.revokeSyntheticAuthority(digest(this.#grant));}
+  revoke(){const event={id:randomUUID(),at:Date.now()},priorUncertainty=this.#uncertainInvalidation;this.#uncertainInvalidation=true;this.#revoked=true;this.#abort?.abort();for(const pending of this.#pending.values())pending.body.fill(0);this.#pending.clear();for(const pending of this.#bootstrapPending.values())pending.bytes.fill(0);this.#bootstrapPending.clear();this.#ledger.prepareSyntheticInvalidation(this.#fenceId,digest(this.#grant),event,'revocation',null,null);this.#ledger.revokeSyntheticAuthority(digest(this.#grant),event);this.#uncertainInvalidation=priorUncertainty;}
   invalidateEvidence(kind:string){
     const item=this.#evidence.find(e=>e.kind===kind);if(!item)throw Error('synthetic evidence unavailable');
-    item.invalidated=true;this.#abort?.abort();
+    const event={id:randomUUID(),at:Date.now()},priorUncertainty=this.#uncertainInvalidation;this.#uncertainInvalidation=true;item.invalidated=true;this.#abort?.abort();
     for(const pending of this.#pending.values())pending.body.fill(0);this.#pending.clear();
     for(const pending of this.#bootstrapPending.values())pending.bytes.fill(0);this.#bootstrapPending.clear();
-    const original={...item,invalidated:false};this.#ledger.invalidateSyntheticEvidence(digest(this.#grant),kind,digest(original),item.observedAt);
+    const original={...item,invalidated:false},evidenceDigest=digest(original);
+    this.#ledger.prepareSyntheticInvalidation(this.#fenceId,digest(this.#grant),event,'evidence',kind,evidenceDigest);
+    this.#ledger.invalidateSyntheticEvidence(digest(this.#grant),kind,evidenceDigest,item.observedAt,event);this.#uncertainInvalidation=priorUncertainty;
   }
   async consult(packet:TaskPacket){return this.#execute(packet,false);}
   async bootstrap(packet:TaskPacket){return this.#execute(packet,true);}
@@ -197,6 +205,14 @@ export class SyntheticConsultSession {
     const pending=this.#pending.get(id);if(pending){pending.body.fill(0);this.#pending.delete(id);}
   }
   state(){return this.#ledger.snapshot();}
-  close(){this.#abort?.abort();for(const p of this.#pending.values())p.body.fill(0);this.#pending.clear();for(const p of this.#bootstrapPending.values())p.bytes.fill(0);this.#bootstrapPending.clear();this.#ledger.close();}
+  close(){
+    if(this.#closed)return;this.#closed=true;this.#abort?.abort();
+    for(const p of this.#pending.values())p.body.fill(0);this.#pending.clear();
+    for(const p of this.#bootstrapPending.values())p.bytes.fill(0);this.#bootstrapPending.clear();
+    // A failed or uncertain write, or an in-flight close, must leave the
+    // pre-existing fence intact; closing never treats the failure as durable.
+    if(!this.#busy&&!this.#uncertainInvalidation)try{this.#ledger.endSyntheticSession(this.#fenceId);}catch{}
+    this.#ledger.close();
+  }
 }
 export const syntheticPacketDigest=digest;

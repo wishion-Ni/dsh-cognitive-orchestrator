@@ -48,32 +48,31 @@ function validContinuationState(s:State){
   return digest(old)===policy.expectedStateDigest;
 }
 function validSyntheticHistory(s:State){
-  if(s.attempts.reduce((n,a)=>n+a.allocation,0)>s.capacity)return false;
-  for(const a of s.attempts){
-    const events=s.events.filter(e=>e.attempt===a.id),intents=events.filter(e=>e.type==='intent'),launches=events.filter(e=>e.type==='launch_authorized');
-    const observations=events.filter(e=>e.type==='observation'),launchIndex=events.findIndex(e=>e.type==='launch_authorized'),observationIndex=events.findIndex(e=>e.type==='observation');
-    if(intents.length!==1||launches.length!==(a.launchConsumed?1:0)||
-      events[0]?.type!=='intent'||observations.length>1||(a.launchConsumed&&launchIndex<1)||
-      events.some(e=>!['intent','launch_authorized','observation','cancelled','restart_unknown','release'].includes(e.type))||
-      events.some((e,i)=>e.type==='restart_unknown'&&(!a.launchConsumed||i<=launchIndex))||
-      (observations.length===1&&(!a.launchConsumed||observationIndex<=launchIndex))||
-      (observations.length===1&&(!a.processObservation||typeof a.processObservation!=='object'))||
-      (observations.length===1&&a.processObservation?.exitObserved!==true&&
-        (a.processObservation?.exitCode!=='unknown'||a.processObservation?.signal!=='unknown'))||
-      (observations.length===1&&typeof a.processObservation?.exitCode==='number'&&a.processObservation?.signal!==null)||
-      (observations.length===1&&typeof a.processObservation?.signal==='string'&&a.processObservation.signal!=='unknown'&&a.processObservation?.exitCode!==null)||
-      (a.phase==='intent'&&(a.launchConsumed||observations.length!==0))||
-      (a.phase==='closed'&&(!a.launchConsumed||observations.length!==1))||
-      (a.localClosure==='observed'&&(observations.length!==1||a.processObservation?.closeObserved!==true))||
-      (a.localClosure==='unknown'&&a.processObservation?.closeObserved===true)||
-      (a.outcome==='valid'&&(a.phase!=='closed'||a.processObservation?.spawnObserved!==true||
-        a.processObservation?.exitObserved!==true||a.processObservation?.closeObserved!==true||
-        a.processObservation?.exitCode!==0||a.processObservation?.signal!==null||a.processObservation?.reason!=='closed'))||
-      !['observed','unknown'].includes(a.localClosure)||a.phase==='closed'&&a.localClosure!=='observed'||
-      !['unknown','valid'].includes(a.outcome)||(a.outcome==='valid'?!digestPattern.test(a.resultDigest??''):a.resultDigest!==null)||
-      !['remote','effects','usage','billing'].every(k=>(a as any)[k]==='unknown'))return false;
+  // Migration supports only the one reviewed legacy shape. Empty state is
+  // retained solely for the disposable transaction-interruption fixtures.
+  if(Object.keys(s).sort().join(',')!=='acceptances,attempts,capacity,events,releases,rootBinding,suspensions,version'||
+    s.suspensions.length||s.releases.length||s.acceptances.length)return false;
+  if(s.attempts.length===0)return s.events.length===0;
+  if(s.attempts.length!==1||s.events.length!==3)return false;
+  const a=s.attempts[0],o=a.processObservation;
+  if(Object.keys(a).sort().join(',')!=='allocation,billing,binding,bindingDigest,effects,id,launchConsumed,localClosure,outcome,phase,processObservation,remote,resultDigest,usage'||
+    !attemptPattern.test(a.id)||a.allocation>s.capacity||a.phase!=='closed'||a.launchConsumed!==true||
+    a.localClosure!=='observed'||a.outcome!=='unknown'||a.resultDigest!==null||a.continuation!==undefined||
+    !['remote','effects','usage','billing'].every(k=>(a as any)[k]==='unknown')||
+    !s.events.every((e,i)=>e&&Object.keys(e).sort().join(',')==='attempt,type'&&e.attempt===a.id&&
+      e.type===['intent','launch_authorized','observation'][i])||
+    !o||!['closeObserved,exitCode,exitObserved,reason,signal,spawnObserved','cancellation,closeObserved,exitCode,exitObserved,reason,signal,spawnObserved'].includes(Object.keys(o).sort().join(','))||
+    o.spawnObserved!==true||o.exitObserved!==true||o.closeObserved!==true)return false;
+  if(o.cancellation!==undefined){
+    const c=o.cancellation;
+    if(o.reason!=='cancelled'||!c||Object.keys(c).sort().join(',')!=='elapsedMs,event,item,origin,source'||
+      !['approval_expired','host_signal','configuration_invalidated','watcher_error','ambiguous_fs_event','stdin_failure','unknown'].includes(c.source)||
+      !Number.isSafeInteger(c.elapsedMs)||c.elapsedMs<0||c.elapsedMs>600000||!['approval','configuration','entry','unknown'].includes(c.item)||
+      !['change','rename','missing','other','unknown'].includes(c.event)||!['host','process'].includes(c.origin))return false;
   }
-  return true;
+  const exit=Number.isSafeInteger(o.exitCode)&&o.exitCode>=0&&o.signal===null;
+  const signal=o.exitCode===null&&typeof o.signal==='string'&&/^SIG[A-Z0-9]+$/.test(o.signal);
+  return (o.reason==='closed'&&exit)||(o.reason==='cancelled'&&signal);
 }
 function validSyntheticMigration(s:State){
   try{
@@ -126,7 +125,7 @@ export class ConsultLedger {
       if(mode==='create'){
         this.#db.exec('CREATE TABLE state (id INTEGER PRIMARY KEY CHECK(id=1), payload TEXT NOT NULL, checksum TEXT NOT NULL) STRICT');
         this.#write({version:this.#ordinary?2:1,rootBinding:this.#rootBinding,capacity:this.#capacity,attempts:[],events:[],suspensions:[],releases:[],acceptances:[],
-          ...(this.#ordinary?{migration:null,ordinary:{authority:null,invalidations:[],distinctness:{}}}:{})});
+          ...(this.#ordinary?{migration:null,ordinary:{authority:null,invalidations:[],distinctness:{},fence:null}}:{})});
       }
       if(this.#db.prepare('PRAGMA quick_check').get().quick_check!=='ok')throw Error('ledger integrity');
       const state=this.#read();
@@ -141,19 +140,46 @@ export class ConsultLedger {
     if((s.version!==1&&s.version!==2)||s.rootBinding!==this.#rootBinding||!Array.isArray(s.attempts)||!Array.isArray(s.events)||!Array.isArray(s.suspensions)||!Array.isArray(s.releases)||!Array.isArray(s.acceptances)||
       (s.capacity!==this.#capacity&&!(this.#capacity===1&&validContinuationState(s))))throw Error('ledger binding');
     if(s.version===2){
+      // Earlier synthetic V2 records have no session fence. Their prior
+      // shutdown cannot be proven clean, so retain them as uncertain.
+      if(s.ordinary&&Object.keys(s.ordinary).sort().join(',')==='authority,distinctness,invalidations'){
+        const old=s.ordinary.authority;
+        s.ordinary.fence=old?{id:hash('legacy-v2:'+digest(old)),openedAt:null,grantDigest:old.grantDigest,pending:null}:null;
+      }
+      if(s.ordinary?.fence&&Object.keys(s.ordinary.fence).sort().join(',')==='grantDigest,id,openedAt')s.ordinary.fence.pending=null;
       if(this.#real||this.#rootBinding!==hash('synthetic-session-root')||!s.ordinary||
-        Object.keys(s.ordinary).sort().join(',')!=='authority,distinctness,invalidations'||!Array.isArray(s.ordinary.invalidations)||
+        Object.keys(s.ordinary).sort().join(',')!=='authority,distinctness,fence,invalidations'||!Array.isArray(s.ordinary.invalidations)||
         !s.ordinary.distinctness||typeof s.ordinary.distinctness!=='object'||Array.isArray(s.ordinary.distinctness)||
         (s.migration!==null&&!validSyntheticMigration(s)))throw Error('synthetic migration integrity');
       const authority=s.ordinary.authority;
+      const fence=s.ordinary.fence;
+      if(fence!==null&&(!fence||Object.keys(fence).sort().join(',')!=='grantDigest,id,openedAt,pending'||
+        !(attemptPattern.test(fence.id??'')||digestPattern.test(fence.id??''))||!digestPattern.test(fence.grantDigest??'')||
+        !authority||fence.grantDigest!==authority.grantDigest||
+        (fence.openedAt!==null&&(!Number.isSafeInteger(fence.openedAt)||fence.openedAt<0))||
+        (fence.pending!==null&&(!fence.pending||Object.keys(fence.pending).sort().join(',')!=='at,evidenceDigest,evidenceKind,id,kind'||
+          !attemptPattern.test(fence.pending.id??'')||!Number.isSafeInteger(fence.pending.at)||fence.pending.at<0||
+          (fence.openedAt!==null&&fence.pending.at<fence.openedAt)||
+          !['revocation','evidence'].includes(fence.pending.kind)||
+          (fence.pending.kind==='revocation'&&(fence.pending.evidenceKind!==null||fence.pending.evidenceDigest!==null))||
+          (fence.pending.kind==='evidence'&&(typeof fence.pending.evidenceKind!=='string'||!digestPattern.test(fence.pending.evidenceDigest??'')))||
+          !s.events.some((e:any)=>e.type==='synthetic_invalidation_intent'&&e.eventId===fence.pending.id&&e.at===fence.pending.at&&e.fenceId===fence.id&&
+            e.kind===fence.pending.kind&&e.evidenceKind===fence.pending.evidenceKind&&e.evidenceDigest===fence.pending.evidenceDigest)))))throw Error('synthetic recovery fence integrity');
+      // R15-R1 invalidations did not record the event time. Preserve that
+      // uncertainty rather than interpreting the observation time as it.
+      s.ordinary.invalidations=s.ordinary.invalidations.map((i:any)=>Object.keys(i).sort().join(',')==='digest,kind,observedAt'?
+        {...i,eventId:hash('legacy-invalidation:'+digest(i)),invalidatedAt:null}:i);
       if((authority!==null&&(!authority||Object.keys(authority).sort().join(',')!=='evidence,generation,grantDigest,grantId,revoked'||
         typeof authority.grantId!=='string'||!authority.grantId||!Number.isSafeInteger(authority.generation)||authority.generation<1||
         !digestPattern.test(authority.grantDigest??'')||typeof authority.revoked!=='boolean'||!Array.isArray(authority.evidence)||
         authority.evidence.length!==5||new Set(authority.evidence.map((e:any)=>e.kind)).size!==5||
         authority.evidence.some((e:any)=>!e||Object.keys(e).sort().join(',')!=='digest,kind,observedAt'||typeof e.kind!=='string'||
           !digestPattern.test(e.digest??'')||!Number.isSafeInteger(e.observedAt))))||
-        s.ordinary.invalidations.some((i:any)=>!i||Object.keys(i).sort().join(',')!=='digest,kind,observedAt'||
-          typeof i.kind!=='string'||!digestPattern.test(i.digest??'')||!Number.isSafeInteger(i.observedAt)))throw Error('synthetic authority integrity');
+        s.ordinary.invalidations.some((i:any)=>!i||Object.keys(i).sort().join(',')!=='digest,eventId,invalidatedAt,kind,observedAt'||
+          typeof i.kind!=='string'||!digestPattern.test(i.digest??'')||!Number.isSafeInteger(i.observedAt)||
+          !(attemptPattern.test(i.eventId??'')||digestPattern.test(i.eventId??''))||
+          (i.invalidatedAt!==null&&(!Number.isSafeInteger(i.invalidatedAt)||i.invalidatedAt<i.observedAt||
+            !s.events.some((e:any)=>e.type==='synthetic_evidence_invalidated'&&e.eventId===i.eventId&&e.at===i.invalidatedAt&&e.kind===i.kind&&e.evidenceDigest===i.digest)))))throw Error('synthetic authority integrity');
     }else if(s.migration!==undefined||s.ordinary!==undefined)throw Error('unexpected migration');
     const ids=new Set();for(const a of s.attempts){if(!a||!validBinding(a.binding)||(!this.#real&&(a.binding.resource!=='inert-resource'||a.binding.model!=='inert-model'))||digest(a.binding)!==a.bindingDigest||!phases.has(a.phase)||!Number.isSafeInteger(a.allocation)||a.allocation<1||ids.has(a.id)||typeof a.launchConsumed!=='boolean')throw Error('invalid attempt');ids.add(a.id);}
     if(s.version===2&&(Object.keys(s.ordinary.distinctness).length!==s.attempts.length||s.attempts.some((a:any)=>!digestPattern.test(s.ordinary.distinctness[a.id]??''))||
@@ -186,37 +212,84 @@ export class ConsultLedger {
     if(!this.#ordinary||!next||typeof next.grantId!=='string'||!next.grantId||!Number.isSafeInteger(next.generation)||next.generation<1||
       !digestPattern.test(next.grantDigest)||!Array.isArray(next.evidence)||next.evidence.length!==5||
       new Set(next.evidence.map(e=>e.kind)).size!==5||next.evidence.some(e=>!e||typeof e.kind!=='string'||!digestPattern.test(e.digest)||!Number.isSafeInteger(e.observedAt)))throw Error('synthetic authority denied');
-    this.#tx(s=>{
+    return this.#tx(s=>{
       const o=s.ordinary,old=o.authority;
+      const pending=o.fence;
+      const revoked=old?.revoked?s.events.findLast((e:any)=>e.type==='synthetic_authority_revoked'&&e.grantDigest===old.grantDigest&&e.generation===old.generation):null;
+      const revokedId=revoked?(revoked.eventId??hash('legacy-revocation:'+digest(revoked))):null;
+      if(pending){
+        if(!old||!decision||Object.keys(decision).sort().join(',')!=='evidenceDigest,fenceId,grantDigest,kind,priorGeneration,resolution,resolvedEvents'||
+          decision.kind!=='synthetic-recovery'||decision.resolution!=='trusted-reauthorization'||decision.fenceId!==pending.id||
+          decision.priorGeneration!==old.generation||next.generation<=old.generation||decision.grantDigest!==next.grantDigest||
+          decision.evidenceDigest!==digest(next.evidence)||!Array.isArray(decision.resolvedEvents)||
+          new Set(decision.resolvedEvents).size!==decision.resolvedEvents.length||
+          decision.resolvedEvents.some((id:any)=>typeof id!=='string'||id!==pending.pending?.id&&id!==revokedId&&!o.invalidations.some((i:any)=>i.eventId===id))||next.evidence.some(e=>{
+            const prior=old.evidence.find((p:any)=>p.kind===e.kind);
+            return !prior||e.digest===prior.digest||(pending.openedAt!==null&&e.observedAt<pending.openedAt);
+          })||(pending.pending&&!decision.resolvedEvents.includes(pending.pending.id)&&
+            next.evidence.some(e=>e.observedAt<=pending.pending.at)))throw Error('uncertain synthetic session requires trusted recovery');
+      }
       if(old){
         if(next.generation<old.generation)throw Error('stale synthetic authority');
         if(next.generation===old.generation){
           if(old.revoked||old.grantId!==next.grantId||old.grantDigest!==next.grantDigest||digest(old.evidence)!==digest(next.evidence)||
             o.invalidations.some((i:any)=>next.evidence.some(e=>e.kind===i.kind&&e.digest===i.digest)))throw Error('synthetic authority invalidated');
-          return;
+          const id=randomUUID();o.fence={id,openedAt:Date.now(),grantDigest:next.grantDigest,pending:null};return id;
         }
-        if(!decision||Object.keys(decision).sort().join(',')!=='evidenceDigest,grantDigest,kind,priorGeneration'||
+        if(!pending&&(!decision||Object.keys(decision).sort().join(',')!=='evidenceDigest,grantDigest,kind,priorGeneration'||
           decision.kind!=='synthetic-new-grant'||decision.priorGeneration!==old.generation||decision.grantDigest!==next.grantDigest||
-          decision.evidenceDigest!==digest(next.evidence))throw Error('new synthetic authority decision required');
+          decision.evidenceDigest!==digest(next.evidence)))throw Error('new synthetic authority decision required');
+      }
+      if(old?.revoked){
+        if(!revoked)throw Error('synthetic revocation history unavailable');
+        const resolved=!!pending&&decision.resolvedEvents.includes(revokedId);
+        if(!resolved&&(!Number.isSafeInteger(revoked.at)||next.evidence.some(e=>e.observedAt<=revoked.at)))throw Error('fresh synthetic observation required');
       }
       for(const i of o.invalidations){
         const e=next.evidence.find(x=>x.kind===i.kind);
-        if(!e||e.digest===i.digest||e.observedAt<=i.observedAt)throw Error('fresh synthetic observation required');
+        const resolved=!!pending&&decision.resolvedEvents.includes(i.eventId);
+        if(!e||e.digest===i.digest||(!resolved&&(i.invalidatedAt===null||e.observedAt<=i.invalidatedAt)))throw Error('fresh synthetic observation required');
       }
+      if(pending)s.events.push({type:'synthetic_recovery_authorized',fenceId:pending.id,priorGeneration:old.generation,
+        grantDigest:next.grantDigest,evidenceDigest:digest(next.evidence),resolvedEvents:copy(decision.resolvedEvents)});
       o.authority={...copy(next),revoked:false};s.events.push({type:'synthetic_authority',grantId:next.grantId,generation:next.generation,grantDigest:next.grantDigest});
+      const id=randomUUID();o.fence={id,openedAt:Date.now(),grantDigest:next.grantDigest,pending:null};return id;
     });
   }
-  revokeSyntheticAuthority(grantDigest:string){
-    if(!this.#ordinary)throw Error('ordinary capability required');
-    this.#tx(s=>{const a=s.ordinary.authority;if(!a||a.grantDigest!==grantDigest)throw Error('synthetic authority mismatch');
-      a.revoked=true;s.events.push({type:'synthetic_authority_revoked',grantDigest,generation:a.generation});});
+  prepareSyntheticInvalidation(fenceId:string,grantDigest:string,event:{id:string;at:number},kind:'revocation'|'evidence',evidenceKind:string|null,evidenceDigest:string|null){
+    if(!this.#ordinary||!attemptPattern.test(fenceId)||!event||!attemptPattern.test(event.id)||!Number.isSafeInteger(event.at)||event.at<0||event.at>Date.now()||
+      !['revocation','evidence'].includes(kind)||(kind==='revocation'&&(evidenceKind!==null||evidenceDigest!==null))||
+      (kind==='evidence'&&(typeof evidenceKind!=='string'||!digestPattern.test(evidenceDigest??''))))throw Error('invalid synthetic event');
+    this.#tx(s=>{
+      const fence=s.ordinary.fence,a=s.ordinary.authority;
+      if(!fence||fence.id!==fenceId||fence.pending!==null||!a||a.grantDigest!==grantDigest||
+        s.events.some((e:any)=>e.eventId===event.id)||
+        (fence.openedAt!==null&&event.at<fence.openedAt)||
+        (kind==='evidence'&&!a.evidence.some((e:any)=>e.kind===evidenceKind&&e.digest===evidenceDigest&&e.observedAt<=event.at)))throw Error('invalid synthetic event or invalidation intent');
+      fence.pending={id:event.id,at:event.at,kind,evidenceKind,evidenceDigest};
+      s.events.push({type:'synthetic_invalidation_intent',eventId:event.id,at:event.at,fenceId,kind,evidenceKind,evidenceDigest});
+    });
   }
-  invalidateSyntheticEvidence(grantDigest:string,kind:string,evidenceDigest:string,observedAt:number){
+  endSyntheticSession(fenceId:string){
+    if(!this.#ordinary||!attemptPattern.test(fenceId))throw Error('synthetic recovery fence denied');
+    this.#tx(s=>{if(s.ordinary.fence?.id!==fenceId||s.ordinary.fence.pending!==null)throw Error('synthetic recovery fence mismatch');s.ordinary.fence=null;});
+  }
+  revokeSyntheticAuthority(grantDigest:string,event:{id:string;at:number}){
     if(!this.#ordinary)throw Error('ordinary capability required');
-    this.#tx(s=>{const a=s.ordinary.authority,e=a?.evidence.find((x:any)=>x.kind===kind);
-      if(!a||a.grantDigest!==grantDigest||!e||e.digest!==evidenceDigest||e.observedAt!==observedAt)throw Error('synthetic evidence mismatch');
-      if(!s.ordinary.invalidations.some((i:any)=>i.kind===kind&&i.digest===evidenceDigest))s.ordinary.invalidations.push({kind,digest:evidenceDigest,observedAt});
-      s.events.push({type:'synthetic_evidence_invalidated',grantDigest,kind,evidenceDigest,observedAt});});
+    if(!event||!attemptPattern.test(event.id)||!Number.isSafeInteger(event.at)||event.at<0||event.at>Date.now())throw Error('invalid synthetic event');
+    this.#tx(s=>{const a=s.ordinary.authority,p=s.ordinary.fence?.pending;if(!a||a.grantDigest!==grantDigest||
+      !p||p.kind!=='revocation'||p.id!==event.id||p.at!==event.at)throw Error('synthetic authority mismatch');
+      a.revoked=true;s.events.push({type:'synthetic_authority_revoked',grantDigest,generation:a.generation,eventId:event.id,at:event.at});s.ordinary.fence.pending=null;});
+  }
+  invalidateSyntheticEvidence(grantDigest:string,kind:string,evidenceDigest:string,observedAt:number,event:{id:string;at:number}){
+    if(!this.#ordinary)throw Error('ordinary capability required');
+    if(!event||!attemptPattern.test(event.id)||!Number.isSafeInteger(event.at)||event.at<observedAt||event.at>Date.now())throw Error('invalid synthetic event');
+    this.#tx(s=>{const a=s.ordinary.authority,e=a?.evidence.find((x:any)=>x.kind===kind),p=s.ordinary.fence?.pending;
+      if(!a||a.grantDigest!==grantDigest||!e||e.digest!==evidenceDigest||e.observedAt!==observedAt||!p||
+        p.kind!=='evidence'||p.id!==event.id||p.at!==event.at||p.evidenceKind!==kind||p.evidenceDigest!==evidenceDigest)throw Error('synthetic evidence mismatch');
+      if(s.ordinary.invalidations.some((i:any)=>i.eventId===event.id))throw Error('synthetic invalidation replay');
+      s.ordinary.invalidations.push({kind,digest:evidenceDigest,observedAt,eventId:event.id,invalidatedAt:event.at});
+      s.events.push({type:'synthetic_evidence_invalidated',grantDigest,kind,evidenceDigest,observedAt,eventId:event.id,at:event.at});s.ordinary.fence.pending=null;});
   }
   // Deliberately restricted to the synthetic session root and synthetic
   // references. This is not a migration entry for an actual private ledger.
@@ -230,7 +303,7 @@ export class ConsultLedger {
       if(Object.keys(distinctness).length!==s.attempts.length||s.attempts.some(a=>!digestPattern.test(distinctness[a.id]??''))||
         new Set(Object.values(distinctness)).size!==s.attempts.length)throw Error('synthetic migration distinctness denied');
       const source=copy(s);s.version=2;s.migration={source,sourceDigest:expectedSourceDigest,references:copy(references),distinctness:copy(distinctness)};
-      s.ordinary={authority:null,invalidations:[],distinctness:copy(distinctness)};
+      s.ordinary={authority:null,invalidations:[],distinctness:copy(distinctness),fence:null};
       s.events.push({type:'synthetic_migration',sourceDigest:expectedSourceDigest});
       // Check the entire migrated structure before committing under the
       // existing exclusive writer and SQLite transaction.
