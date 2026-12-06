@@ -221,6 +221,53 @@ export async function executeOfficialAttempt(capability:object){
     remote:'unknown',effects:'unknown',usage:'unknown',billing:'unknown'});
 }
 
+// The real bootstrap host issuer is deliberately absent in this revision.
+// This separate map cannot accept V1 or fixture capabilities. The entry is
+// therefore unreachable until a later reviewed host/authority integration.
+type OfficialBootstrapPlan={root:string;boundary:string;executable:string;cwd:string;env:NodeJS.ProcessEnv;input:Buffer;model:string;
+  ledger:ConsultLedger;binding:any;manifest:any;attemptId:string;expiresAt:number;signal?:AbortSignal;revalidate:()=>void;
+  consoleOutput:{fd:number;verify:()=>void;close:()=>void}};
+const officialBootstrapPlans=new WeakMap<object,OfficialBootstrapPlan>();
+export async function executeOfficialBootstrap(capability:object){
+  const plan=officialBootstrapPlans.get(capability);
+  if(!plan)return Object.freeze({status:'blocked',reason:'real_bootstrap_unavailable'});
+  officialBootstrapPlans.delete(capability);
+  let migrationAttempted=false,reserved=false,creationAttempted=false,captured:any;
+  const stop=new AbortController(),cancel=()=>stop.abort(plan.signal?.reason);
+  plan.signal?.addEventListener('abort',cancel,{once:true});if(plan.signal?.aborted)cancel();
+  const timer=setTimeout(()=>stop.abort(),Math.max(1,plan.expiresAt-Date.now()));
+  const check=()=>{
+    plan.revalidate();assertPrivateApproval({expiresAt:plan.expiresAt,signal:stop.signal});
+    verifyWindowsPrivateRoot(plan.root,plan.boundary,['consult.initialized','consult.sqlite','writer.sqlite']);
+    const identity=verifyOfficialExecutable(plan.executable),argv=p0Argv(plan.model);
+    if(!Buffer.isBuffer(plan.input))throw Error('bootstrap input denied');
+    const text=new TextDecoder('utf-8',{fatal:true}).decode(plan.input);
+    if(!text.isWellFormed()||/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(text)||!Buffer.from(text,'utf8').equals(plan.input))throw Error('bootstrap input denied');
+    if(identity.sha256!==plan.manifest.executableDigest||identity.version!==plan.manifest.executableVersion||
+      hash(JSON.stringify(argv))!==plan.manifest.argvDigest||hash(JSON.stringify(P0_LIMITS))!==plan.manifest.limitsDigest||
+      hash(plan.input)!==plan.manifest.inputDigest||plan.input.length>P0_LIMITS.input||plan.model!==plan.manifest.model)throw Error('bootstrap manifest denied');
+    if(reserved&&!plan.ledger.bootstrapRealBound(plan.binding,plan.attemptId,plan.manifest))throw Error('bootstrap authority denied');
+    assertPrivateApproval({expiresAt:plan.expiresAt,signal:stop.signal});
+  };
+  try{
+    check();if(!plan.ledger.bootstrapRealPrepared(plan.binding,plan.attemptId,plan.manifest))throw Error('bootstrap authority denied');
+    if(!await confirmPrivateConsole(plan.expiresAt,plan.consoleOutput))throw Error('private console denied');check();
+    if(!plan.ledger.bootstrapRealPrepared(plan.binding,plan.attemptId,plan.manifest))throw Error('bootstrap authority denied');
+    migrationAttempted=true;plan.ledger.migrateBootstrap();reserved=true;check();
+    if(!plan.ledger.bootstrapRealBound(plan.binding,plan.attemptId,plan.manifest))throw Error('bootstrap authority denied');
+    const permit=plan.ledger.authorizeLaunch(plan.attemptId,plan.binding);plan.ledger.consumeLaunch(permit);check();
+    creationAttempted=true;captured=await launch({executable:plan.executable,argv:p0Argv(plan.model),cwd:plan.cwd,env:plan.env,input:plan.input,
+      stdoutLimit:P0_LIMITS.stdout,stderrLimit:P0_LIMITS.stderr,deadlineMs:P0_LIMITS.deadlineMs,cleanupMs:P0_LIMITS.cleanupMs,signal:stop.signal});
+    if(!persistQuarantinedObservation(plan.ledger,plan.attemptId,captured))return Object.freeze({status:'unknown',durability:'failed',launchCount:1,
+      remote:'unknown',effects:'unknown',usage:'unknown',billing:'unknown'});
+    const observation=makePrivateObservation(captured,{expiresAt:plan.expiresAt,signal:stop.signal,revalidate:check});
+    deliverPrivateObservation(observation,{expiresAt:plan.expiresAt,signal:stop.signal},plan.consoleOutput);
+    return Object.freeze({status:'unknown',durability:'recorded',launchCount:1,remote:'unknown',effects:'unknown',usage:'unknown',billing:'unknown'});
+  }catch{return Object.freeze({status:migrationAttempted||creationAttempted?'unknown':'blocked',durability:migrationAttempted?'unresolved':'not_recorded',launchCount:creationAttempted?1:0,
+    remote:'unknown',effects:'unknown',usage:'unknown',billing:'unknown'});}
+  finally{clearTimeout(timer);plan.signal?.removeEventListener('abort',cancel);captured?.discard();try{plan.consoleOutput.close();}catch{}}
+}
+
 function officialBinding(record:any){
   return {taskId:'p0-'+record.attemptId,inputDigest:record.inputDigest,artifactDigest:null,resource:record.resourceDigest,
     authorityGeneration:record.authorityGeneration,executableDigest:record.executableDigest,model:record.model,argvDigest:record.argvDigest,
@@ -320,4 +367,21 @@ export async function executeFixtureAttempt(ledger:ConsultLedger,binding:any,inp
   };
   if(continuation&&fixtureAttemptId!==undefined)throw Error('fixture attempt denied');
   return await executeAttempt(ledger,binding,revalidate,()=>runFixtureProcess(input,options),(continuation as any)?.newAttemptId??fixtureAttemptId,undefined,continuation,options.notAfter);
+}
+
+// Only a migrated disposable B1 fixture can use this entry. It reuses the
+// pinned fixture creator, durable one-shot permit and private capture fence.
+export async function executeBootstrapFixture(ledger:ConsultLedger,binding:any,input:string,id:string){
+  const revalidate=()=>{
+    if(!(ledger instanceof ConsultLedger)||!ledger.bootstrapFixtureBound(binding,id)||binding.inputDigest!==hash(input)||
+      Object.entries(fixtureBindingData('stderr',5000)).some(([key,value])=>binding[key]!==value))throw Error('bootstrap fixture denied');
+    checkFixtureRequest(input,{mode:'stderr',deadlineMs:5000});
+  };
+  revalidate();const expiresAt=ledger.bootstrapFixtureExpiry(binding,id);
+  const permit=ledger.authorizeLaunch(id,binding);ledger.consumeLaunch(permit);revalidate();
+  let captured:any;
+  try{captured=await runFixtureProcess(input,{mode:'stderr',deadlineMs:5000,notAfter:expiresAt});}catch{return Object.freeze({status:'unknown',durability:'unresolved'});}
+  if(!persistQuarantinedObservation(ledger,id,captured))return Object.freeze({status:'unknown',durability:'failed'});
+  const observation=makePrivateObservation(captured,{expiresAt,revalidate});
+  return Object.freeze({status:'unknown',durability:'recorded',evidence:captured.evidence,inspect:observation.inspect,discard:observation.discard});
 }

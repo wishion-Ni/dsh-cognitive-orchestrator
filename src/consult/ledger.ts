@@ -5,6 +5,7 @@ import {join,resolve} from 'node:path';
 import {realLedgerPolicy} from './claude-cli.ts';
 import {validateContinuationDecision} from './continuation.ts';
 import {syntheticOrdinaryPolicy} from './synthetic-session.ts';
+import {legacyBootstrapFixturePolicy,realBootstrapLedgerPolicy,validateBootstrapDecision} from './legacy-bootstrap.ts';
 
 // The constructor and authority callback belong to the trusted host, never to
 // a model-facing tool. This ledger records decisions; it cannot create external
@@ -20,7 +21,7 @@ type Binding={taskId:string;inputDigest:string;artifactDigest:string|null;resour
   disclosureDigest:string;recipient:string;baseline:string;worktree:string;reviewOf:string|null};
 type Attempt={id:string;binding:Binding;bindingDigest:string;allocation:number;phase:string;launchConsumed:boolean;
   localClosure:string;remote:string;effects:string;usage:string;billing:string;outcome:string;resultDigest:string|null;processObservation:any;continuation?:any};
-type State={version:number;rootBinding:string;capacity:number;attempts:Attempt[];events:any[];suspensions:any[];releases:any[];acceptances:any[];migration?:any;ordinary?:any};
+type State={version:number;rootBinding:string;capacity:number;attempts:Attempt[];events:any[];suspensions:any[];releases:any[];acceptances:any[];migration?:any;ordinary?:any;bootstrap?:any};
 const keys=['taskId','inputDigest','artifactDigest','resource','authorityGeneration','executableDigest','model','argvDigest','configurationDigest','limitsDigest','disclosureDigest','recipient','baseline','worktree','reviewOf'];
 const applies=(x:any,b:Binding)=>x.scope==='ledger'||x.scope==='resource'&&x.target===b.resource||x.scope==='worktree'&&x.target===b.worktree||x.scope==='request'&&x.target===b.taskId;
 function validBinding(b:any):b is Binding {
@@ -92,12 +93,54 @@ function validSyntheticMigration(s:State){
       s.events[old.events.length]?.type==='synthetic_migration'&&s.events[old.events.length]?.sourceDigest===m.sourceDigest;
   }catch{return false;}
 }
+function validBootstrapObservation(n:Attempt){
+  const o=n.processObservation;
+  if(!o||!['closeObserved,exitCode,exitObserved,reason,signal,spawnObserved','cancellation,closeObserved,exitCode,exitObserved,reason,signal,spawnObserved'].includes(Object.keys(o).sort().join(','))||
+    !['spawnObserved','exitObserved','closeObserved'].every(k=>o[k]===null||typeof o[k]==='boolean')||
+    !(o.exitCode===null||o.exitCode==='unknown'||Number.isSafeInteger(o.exitCode))||
+    !(o.signal===null||o.signal==='unknown'||typeof o.signal==='string'&&/^SIG[A-Z0-9]+$/.test(o.signal))||
+    !['closed','timeout','cancelled','stdout_limit','stderr_limit','stream_error','unknown'].includes(o.reason)||
+    (n.localClosure==='observed'?o.closeObserved!==true:o.closeObserved===true))return false;
+  if(o.cancellation!==undefined){const c=o.cancellation;
+    if(o.reason!=='cancelled'||!c||Object.keys(c).sort().join(',')!=='elapsedMs,event,item,origin,source'||
+      !['approval_expired','host_signal','configuration_invalidated','watcher_error','ambiguous_fs_event','stdin_failure','unknown'].includes(c.source)||
+      !Number.isSafeInteger(c.elapsedMs)||c.elapsedMs<0||c.elapsedMs>600000||!['approval','configuration','entry','unknown'].includes(c.item)||
+      !['change','rename','missing','other','unknown'].includes(c.event)||!['host','process'].includes(c.origin))return false;
+  }
+  return true;
+}
+function validBootstrapFixtureState(s:State){
+  try{
+    const m=s.bootstrap,source=m?.source,d=m?.decision,n=s.attempts[1];
+    if(s.version!==3||Object.keys(s).sort().join(',')!=='acceptances,attempts,bootstrap,capacity,events,releases,rootBinding,suspensions,version'||
+      s.capacity!==2||!m||Object.keys(m).sort().join(',')!=='decision,manifest,references,source,sourceDigest'||
+      !source||m.sourceDigest!==digest(source)||d.sourceDigest!==m.sourceDigest||s.rootBinding!==source.rootBinding||
+      s.attempts.length!==2||digest(s.attempts[0])!==digest(source.attempts[0])||digest(s.events.slice(0,3))!==digest(source.events)||
+      s.releases.length||s.acceptances.length||s.suspensions.length||!n||n.id!==d.newAttempt||n.allocation!==1||
+      Object.keys(n).sort().join(',')!=='allocation,billing,binding,bindingDigest,effects,id,launchConsumed,localClosure,outcome,phase,processObservation,remote,resultDigest,usage'||
+      n.bindingDigest!==digest(n.binding)||n.resultDigest!==null||n.outcome!=='unknown'||!['remote','effects','usage','billing'].every(k=>(n as any)[k]==='unknown')||
+      !['intent','authorized','closed','unknown'].includes(n.phase)||n.launchConsumed!==(n.phase!=='intent'))return false;
+    validateBootstrapDecision(d,source,n.binding,m.manifest,m.references,d.observedAt);
+    const base=[{type:'bootstrap_migration',sourceDigest:m.sourceDigest,decisionDigest:digest(d)}, {attempt:n.id,type:'intent'}];
+    if(n.phase!=='intent')base.push({attempt:n.id,type:'launch_authorized'} as any);
+    if(n.phase==='closed'||n.phase==='unknown')base.push({attempt:n.id,type:'observation'} as any);
+    if(digest(s.events.slice(3))!==digest(base))return false;
+    return n.phase==='intent'||n.phase==='authorized'?n.localClosure==='unknown'&&n.processObservation===null:
+      validBootstrapObservation(n)&&(n.phase==='closed'?n.localClosure==='observed':n.localClosure==='unknown');
+  }catch{return false;}
+}
 export class ConsultLedger {
-  #lock;#db;#rootBinding;#capacity;#check;#real;#ordinary=false;#distinctness;#closed=false;#failed=false;#handles=new WeakSet<object>();
-  constructor(root:string,mode:'create'|'resume',options:{rootBinding:string;capacity:number;authorize?:(binding:Binding,action:string,evidence?:unknown)=>boolean;realCapability?:object;ordinaryCapability?:object}){
+  #lock;#db;#rootBinding;#capacity;#check;#real;#ordinary=false;#bootstrap=false;#bootstrapFixture=false;#bootstrapReady=false;#bootstrapPolicy:any;#distinctness;#closed=false;#failed=false;#handles=new WeakSet<object>();
+  constructor(root:string,mode:'create'|'resume',options:{rootBinding:string;capacity:number;authorize?:(binding:Binding,action:string,evidence?:unknown)=>boolean;realCapability?:object;ordinaryCapability?:object;bootstrapFixtureCapability?:object;bootstrapRealCapability?:object}){
     if(!['create','resume'].includes(mode)||!options||!digestPattern.test(options.rootBinding)||!Number.isSafeInteger(options.capacity)||options.capacity<1)throw Error('invalid host ledger policy');
     this.#real=options.realCapability!==undefined;
-    if(this.#real){
+    if(options.bootstrapFixtureCapability!==undefined||options.bootstrapRealCapability!==undefined){
+      if(this.#real||options.ordinaryCapability!==undefined||options.authorize!==undefined||mode!=='resume'||
+        options.bootstrapFixtureCapability!==undefined&&options.bootstrapRealCapability!==undefined)throw Error('ledger capability conflict');
+      const policy=options.bootstrapRealCapability!==undefined?realBootstrapLedgerPolicy(options.bootstrapRealCapability,root):legacyBootstrapFixturePolicy(options.bootstrapFixtureCapability!,root);
+      if(policy.rootBinding!==options.rootBinding||policy.capacity!==options.capacity)throw Error('bootstrap capability denied');
+      this.#bootstrap=true;this.#bootstrapFixture=options.bootstrapFixtureCapability!==undefined;this.#bootstrapPolicy=policy;this.#check=policy.authorize;
+    }else if(this.#real){
       if(options.ordinaryCapability!==undefined)throw Error('ledger capability conflict');
       const policy=realLedgerPolicy(options.realCapability!,root);
       if(policy.rootBinding!==options.rootBinding||policy.capacity!==options.capacity||policy.lifecycle!==mode)throw Error('real ledger policy denied');
@@ -130,15 +173,17 @@ export class ConsultLedger {
       if(this.#db.prepare('PRAGMA quick_check').get().quick_check!=='ok')throw Error('ledger integrity');
       const state=this.#read();
       if(this.#ordinary&&state.version!==2)throw Error('ordinary version required');
-      if(state.version===1||this.#ordinary)this.#tx(s=>{for(const a of s.attempts)if(a.phase==='authorized'){a.phase='unknown';s.events.push({attempt:a.id,type:'restart_unknown'});}});
+      if(state.version===1&&!this.#bootstrap||this.#ordinary)this.#tx(s=>{for(const a of s.attempts)if(a.phase==='authorized'){a.phase='unknown';s.events.push({attempt:a.id,type:'restart_unknown'});}});
     }catch(e){try{this.#db?.close();}catch{}try{this.#lock.exec('ROLLBACK');}catch{}try{this.#lock.close();}catch{}throw e;}
   }
   #read():State{
     if(this.#closed)throw Error('ledger closed');const row=this.#db.prepare('SELECT payload,checksum FROM state WHERE id=1').get();
     if(!row||hash(row.payload)!==row.checksum)throw Error('ledger checksum');
     const s=JSON.parse(row.payload);
-    if((s.version!==1&&s.version!==2)||s.rootBinding!==this.#rootBinding||!Array.isArray(s.attempts)||!Array.isArray(s.events)||!Array.isArray(s.suspensions)||!Array.isArray(s.releases)||!Array.isArray(s.acceptances)||
-      (s.capacity!==this.#capacity&&!(this.#capacity===1&&validContinuationState(s))))throw Error('ledger binding');
+    if((s.version!==1&&s.version!==2&&!(s.version===3&&this.#bootstrap))||s.rootBinding!==this.#rootBinding||!Array.isArray(s.attempts)||!Array.isArray(s.events)||!Array.isArray(s.suspensions)||!Array.isArray(s.releases)||!Array.isArray(s.acceptances)||
+      (s.capacity!==this.#capacity&&!(this.#capacity===1&&validContinuationState(s))&&!(this.#bootstrap&&s.version===1&&s.capacity===1)))throw Error('ledger binding');
+    if(s.version!==3&&s.bootstrap!==undefined)throw Error('unexpected bootstrap state');
+    if(s.version===3&&!validBootstrapFixtureState(s))throw Error('bootstrap migration integrity');
     if(s.version===2){
       // Earlier synthetic V2 records have no session fence. Their prior
       // shutdown cannot be proven clean, so retain them as uncertain.
@@ -181,7 +226,7 @@ export class ConsultLedger {
           (i.invalidatedAt!==null&&(!Number.isSafeInteger(i.invalidatedAt)||i.invalidatedAt<i.observedAt||
             !s.events.some((e:any)=>e.type==='synthetic_evidence_invalidated'&&e.eventId===i.eventId&&e.at===i.invalidatedAt&&e.kind===i.kind&&e.evidenceDigest===i.digest)))))throw Error('synthetic authority integrity');
     }else if(s.migration!==undefined||s.ordinary!==undefined)throw Error('unexpected migration');
-    const ids=new Set();for(const a of s.attempts){if(!a||!validBinding(a.binding)||(!this.#real&&(a.binding.resource!=='inert-resource'||a.binding.model!=='inert-model'))||digest(a.binding)!==a.bindingDigest||!phases.has(a.phase)||!Number.isSafeInteger(a.allocation)||a.allocation<1||ids.has(a.id)||typeof a.launchConsumed!=='boolean')throw Error('invalid attempt');ids.add(a.id);}
+    const ids=new Set();for(const a of s.attempts){if(!a||!validBinding(a.binding)||(!this.#real&&!this.#bootstrap&&(a.binding.resource!=='inert-resource'||a.binding.model!=='inert-model'))||digest(a.binding)!==a.bindingDigest||!phases.has(a.phase)||!Number.isSafeInteger(a.allocation)||a.allocation<1||ids.has(a.id)||typeof a.launchConsumed!=='boolean')throw Error('invalid attempt');ids.add(a.id);}
     if(s.version===2&&(Object.keys(s.ordinary.distinctness).length!==s.attempts.length||s.attempts.some((a:any)=>!digestPattern.test(s.ordinary.distinctness[a.id]??''))||
       new Set(Object.values(s.ordinary.distinctness)).size!==s.attempts.length))throw Error('ordinary distinctness integrity');
     if(s.version===2){
@@ -204,7 +249,7 @@ export class ConsultLedger {
   #tx<T>(fn:(state:State)=>T):T{
     if(this.#failed)throw Error('ledger failed');let s:State;
     try{this.#db.exec('BEGIN IMMEDIATE');s=this.#read();if(s.version===2&&!this.#ordinary)throw Error('ordinary capability required');}catch(e){this.#failed=true;try{this.#db.exec('ROLLBACK');}catch{}throw e;}
-    let r:T;try{r=fn(s);}catch(e){try{this.#db.exec('ROLLBACK');}catch{this.#failed=true;}throw e;}
+    let r:T;try{r=fn(s);if(this.#bootstrap&&s.version===3&&!validBootstrapFixtureState(s))throw Error('bootstrap migration integrity');}catch(e){try{this.#db.exec('ROLLBACK');}catch{this.#failed=true;}throw e;}
     try{this.#write(s);this.#db.exec('COMMIT');return r;}catch(e){this.#failed=true;try{this.#db.exec('ROLLBACK');}catch{}throw e;}
   }
   snapshot(){return copy(this.#read());}
@@ -310,7 +355,32 @@ export class ConsultLedger {
       if(!validSyntheticMigration(s))throw Error('synthetic migration integrity');
     });
   }
+  // This path accepts only the opaque disposable-fixture capability; no
+  // actual-root bootstrap capability is issued in this revision.
+  migrateBootstrap(){
+    if(!this.#bootstrap)throw Error('bootstrap capability denied');
+    const p=this.#bootstrapPolicy,d=p.decision,b=p.binding;
+    if(this.#check(copy(b),'migration',{attemptId:d.newAttempt})!==true)throw Error('bootstrap migration denied');
+    const id=this.#tx(s=>{
+      if(s.version!==1||digest(s)!==p.sourceDigest||this.#check(copy(b),'migration',{attemptId:d.newAttempt})!==true)throw Error('bootstrap migration denied');
+      validateBootstrapDecision(d,s,b,p.manifest,p.references);
+      const source=copy(s),a:Attempt={id:d.newAttempt,binding:copy(b),bindingDigest:digest(b),allocation:1,phase:'intent',launchConsumed:false,
+        localClosure:'unknown',remote:'unknown',effects:'unknown',usage:'unknown',billing:'unknown',outcome:'unknown',resultDigest:null,processObservation:null};
+      s.version=3;s.capacity=2;s.bootstrap={source,sourceDigest:digest(source),references:copy(p.references),manifest:copy(p.manifest),decision:copy(d)};
+      s.attempts.push(a);s.events.push({type:'bootstrap_migration',sourceDigest:digest(source),decisionDigest:digest(d)},{attempt:a.id,type:'intent'});
+      return a.id;
+    });
+    this.#bootstrapReady=true;return id;
+  }
+  migrateBootstrapFixture(){if(!this.#bootstrapFixture)throw Error('bootstrap fixture denied');return this.migrateBootstrap();}
+  bootstrapFixtureBound(binding:Binding,id:string){return this.#bootstrapFixture&&this.#bootstrapReady&&this.#check(copy(binding),'launch',{attemptId:id})===true;}
+  bootstrapRealPrepared(binding:Binding,id:string,manifest:unknown){return this.#bootstrap&&!this.#bootstrapFixture&&!this.#bootstrapReady&&
+    digest(manifest)===digest(this.#bootstrapPolicy.manifest)&&this.#check(copy(binding),'migration',{attemptId:id})===true;}
+  bootstrapRealBound(binding:Binding,id:string,manifest:unknown){return this.#bootstrap&&!this.#bootstrapFixture&&this.#bootstrapReady&&
+    digest(manifest)===digest(this.#bootstrapPolicy.manifest)&&this.#check(copy(binding),'launch',{attemptId:id})===true;}
+  bootstrapFixtureExpiry(binding:Binding,id:string){if(!this.bootstrapFixtureBound(binding,id))throw Error('bootstrap fixture denied');return this.#bootstrapPolicy.decision.expiresAt;}
   begin(binding:Binding,allocation:number,attemptId?:string){
+    if(this.#bootstrap)throw Error('bootstrap further intent denied');
     if(!validBinding(binding)||(!this.#real&&(binding.resource!=='inert-resource'||binding.model!=='inert-model'))||!Number.isSafeInteger(allocation)||allocation<1||
       (attemptId!==undefined&&(typeof attemptId!=='string'||!attemptPattern.test(attemptId))))throw Error('intent denied');
     const id=attemptId??randomUUID();
@@ -335,6 +405,7 @@ export class ConsultLedger {
     });
   }
   beginContinuation(binding:Binding,decision:unknown){
+    if(this.#bootstrap)throw Error('bootstrap continuation denied');
     const d=decision as any,now=Date.now();
     if(!validBinding(binding)||(!this.#real&&(binding.resource!=='inert-resource'||binding.model!=='inert-model'))||!d||typeof d!=='object')throw Error('continuation denied');
     const record={...d,attemptId:d.newAttemptId,riskDecision:'operator-verified-credits-disabled',ledgerLifecycle:'resume',executionApproval:'approved'};
@@ -368,8 +439,9 @@ export class ConsultLedger {
     });
   }
   authorizeLaunch(id:string,binding:Binding){
+    if(this.#bootstrap&&!this.#bootstrapReady)throw Error('bootstrap recovery denied');
     if(!validBinding(binding)||this.#check(copy(binding),'launch',{attemptId:id})!==true)throw Error('launch denied');
-    this.#tx(s=>{if(!this.#real&&this.#rootBinding===hash('synthetic-session-root')&&this.#check(copy(binding),'launch',{attemptId:id})!==true)throw Error('launch denied');
+    this.#tx(s=>{if((this.#bootstrap||!this.#real&&this.#rootBinding===hash('synthetic-session-root'))&&this.#check(copy(binding),'launch',{attemptId:id})!==true)throw Error('launch denied');
       const a=s.attempts.find(x=>x.id===id);if(!a||a.phase!=='intent'||a.bindingDigest!==digest(binding)||s.suspensions.some(x=>applies(x,binding)))throw Error('attempt mismatch');
       a.phase='authorized';a.launchConsumed=true;s.events.push({attempt:id,type:'launch_authorized'});});
     const handle=Object.freeze({attempt:id});this.#handles.add(handle);return handle;
@@ -420,7 +492,7 @@ export class ConsultLedger {
     });
   }
   release(id:string,binding:Binding,body:Buffer){
-    if(this.#real||this.#ordinary)throw Error('legacy release unavailable');
+    if(this.#real||this.#ordinary||this.#bootstrap)throw Error('legacy release unavailable');
     if(!Buffer.isBuffer(body)||this.#check(copy(binding),'release')!==true)throw Error('release denied');
     return this.#tx(s=>{if(this.#rootBinding===hash('synthetic-session-root')&&this.#check(copy(binding),'release')!==true)throw Error('release denied');
       const a=s.attempts.find(x=>x.id===id);if(!a||a.phase!=='closed'||a.outcome!=='valid'||a.bindingDigest!==digest(binding)||a.resultDigest!==hash(body)||s.suspensions.some(x=>applies(x,binding))||s.releases.some(x=>x.attempt===id))throw Error('release denied');
