@@ -5,7 +5,7 @@ import {truth} from '../fixtures/dco010-ground-truth.ts';
 import {executeScenario} from '../fixtures/dco010-runner.ts';
 import {evaluate,summarize} from '../fixtures/dco010-evaluate.ts';
 
-test('matched public fixtures have independent references and a held-out subset',()=>{
+test('matched public fixtures have separate author-created references and a held-out subset',()=>{
   assert.ok(scenarios.length>=16);
   assert.equal(new Set(scenarios.map(s=>s.id)).size,scenarios.length);
   assert.ok(scenarios.filter(s=>s.heldOut).length>=4);
@@ -25,13 +25,14 @@ test('scripted adaptive loop meets each scenario expected outcome',async()=>{
       assert.equal(r.ledgers,0);assert.equal(r.receipts,0);
     }
     if(r.status==='denied'){assert.equal(r.expertRequests,0);assert.equal(r.attempts,0);}
-    if(r.status==='completed'){assert.equal(r.packetBound,true);assert.equal(r.resumed,true);assert.equal(r.answer,truth[s.id].answer);}
+    if(r.status==='completed'&&s.id!=='unknown-usage'){assert.equal(r.packetBound,true);assert.equal(r.resumed,true);assert.equal(r.answer,truth[s.id].answer);}
+    if(s.id==='unknown-usage'){assert.equal(r.status,'completed');assert.equal(r.assessment.verdict,'not_applicable');assert.equal(r.resumed,false);assert.equal(r.answer,null);}
     if(r.status==='partial'){assert.equal(r.packetBound,true);assert.deepEqual(r.handoff,['finish remaining synthetic work']);assert.equal(r.resumed,false);}
     if(r.status==='rejected'){assert.equal(r.packetBound,true);assert.equal(r.defectDetected,true);assert.equal(r.independentReview,'REVISE');assert.equal(r.resumed,false);assert.equal(r.answer,null);}
     if(r.status==='unknown_in_flight'){assert.equal(r.expertRequests,1);assert.equal(r.reservations,1);assert.equal(r.usageSource,'unknown');assert.equal(r.retries,0);}
   }
 });
-test('four matched arms retain failures, unknowns and genuine held-out rows',async()=>{
+test('four matched arms retain failures, unknowns and designated held-out rows',async()=>{
   const rows=await evaluate(),sum=summarize(rows);
   assert.equal(rows.length,scenarios.length*4);
   for(const arm of ['B0','B1','B2','B3'])assert.equal(rows.filter(x=>x.arm===arm).length,scenarios.length);

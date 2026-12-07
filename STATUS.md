@@ -15,3 +15,4 @@ Generated from `tasks/registry.json`. This is not a second task registry.
 | DCO-009 | 5 deployment | Personal environment deployment and maintenance | blocked | DCO-008 |
 | DCO-010 | Offline collaboration | Offline Cognitive Collaboration MVP | accepted | DCO-005, DCO-006 |
 | DCO-011 | Offline collaboration | Cognitive Escalation Protocol and Lean Skill | accepted | DCO-006, DCO-010 |
+| DCO-012 | Offline evaluation | Independent Evaluation and Adversarial Benchmark Validation | accepted | DCO-010, DCO-011 |

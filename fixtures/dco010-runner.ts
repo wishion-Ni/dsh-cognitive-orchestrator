@@ -5,11 +5,11 @@ import {digest} from '../src/contracts.ts';
 import {checkSyntheticReview} from './dco011-review.ts';
 import {syntheticResult} from '../src/providers/mock.ts';
 
-// This independent fixture check examines the candidate; no grading key is read.
-function reviewCandidate(s,candidate){
-  if(s.verification==='early-return')return candidate.text.trim().toLowerCase()==='no';
-  return true;
-}
+import {assessCandidate} from './dco012-rubric.ts';
+import {rubricForInput} from './dco012-references.ts';
+
+// The assessment runs only after the candidate has been produced. Rubrics and
+// expected labels are never parameters to the scripted coordinator.
 // A fixture driver of the accepted core, not a second controller or provider.
 // The evaluator's reference and expected route are deliberately not parameters.
 export async function executeScenario(s,arm) {
@@ -20,7 +20,7 @@ export async function executeScenario(s,arm) {
     expertRequests:0,controllers:0,ledgers:0,receipts:0,retries:0,rework:0,manualInterventions:arm==='B2'?1:0,
     requestBytes:null,contextBytes:Buffer.byteLength(s.input,'utf8'),schemaBytes:null,
     attempts:0,reservations:0,unknownUsage:0,usageSource:'not_applicable',usageCoverage:'not_applicable',
-    localMs:0,defectDetected:false,independentReview:null,handoff:null,packetBound:false,resumed:false,denialReason:null};
+    localMs:0,defectDetected:false,independentReview:null,assessment:null,handoff:null,packetBound:false,resumed:false,denialReason:null};
   if(decision==='abstain'){result.status='abstained';}
   else if(decision==='direct'){
     const route=routeOffline(false,()=>{throw Error('direct initialized controller');},{});
@@ -64,17 +64,21 @@ export async function executeScenario(s,arm) {
           x.manifest.sha256===digest(s.expert);
         const candidate=c.projectCandidate(x.logicalId,x.attemptId);
         result.coordinatorRequests++;
-        if(!reviewCandidate(s,candidate)){
-          const rr={revision:candidate.manifest.revision,logicalId:x.logicalId,attemptId:x.attemptId,
-            artifactId:candidate.manifest.artifactId,sha256:candidate.manifest.sha256,
-            reviewer:'independent-fixture-reviewer',criteria:[...s.criteria],verdict:'REVISE'};
-          result.independentReview=checkSyntheticReview(c,rr).verdict;
+        result.assessment=assessCandidate(candidate,rubricForInput(s.input));
+        const verdict=result.assessment.verdict==='verified_correct'?'PASS':
+          result.assessment.verdict==='verified_defective'?'REVISE':'BLOCKED';
+        const rr={revision:candidate.manifest.revision,logicalId:x.logicalId,attemptId:x.attemptId,
+          artifactId:candidate.manifest.artifactId,sha256:candidate.manifest.sha256,
+          reviewer:'independent-fixture-reviewer',criteria:[...s.criteria],verdict};
+        result.independentReview=checkSyntheticReview(c,rr).verdict;
+        if(result.assessment.verdict==='verified_defective'){
           result.defectDetected=true;result.rework=1;result.status='rejected';
         }else if(x.status==='partial'){
           result.handoff=c.handoff(x.logicalId,'independent fixture reviewer').remaining;
-        }else{
+        }else if(result.assessment.verdict==='verified_correct'){
           c.integrate(x.logicalId);result.answer=candidate.text;result.resumed=true;
         }
+        // Unverifiable or inapplicable content is not integrated; lifecycle remains completed.
       }
       if(x.status==='unknown_in_flight'){
         try{c.submit(request);throw Error('unexpected redispatch');}
