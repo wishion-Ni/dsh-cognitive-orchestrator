@@ -10,6 +10,7 @@ import {REAL_MANUAL_ENABLED,issueOfficialObservationCapability,runOfficialObserv
 import {resolveWindowsHostFolders,verifyWindowsPrivateRoot} from './windows-private-root.ts';
 import {loadFixedManualHost} from './manual-host.ts';
 import {implementationDigest} from './code-integrity.ts';
+import {parseProfileInspection} from '../dsh/recipient-guard.ts';
 import {prepareProfileStorage} from '../dsh/profile-storage.ts';
 import {manualProfileArtifacts} from '../dsh/manual-profile.ts';
 import {digest} from '../contracts.ts';
@@ -100,11 +101,8 @@ async function manual(inspection=false){
   if(inspection){child.stdout?.on('data',chunk=>{bytes+=chunk.length;if(bytes>65536)stop();else output+=chunk.toString('utf8');});child.stderr?.resume();deadline=setTimeout(stop,30000);}
   try{await new Promise<void>((resolve,reject)=>{failStop=()=>reject(Error('DSH local stop unknown'));child.once('error',reject);child.once('close',code=>!abort.signal.aborted&&(inspection||code===0)?resolve():reject(Error('DSH process unavailable')));});
    if(inspection){
-    const markers=output.split(/\r?\n/).filter(line=>line.startsWith('DCO_PROFILE_CONTEXT '));
-    if(markers.length!==1)throw Error('profile inspection unavailable');
-    const raw=Buffer.from(markers[0].slice('DCO_PROFILE_CONTEXT '.length),'base64').toString('utf8'),context=JSON.parse(raw);
-    if(JSON.stringify(context)!==raw)throw Error('profile inspection unavailable');
-    stdout.write(JSON.stringify({status:'profile_observed',expectedDshContext:context,dshConfigDigest:createHash('sha256').update(raw).digest('hex'),modelDispatch:'not_independently_observed'})+'\n');
+    const observation=parseProfileInspection(output);
+    stdout.write(JSON.stringify({status:'profile_observed',expectedDshContext:observation.context,dshConfigDigest:observation.digest,modelDispatch:'not_independently_observed'})+'\n');
    }
   }finally{if(deadline)clearTimeout(deadline);if(cleanup)clearTimeout(cleanup);process.removeListener('SIGINT',stop);rl.removeListener('SIGINT',stop);}
  }finally{process.removeListener('SIGINT',stopPrompt);rl.removeListener('SIGINT',stopPrompt);rl.close();}

@@ -4,6 +4,7 @@ import {spawnSync} from 'node:child_process';
 import {digestStableFile} from '../src/consult/file-integrity.ts';
 import {prepareProfileStorage} from '../src/dsh/profile-storage.ts';
 import {manualProfileArtifacts} from '../src/dsh/manual-profile.ts';
+import {parseProfileInspection} from '../src/dsh/recipient-guard.ts';
 import {nativeContextDigestInput} from '../src/dsh/native-manual-plugin.ts';
 import {createManualDshComponents} from '../src/dsh/manual-host.ts';
 import {SyntheticReleaseAuthority} from '../src/dsh/release.ts';
@@ -296,4 +297,11 @@ test('inert isolated capture exposes only framing and cannot use the DSH provide
   const provider=createDcoProvider(()=>{throw Error('must not instantiate');}).provider;
   await assert.rejects(provider.start({}),/direct provider dispatch denied/);
  }finally{bytes.stdout.fill(0);bytes.stderr.fill(0);captured.discard();}
+});
+
+test('private profile inspection accepts exactly one canonical bounded output',()=>{
+ const raw=JSON.stringify({selection:{provider:'synthetic',model:'test'},tools:[]}),marker='DCO_PROFILE_CONTEXT '+Buffer.from(raw).toString('base64');
+ const got=parseProfileInspection('startup\n'+marker+'\n');assert.equal(got.digest,createHash('sha256').update(raw).digest('hex'));
+ assert.deepEqual(got.context,JSON.parse(raw));assert.throws(()=>parseProfileInspection(marker+'\n'+marker));
+ assert.throws(()=>parseProfileInspection('DCO_PROFILE_CONTEXT invalid*'));assert.throws(()=>parseProfileInspection('x'.repeat(65537)));
 });

@@ -28,8 +28,8 @@ export function attachNativeManual(ctx:any,components:any){
   if(bound||!agent?.session)throw Error('DSH agent denied');
   if(process.env.DCO_MANUAL_INSPECTION==='1'){
    const context=nativeContextDigestInput(ctx,agent);
+   process.stdout.write('DCO_PROFILE_CONTEXT '+Buffer.from(context,'utf8').toString('base64')+'\n');
    if((globalThis as any).__DCO_OFFLINE_GUARD__){(globalThis as any).__DCO_NATIVE_INSPECTED__=context;(globalThis as any).__DCO_CLI_NOTIFY__?.();}
-   else process.stdout.write('DCO_PROFILE_CONTEXT '+Buffer.from(context,'utf8').toString('base64')+'\n');
    throw Error('DCO_PROFILE_INSPECTION_COMPLETE');
   }
   components.bindAgent(agent,(session:any)=>ctx.workingDirectory.get(session),()=>nativeContextDigestInput(ctx,agent));
