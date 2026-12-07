@@ -1,7 +1,9 @@
 
 param(
   [Parameter(Mandatory=$true)][string]$DshExecutable,
-  [string]$HostScript = 'tests/dsh-offline/host-probe.cjs'
+  [string]$HostScript = 'tests/dsh-offline/host-probe.cjs',
+  [switch]$R7SyntheticChild,
+  [ValidateSet('normal','hang','exit-nonzero','cancel','invalid-utf8','stale','denied')][string]$R7FixtureMode='normal'
 )
 $ErrorActionPreference = 'Stop'
 $workspace = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
@@ -23,6 +25,7 @@ if ((Get-Item -LiteralPath $exe).VersionInfo.FileVersion -ne '0.2.2-rc.5') { thr
 $asar = Join-Path (Split-Path $exe -Parent) 'resources/app.asar/dsh'
 $guard = Join-Path $workspace 'tests/dsh-offline/network-guard.cjs'
 if (-not (Test-Path -LiteralPath $guard -PathType Leaf)) { throw 'Offline guard missing.' }
+if ($R7SyntheticChild -and $hostPath -ne [IO.Path]::GetFullPath((Join-Path $workspace 'tests/dsh-offline/mvp-r1-inert-host.cjs'))) { throw 'Synthetic child restricted to the fixed fixture.' }
 $stateBase = [IO.Path]::GetFullPath((Join-Path $workspace '.dco006-test-state'))
 [IO.Directory]::CreateDirectory($stateBase) | Out-Null
 Assert-NoReparseAncestors $stateBase
@@ -36,6 +39,10 @@ try {
   $psi.Environment.Clear()
   $psi.Environment['ELECTRON_RUN_AS_NODE']='1'
   $psi.Environment['DSH_TELEMETRY_DISABLED']='1'
+  if ($R7SyntheticChild) {
+    $psi.Environment['DCO_R7_SYNTHETIC_CHILD']='1'
+    $psi.Environment['DCO_R7_TEST_MODE']=$R7FixtureMode
+  }
   $psi.Environment['SystemRoot']='C:\Windows'; $psi.Environment['WINDIR']='C:\Windows'
   foreach($name in @('DSH_HOME','HOME','USERPROFILE','APPDATA','LOCALAPPDATA','TEMP','TMP')) { $psi.Environment[$name]=$state }
   $psi.Environment['DCO_ASAR_ROOT']=$asar

@@ -1,5 +1,7 @@
 # DCO-MVP recovery — bounded offline preparation
 
+> Historical baseline below describes the earlier reviewed revision. R1 extends it with a default-disabled official-process host composition; see the R1 evidence and runbook for current scope and outstanding limits.
+
 Baseline `3ae6252e2f53da0f0e2b835e817539a0127a4017`. This is a partial offline preparation, not a complete real Claude/DSH integration and not live-ready. DCO-007–009 remain blocked; existing task records and the admission HOLD remain unchanged.
 
 ## Reuse and provenance

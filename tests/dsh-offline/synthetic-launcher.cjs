@@ -5,6 +5,7 @@ const base=process.env.DCO_ASAR_ROOT+'/node_modules/@deepseek-ai/',mod=n=>requir
 const {Context}=mod('cordis'),{LlmAdapter,LlmError,createUserMessage,resolveRetryPolicy}=mod('dsh-llm');
 const {fixture}=require('../../fixtures/synthetic.ts'),{OfflineController}=require('../../src/run.ts');
 const {syntheticResult}=require('../../src/providers/mock.ts');
+const {createInertManualBackend}=require('../../src/providers/manual-inert.ts');
 const {createDcoProvider}=require('../../src/dsh/provider.ts'),{createManagedDcoToolPlugin}=require('../../src/dsh/managed-tool.ts');
 const {SyntheticReleaseAuthority}=require('../../src/dsh/release.ts'),{createGuardedSyntheticAdapter}=require('../../src/dsh/synthetic-adapter.ts');
 
@@ -12,16 +13,17 @@ const {SyntheticReleaseAuthority}=require('../../src/dsh/release.ts'),{createGua
 // provider, Agent, adapter, Session or arbitrary RPC/config capabilities.
 exports.createSyntheticLauncher=async function(script,scenario='success',options={}) {
   options=Object.freeze({...options});
-  const allowedOptions=['compaction','retry','disableDco','observeResult','retryAction','resultAction','skillVersion'];
+  const allowedOptions=['compaction','retry','disableDco','observeResult','retryAction','resultAction','skillVersion','safeFailures','manualMode','staleBeforeRelease'];
   if(Object.keys(options).some(k=>!allowedOptions.includes(k))||
-    ['compaction','retry','disableDco','observeResult'].some(k=>options[k]!==undefined&&typeof options[k]!=='boolean')||
+    ['compaction','retry','disableDco','observeResult','safeFailures','staleBeforeRelease'].some(k=>options[k]!==undefined&&typeof options[k]!=='boolean')||
     (options.retryAction!==undefined&&!['revoke','expire','cancel'].includes(options.retryAction))||
     (options.resultAction!==undefined&&!['revoke-execution','revoke-release','expire','cancel'].includes(options.resultAction))||
-    (options.skillVersion!==undefined&&!['accepted','candidate'].includes(options.skillVersion)))throw Error('invalid launcher options');
+    (options.skillVersion!==undefined&&!['accepted','candidate'].includes(options.skillVersion))||
+    (options.manualMode!==undefined&&!['normal','hang','exit-nonzero','cancel','invalid-utf8'].includes(options.manualMode)))throw Error('invalid launcher options');
   // Test-only closed choice: never accept a caller-supplied Skill path.
   const skillRoot=options.skillVersion==='accepted'?path.join(process.cwd(),'tests/fixtures/dco011-accepted'):path.join(process.cwd(),'skills');
   const compactionConfig=options.compaction?Object.freeze({auto:false,summarizationProvider:'dco-scripted',summarizationModel:'synthetic',maxTokens:512}):null;
-  const root=new Context(),f=fixture(scenario);let controller,authority,agent,handle,closed=false,config='fixed-synthetic-v1',now=10,markStarted,purpose='coordinator',busy=false;
+  const root=new Context(),f=fixture(scenario);let controller,authority,agent,handle,inertBackend,closed=false,config='fixed-synthetic-v1',now=10,markStarted,purpose='coordinator',busy=false;
   const mockStarted=new Promise(resolve=>{markStarted=resolve;});
   const calls=[],retryObserved=[],resultObserved=[];let handoffs=0;
   try {
@@ -29,7 +31,16 @@ exports.createSyntheticLauncher=async function(script,scenario='success',options
     await root.plugin(mod('dsh-tool-executor-native'),{});
     if(options.compaction||options.retry)await root.plugin(mod('dsh-token-meter').default,{});
     await root.plugin(mod('dsh-skill-filesystem'),{includeDefaultRoots:false,customSkillDirs:options.disableDco?[]:[skillRoot],watch:false});
-    const owned=createDcoProvider(()=>{controller=new OfflineController(f.options);markStarted();return controller;});
+    if(options.manualMode){
+      Object.assign(f.options.host,{provider:'manual-inert',resourceId:'manual-inert-resource',adapterVersion:'manual-inert-v1'});
+      Object.assign(f.options.grant,{provider:'manual-inert',resourceId:'manual-inert-resource',adapterVersion:'manual-inert-v1'});
+      Object.assign(f.options.capability,{provider:'manual-inert',adapterVersion:'manual-inert-v1'});
+    }
+    const owned=createDcoProvider(()=>{
+      if(options.manualMode){inertBackend=createInertManualBackend(options.manualMode,options.staleBeforeRelease?()=>{authority.revokeRelease();controller.revoke();}:undefined);controller=new OfflineController({...f.options,trustedBackend:inertBackend});}
+      else controller=new OfflineController(f.options);
+      markStarted();return controller;
+    },{safeFailures:options.safeFailures===true});
     if(options.observeResult)root.on('tools/result',(exec,result)=>{
       if(exec.name!=='dco_delegate')return;
       resultObserved.push({content:structuredClone(result.content),receipts:authority.receipts(),
@@ -112,7 +123,7 @@ exports.createSyntheticLauncher=async function(script,scenario='success',options
       messages(index){ensure();return structuredClone(calls[index]?.messages??[]);},
       observedResults(){ensure();return structuredClone(resultObserved);},
       toolEvents(){ensure();return structuredClone(agent.session.snapshotEvents().filter(e=>e.type==='tool/result').map(e=>e.data));},
-      async dispose(settleMock=false){if(closed)return;closed=true;managed.dispose();authority.dispose();if(settleMock&&controller)controller.resolveMock();await handle.dispose();const snapshot=controller?.snapshot(),events=agent.session.snapshotEvents().filter(e=>e.type==='tool/result').map(e=>e.data);await root.loader.root.update([]);await root.loader.await();await root.fiber.dispose();return {managedCounts:managed.counts(),pending:managed.pending(),receipts:authority.receipts().length,snapshot,events};},
+      async dispose(settleMock=false){if(closed)return;closed=true;managed.dispose();authority.dispose();if(settleMock&&controller)controller.resolveMock();await handle.dispose();const snapshot=controller?.snapshot(),events=agent.session.snapshotEvents().filter(e=>e.type==='tool/result').map(e=>e.data);await root.loader.root.update([]);await root.loader.await();await root.fiber.dispose();if(inertBackend)await inertBackend.close();return {managedCounts:managed.counts(),pending:managed.pending(),receipts:authority.receipts().length,snapshot,events};},
     });
   } catch(error) {await root.fiber.dispose();throw error;}
 };

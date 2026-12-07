@@ -1,24 +1,32 @@
 import {createHash} from 'node:crypto';
+import {isOfficialManualBackend,officialBackendBinding,revalidateOfficialBackend} from '../providers/manual-backend.ts';
 
-// Synthetic-only host-side building block. This is not an OS sandbox, host
-// plugin restriction, network delivery guarantee, or real-provider authority.
+// Trusted host-side publication building block; real use additionally requires
+// a branded, revalidated official capability. This is not an OS sandbox, host
+// plugin restriction or network delivery guarantee.
 const sha256=text=>createHash('sha256').update(text,'utf8').digest('hex');
 
 export class SyntheticReleaseAuthority {
   #agent; #session; #task; #route; #cwd; #config; #readCwd; #readConfig; #now;
   #releaseExpires; #executionExpires; #releaseRevoked=false; #executionRevoked=false;
-  #generation=0; #pending=null; #receipts=[]; #disposed=false; #busy=false; #timer=null; #pendingTtlMs; #expectedBinding; #executionDirectoryVersion; #allowedTargets; #scopeDigest; #usedTokens=new Set();
-  constructor({agent,session,task,route,cwd,config,readCwd,readConfig,now,releaseExpires,executionExpires,classification,expectedBinding,allowedTargets,pendingTtlMs=30000}) {
+  #manualCheck=null; #generation=0; #pending=null; #receipts=[]; #disposed=false; #busy=false; #timer=null; #pendingTtlMs; #expectedBinding; #executionDirectoryVersion; #allowedTargets; #scopeDigest; #usedTokens=new Set();
+  constructor({agent,session,task,route,cwd,config,readCwd,readConfig,now,releaseExpires,executionExpires,classification,expectedBinding,allowedTargets,pendingTtlMs=30000,trustedBackend=null}) {
+    const manual=isOfficialManualBackend(trustedBackend),approved=manual?officialBackendBinding(trustedBackend):null;
     if(!agent||!session||agent.session!==session||typeof session.id!=='string'||!session.id||
       typeof task!=='string'||!task||typeof cwd!=='string'||!cwd||typeof config!=='string'||!config||
-      !route||route.provider!=='dco-scripted'||route.model!=='synthetic'||
+      !route||(!manual&&(route.provider!=='dco-scripted'||route.model!=='synthetic'))||
       typeof readCwd!=='function'||typeof readConfig!=='function'||typeof now!=='function'||
-      !Number.isFinite(releaseExpires)||!Number.isFinite(executionExpires)||classification!=='synthetic'||
+      !Number.isFinite(releaseExpires)||!Number.isFinite(executionExpires)||(!manual&&classification!=='synthetic')||
       !Number.isSafeInteger(pendingTtlMs)||pendingTtlMs<1||pendingTtlMs>30000||!expectedBinding||
-      expectedBinding.taskId!==task||expectedBinding.classification!=='synthetic'||!Array.isArray(allowedTargets)||
+      expectedBinding.taskId!==task||expectedBinding.classification!==classification||!Array.isArray(allowedTargets)||
       !allowedTargets.includes('session-history')||!allowedTargets.includes('result-observer')||
       allowedTargets.some(t=>!['session-history','result-observer','coordinator','compaction','test-observer'].includes(t))||
       new Set(allowedTargets).size!==allowedTargets.length)throw Error('invalid synthetic host authority');
+    if(manual&&(classification!=='public-safe'||expectedBinding.provider!=='official-claude-code'||expectedBinding.taskId!==approved.taskId||
+      expectedBinding.resourceId!==approved.resourceDigest||expectedBinding.grantId!==approved.grantId||sha256(session.id)!==approved.sessionDigest||
+      sha256(config)!==approved.dshConfigDigest||route.provider!==approved.coordinatorProvider||route.model!==approved.coordinatorModel||
+      releaseExpires>approved.expiresAt||executionExpires>approved.expiresAt||allowedTargets.includes('test-observer')))throw Error('invalid manual host authority');
+    if(manual)this.#manualCheck=()=>revalidateOfficialBackend(trustedBackend);
     this.#agent=agent;this.#session=session;this.#task=task;this.#route=Object.freeze({...route});
     this.#cwd=cwd;this.#config=config;this.#readCwd=readCwd;this.#readConfig=readConfig;this.#now=now;
     this.#releaseExpires=releaseExpires;this.#executionExpires=executionExpires;this.#pendingTtlMs=pendingTtlMs;
@@ -35,6 +43,7 @@ export class SyntheticReleaseAuthority {
   }
   #context(agent,session) {
     if(this.#disposed||agent!==this.#agent||session!==this.#session||agent.session!==session)throw Error('host identity denied');
+    if(this.#manualCheck)this.#manualCheck();
     const cwd=this.#readCwd(session),config=this.#readConfig(),now=this.#now();
     if(cwd!==this.#cwd||config!==this.#config||!Number.isFinite(now))throw Error('host context changed');
     return now;
@@ -124,6 +133,7 @@ export class SyntheticReleaseAuthority {
        !['coordinator','compaction'].includes(purpose)||version!==this.#executionDirectoryVersion||epoch!==this.#generation)throw Error('execution grant unavailable');
     return true;
   }
+  taskId() {return this.#task;}
   receipts() {return this.#receipts.map(x=>({...x}));}
   pending() {return this.#pending!==null;}
   dispose() {this.cancelPending();this.#usedTokens.clear();this.#executionRevoked=true;this.#releaseRevoked=true;this.#generation++;this.#disposed=true;}

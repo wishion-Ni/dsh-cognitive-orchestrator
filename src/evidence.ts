@@ -1,7 +1,7 @@
 
 import {digest,validateManifest,validateReview,validateHandoff} from './contracts.ts';
-export function manifest(text, revision, classification='synthetic') {
-  const m={artifactId:'artifact-'+digest(text).slice(0,16),revision,sha256:digest(text),classification,origin:'mock',verification:'sha256'};
+export function manifest(text, revision, classification='synthetic', origin='mock') {
+  const m={artifactId:'artifact-'+digest(text).slice(0,16),revision,sha256:digest(text),classification,origin,verification:'sha256'};
   validateManifest(m);return Object.freeze(m);
 }
 export function review(manifestValue, reviewValue, implementer, identity) {
