@@ -112,12 +112,13 @@ async function main(){
  if(command==='status'){stdout.write(JSON.stringify({realManualEnabled:REAL_MANUAL_ENABLED,realObservationEnabled:REAL_OBSERVATION_ENABLED,historicalBootstrap:'not_inspected',realResourceChecked:false})+'\n');return;}
  if(command==='template'){
   if(!['manual','observation'].includes(arg))throw Error('template mode denied');
-  const keys=['policyAdopted','resourceAuthorized','creditsDisabled','nativeRoute','configurationReviewed','noTools','retentionApproved',
+  const keys=['policyAdopted','resourceAuthorized','nativeRoute','configurationReviewed','noTools','retentionApproved',
    'noMaterialConflict','residualRiskAuthorized','allocationAuthorized','manualApproved','implementationReviewed','disclosureAuthorized'];
   const approval:any={version:1,mode:arg,resourceDigest:'',grantDigest:'',grantId:'',taskId:'',inputDigest:'',sessionDigest:'',dshConfigDigest:'',
    coordinatorProvider:'',coordinatorModel:'',executable:'',executableDigest:'',executableVersion:'2.1.334',model:'',configurationDigest:'',
    coverageDigest:'',argvDigest:'',allocationDigest:'',implementationDigest:'',dshExecutable:null,dshExecutableDigest:null,
-   dshExecutableVersion:null,dshAsarDigest:null,dshProfileDigest:null,issuedAt:null,expiresAt:null};
+   dshExecutableVersion:null,dshAsarDigest:null,dshProfileDigest:null,issuedAt:null,expiresAt:null,
+   economicEvidence:{kind:'',resourceDigest:'',route:'native_team_subscription',assertion:'',source:'',sourceDigest:'',confirmedAt:null,observedAt:null,scope:'ordinary_public_safe_p0',limitations:'',state:'unknown'}};
   for(const k of keys)approval[k]=false;approval.responseCompatibilityVerified=false;approval.responseEvidenceDigest=null;
   const kinds=[...keys,...(arg==='manual'?['responseCompatibilityVerified']:[])];
   const template:any={approval,configuration:{version:1,entries:[],externalSources:[]},attestations:kinds.map(kind=>({kind,summary:'',referenceDigest:'',scopeDigest:'',observedAt:null}))};

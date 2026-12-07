@@ -143,15 +143,11 @@ test('operator readiness rejects incomplete stale and unbound evidence',()=>{
   allocationDigest:'d'.repeat(64),configurationDigest:sha(JSON.stringify(config)),coverageDigest:'e'.repeat(64),
   implementationDigest:'7'.repeat(64),argvDigest:'1'.repeat(64),sessionDigest:'2'.repeat(64),dshConfigDigest:'3'.repeat(64),executableDigest:'4'.repeat(64),
   grantId:'grant',taskId:'task',coordinatorProvider:'route',coordinatorModel:'model',executable:'synthetic',executableVersion:'1',model:'model',
-  dshExecutable:null,dshExecutableDigest:null,dshExecutableVersion:null,dshAsarDigest:null,dshProfileDigest:null,issuedAt:now-1000,expiresAt:now+1000,responseCompatibilityVerified:false,responseEvidenceDigest:null};
- const kinds=['policyAdopted','resourceAuthorized','creditsDisabled','nativeRoute','configurationReviewed','noTools','retentionApproved',
+  dshExecutable:null,dshExecutableDigest:null,dshExecutableVersion:null,dshAsarDigest:null,dshProfileDigest:null,issuedAt:now-1000,expiresAt:now+1000,responseCompatibilityVerified:false,responseEvidenceDigest:null,economicEvidence:{kind:'owner_attested_quota_stop',resourceDigest:'a'.repeat(64),route:'native_team_subscription',assertion:'allowance_exhaustion_stops_without_extra_charge',source:'resource_user',sourceDigest:'9'.repeat(64),confirmedAt:now-7200000,observedAt:null,scope:'ordinary_public_safe_p0',limitations:'Synthetic evidence is not a billing guarantee.',state:'current'}};
+ const kinds=['policyAdopted','resourceAuthorized','nativeRoute','configurationReviewed','noTools','retentionApproved',
   'noMaterialConflict','residualRiskAuthorized','allocationAuthorized','manualApproved','implementationReviewed','disclosureAuthorized'];
  for(const k of kinds)a[k]=true;
- const scopeDigest=sha(JSON.stringify({mode:a.mode,resourceDigest:a.resourceDigest,grantDigest:a.grantDigest,grantId:a.grantId,taskId:a.taskId,
-  inputDigest:a.inputDigest,allocationDigest:a.allocationDigest,implementationDigest:a.implementationDigest,sessionDigest:a.sessionDigest,dshConfigDigest:a.dshConfigDigest,
-  coordinatorProvider:a.coordinatorProvider,coordinatorModel:a.coordinatorModel,executable:a.executable,executableDigest:a.executableDigest,executableVersion:a.executableVersion,
-  model:a.model,dshExecutable:a.dshExecutable,dshExecutableDigest:a.dshExecutableDigest,dshExecutableVersion:a.dshExecutableVersion,dshAsarDigest:a.dshAsarDigest,dshProfileDigest:a.dshProfileDigest,argvDigest:a.argvDigest,configurationDigest:a.configurationDigest,coverageDigest:a.coverageDigest,
-  responseEvidenceDigest:a.responseEvidenceDigest,issuedAt:a.issuedAt,expiresAt:a.expiresAt}));
+ const scopeDigest=operatorScopeDigest(a);
  const attestations=kinds.map(kind=>({kind,summary:'Synthetic reviewed evidence description.',referenceDigest:'f'.repeat(64),scopeDigest,observedAt:now-2000}));
  const bundle={approval:a,configuration:config,attestations};
  assert.equal(validateOperatorBundle(bundle,now).verifiedExternally,false);
@@ -219,8 +215,9 @@ test('manual readiness binds the prepared grant, session and exact task input',(
   implementationDigest:'7'.repeat(64),argvDigest:'1'.repeat(64),sessionDigest:sha(id),dshConfigDigest:sha(JSON.stringify(expectedDshContext)),executableDigest:'4'.repeat(64),
   coordinatorProvider:'dco-scripted',coordinatorModel:'synthetic',executable:'synthetic',executableVersion:'2.1.334',model:'synthetic',
   dshExecutable:'synthetic-dsh',dshExecutableDigest:'5'.repeat(64),dshExecutableVersion:'0.2.2-rc.5',dshAsarDigest:'8'.repeat(64),dshProfileDigest:'6'.repeat(64),
-  responseEvidenceDigest:'8'.repeat(64),issuedAt:now-1000,expiresAt:now+1000};
- const kinds=['policyAdopted','resourceAuthorized','creditsDisabled','nativeRoute','configurationReviewed','noTools','retentionApproved',
+  responseEvidenceDigest:'8'.repeat(64),issuedAt:now-1000,expiresAt:now+1000,
+  economicEvidence:{kind:'owner_attested_quota_stop',resourceDigest:o.host.resourceId,route:'native_team_subscription',assertion:'allowance_exhaustion_stops_without_extra_charge',source:'resource_user',sourceDigest:'9'.repeat(64),confirmedAt:now-7200000,observedAt:null,scope:'ordinary_public_safe_p0',limitations:'Synthetic evidence is not a billing guarantee.',state:'current'}};
+ const kinds=['policyAdopted','resourceAuthorized','nativeRoute','configurationReviewed','noTools','retentionApproved',
   'noMaterialConflict','residualRiskAuthorized','allocationAuthorized','manualApproved','implementationReviewed','disclosureAuthorized','responseCompatibilityVerified'];
  for(const k of kinds)a[k]=true;
  const scopeDigest=operatorScopeDigest(a),attestations=kinds.map(kind=>({kind,summary:'Synthetic reviewed evidence description.',referenceDigest:'f'.repeat(64),scopeDigest,observedAt:now-2000}));

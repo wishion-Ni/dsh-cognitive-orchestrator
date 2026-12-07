@@ -52,9 +52,9 @@ export function loadFixedManualHost(mode:'manual'|'observation'='manual'){
  if(before.size!==after.size||before.mtimeMs!==after.mtimeMs||before.ctimeMs!==after.ctimeMs)throw Error('manual host denied');
  const a=JSON.parse(raw);
  if(JSON.stringify(a)!==raw||!keys(a,['version','mode','resourceDigest','grantDigest','grantId','taskId','inputDigest','sessionDigest','dshConfigDigest','coordinatorProvider','coordinatorModel','executable','executableDigest','executableVersion','model',
-  'configurationDigest','coverageDigest','argvDigest','allocationDigest','implementationDigest','dshExecutable','dshExecutableDigest','dshExecutableVersion','dshAsarDigest','dshProfileDigest','issuedAt','expiresAt','policyAdopted','resourceAuthorized','creditsDisabled','nativeRoute','configurationReviewed','noTools','retentionApproved',
+  'configurationDigest','coverageDigest','argvDigest','allocationDigest','implementationDigest','dshExecutable','dshExecutableDigest','dshExecutableVersion','dshAsarDigest','dshProfileDigest','issuedAt','expiresAt','economicEvidence','policyAdopted','resourceAuthorized','nativeRoute','configurationReviewed','noTools','retentionApproved',
   'noMaterialConflict','residualRiskAuthorized','allocationAuthorized','manualApproved','implementationReviewed','disclosureAuthorized','responseCompatibilityVerified','responseEvidenceDigest']))throw Error('manual host denied');
- const flags=['policyAdopted','resourceAuthorized','creditsDisabled','nativeRoute','configurationReviewed','noTools','retentionApproved',
+ const flags=['policyAdopted','resourceAuthorized','nativeRoute','configurationReviewed','noTools','retentionApproved',
   'noMaterialConflict','residualRiskAuthorized','allocationAuthorized','manualApproved','implementationReviewed','disclosureAuthorized'];
  if(a.version!==1||a.mode!==mode||(mode==='manual'?(a.responseCompatibilityVerified!==true||!digest(a.responseEvidenceDigest)):(a.responseCompatibilityVerified!==false||a.responseEvidenceDigest!==null))||flags.some(k=>a[k]!==true)||!digest(a.resourceDigest)||!digest(a.grantDigest)||!digest(a.inputDigest)||
   (mode==='manual'&&(!isAbsolute(a.dshExecutable)||!digest(a.dshExecutableDigest)||a.dshExecutableVersion!=='0.2.2-rc.5'||!digest(a.dshAsarDigest)||!digest(a.dshProfileDigest)))||

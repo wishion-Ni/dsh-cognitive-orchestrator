@@ -4,7 +4,21 @@ import {canonical,digest,validateGrant,validateCapability,validateBudget,validat
 const sha=(v:string)=>createHash('sha256').update(v,'utf8').digest('hex');
 const exact=(v:any,keys:string[])=>!!v&&typeof v==='object'&&!Array.isArray(v)&&Object.keys(v).sort().join(',')===[...keys].sort().join(',');
 const hex=(v:unknown)=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v);
-const kinds=['policyAdopted','resourceAuthorized','creditsDisabled','nativeRoute','configurationReviewed','noTools','retentionApproved',
+// Economic evidence is operator-attested, not independently authenticated.
+// A known change or revocation must be reflected before issuance/revalidation.
+function validateEconomicEvidence(e:any,a:any,now:number){
+ if(!exact(e,['kind','resourceDigest','route','assertion','source','sourceDigest','confirmedAt','observedAt','scope','limitations','state'])||
+  !['official_control_verified','owner_attested_quota_stop'].includes(e.kind)||e.resourceDigest!==a.resourceDigest||
+  e.route!=='native_team_subscription'||e.scope!=='ordinary_public_safe_p0'||e.state!=='current'||!hex(e.sourceDigest)||
+  typeof e.limitations!=='string'||e.limitations.trim().length<16||e.limitations.length>1024||
+  !Number.isSafeInteger(e.confirmedAt)||e.confirmedAt<1||e.confirmedAt>a.issuedAt||e.confirmedAt>now||
+  (e.observedAt!==null&&(!Number.isSafeInteger(e.observedAt)||e.observedAt<1||e.observedAt>e.confirmedAt)))throw Error('preparation denied');
+ if(e.kind==='official_control_verified'){
+  if(e.source!=='official_control_evidence'||e.assertion!=='official_credits_disabled'||e.observedAt===null||
+   now-e.observedAt>3600000||a.expiresAt>e.observedAt+3600000)throw Error('preparation denied');
+ }else if(e.source!=='resource_user'||e.assertion!=='allowance_exhaustion_stops_without_extra_charge')throw Error('preparation denied');
+}
+const kinds=['policyAdopted','resourceAuthorized','nativeRoute','configurationReviewed','noTools','retentionApproved',
  'noMaterialConflict','residualRiskAuthorized','allocationAuthorized','manualApproved','implementationReviewed','disclosureAuthorized'];
 // Structural validation cannot independently authenticate an operator's
 // evidence or convert its descriptions into organizational authority.
@@ -15,7 +29,7 @@ export function validateOperatorBundle(bundle:any,now=Date.now()){
  const approvalKeys=['version','mode','resourceDigest','grantDigest','grantId','taskId','inputDigest','sessionDigest','dshConfigDigest',
   'coordinatorProvider','coordinatorModel','executable','executableDigest','executableVersion','model','configurationDigest','coverageDigest',
   'argvDigest','allocationDigest','implementationDigest','dshExecutable','dshExecutableDigest','dshExecutableVersion','dshAsarDigest',
-  'dshProfileDigest','issuedAt','expiresAt',...kinds,'responseCompatibilityVerified','responseEvidenceDigest'];
+  'dshProfileDigest','issuedAt','expiresAt','economicEvidence',...kinds,'responseCompatibilityVerified','responseEvidenceDigest'];
  const bundleKeys=['approval','configuration','attestations',...(a.mode==='manual'?['controllerOptions','plannedRequest','dshSessionId','expectedDshContext']:[])];
  if(!exact(bundle,bundleKeys)||!exact(a,approvalKeys)||a.version!==1||!exact(bundle.configuration,['version','entries','externalSources']))throw Error('preparation denied');
  if(!['manual','observation'].includes(a.mode)||!hex(a.resourceDigest)||!hex(a.grantDigest)||
@@ -27,6 +41,7 @@ export function validateOperatorBundle(bundle:any,now=Date.now()){
   !Number.isSafeInteger(a.issuedAt)||!Number.isSafeInteger(a.expiresAt)||
   a.issuedAt>now||now>=a.expiresAt||a.expiresAt-a.issuedAt>3600000||
   sha(JSON.stringify(bundle.configuration))!==a.configurationDigest)throw Error('preparation denied');
+ validateEconomicEvidence(a.economicEvidence,a,now);
  if(a.mode==='manual'){
   const o=bundle.controllerOptions,req=structuredClone(bundle.plannedRequest);
   if(!exact(o,['host','grant','capability','budget','inputs'])||!o.host||!o.grant||!o.capability||!o.budget||!o.inputs||
@@ -72,7 +87,7 @@ export function operatorScopeDigest(a:any){return sha(JSON.stringify({mode:a.mod
   inputDigest:a.inputDigest,allocationDigest:a.allocationDigest,implementationDigest:a.implementationDigest,sessionDigest:a.sessionDigest,dshConfigDigest:a.dshConfigDigest,
   coordinatorProvider:a.coordinatorProvider,coordinatorModel:a.coordinatorModel,executable:a.executable,executableDigest:a.executableDigest,executableVersion:a.executableVersion,
   model:a.model,dshExecutable:a.dshExecutable,dshExecutableDigest:a.dshExecutableDigest,dshExecutableVersion:a.dshExecutableVersion,dshAsarDigest:a.dshAsarDigest,dshProfileDigest:a.dshProfileDigest,argvDigest:a.argvDigest,configurationDigest:a.configurationDigest,coverageDigest:a.coverageDigest,
-  responseEvidenceDigest:a.responseEvidenceDigest,issuedAt:a.issuedAt,expiresAt:a.expiresAt}));}
+  responseEvidenceDigest:a.responseEvidenceDigest,economicEvidence:a.economicEvidence,issuedAt:a.issuedAt,expiresAt:a.expiresAt}));}
 
 export function manualInputDigest(o:any,request:any){
  const req=structuredClone(request);validateRequest(req);
