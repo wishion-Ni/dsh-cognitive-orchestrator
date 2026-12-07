@@ -30,7 +30,7 @@ export async function evaluateChallenges(){
 }
 // Expected labels are compared after assessment, never passed to a rubric.
 export function challengeMetrics(rows:any[]){
-  let tp=0,fp=0,tn=0,fn=0,cleanUnclassified=0;
+  let tp=0,fp=0,tn=0,fn=0,cleanUnclassified=0,nonbinaryControls=0,nonbinaryFalseVerified=0;
   const disagreements=[];
   for(const r of rows){
     const key=r.caseId+'.'+r.variantId,e=expected[key];
@@ -38,12 +38,14 @@ export function challengeMetrics(rows:any[]){
     if(e!==r.verdict)disagreements.push({caseId:r.caseId,variantId:r.variantId,expected:e,actual:r.verdict});
     const expectedDefect=['verified_defective','binding_rejected'].includes(e);
     const actualDefect=['verified_defective','binding_rejected'].includes(r.verdict);
+    if(['partial','unverifiable','not_applicable'].includes(e)){nonbinaryControls++;if(r.verdict==='verified_correct')nonbinaryFalseVerified++;}
     if(e==='verified_correct'){if(actualDefect)fp++;else if(r.verdict==='verified_correct')tn++;else cleanUnclassified++;}
     if(expectedDefect){if(actualDefect)tp++;else fn++;}
   }
   const ratio=(a:number,b:number)=>b?a/b:null;
   return {tp,fp,tn,fn,defectRecall:ratio(tp,tp+fn),precision:ratio(tp,tp+fp),falsePositiveRate:ratio(fp,fp+tn),
-    defectDenominator:tp+fn,cleanDenominator:fp+tn,cleanUnclassified,unverifiable:rows.filter(x=>x.verdict==='unverifiable').length,
+    defectDenominator:tp+fn,cleanDenominator:fp+tn,binaryControls:tp+fn+fp+tn+cleanUnclassified,
+    nonbinaryControls,nonbinaryFalseVerified,cleanUnclassified,unverifiable:rows.filter(x=>x.verdict==='unverifiable').length,
     notApplicable:rows.filter(x=>x.verdict==='not_applicable').length,partial:rows.filter(x=>x.verdict==='partial').length,
     total:rows.length,disagreements};
 }

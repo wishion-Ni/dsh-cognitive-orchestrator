@@ -5,5 +5,5 @@ const timing={unit:'milliseconds',source:'local-observed',rows:rows.map(r=>({id:
   arms:Object.fromEntries(Object.entries(summary).map(([arm,s]:any)=>[arm,s.localMs]))};
 const deterministicRows=rows.map(({localMs,...r})=>r);
 const deterministicSummary=Object.fromEntries(Object.entries(summary).map(([arm,s]:any)=>{const {localMs,...rest}=s;return [arm,rest];}));
-console.log(JSON.stringify({schemaVersion:'dco012-evaluation-v1',referenceProvenance:'author-created-not-independent',
+console.log(JSON.stringify({schemaVersion:'dco012-evaluation-v2',referenceProvenance:'author-created-not-independent',
   deterministic:{summary:deterministicSummary,rows:deterministicRows,challengeRows,challengeMetrics:challengeMetrics(challengeRows)},timing},null,2));

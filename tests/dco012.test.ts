@@ -6,7 +6,7 @@ import {expected} from '../fixtures/dco012-expectations.ts';
 import {evaluateChallenges,challengeMetrics} from '../fixtures/dco012-challenge-evaluate.ts';
 import {scenarios} from '../fixtures/dco010-scenarios.ts';
 import {executeScenario} from '../fixtures/dco010-runner.ts';
-import {evaluate,summarize,metricCoverage} from '../fixtures/dco010-evaluate.ts';
+import {evaluate,evaluateScenario,assessFinalAnswer,summarize,metricCoverage} from '../fixtures/dco010-evaluate.ts';
 
 test('frozen challenge set produces the declared labels without passing them to the checker',async()=>{
   assert.equal(challenges.length,11);
@@ -65,4 +65,44 @@ test('matched runs reproduce all deterministic fields, preserving unknowns and l
   assert.equal(s.B3.resourceCoverage.schemaBytes.coverage,'unknown');
   assert.equal(s.B3.schemaBytes,null);assert.equal(s.B1.controllers,0);assert.equal(s.B1.receipts,0);
   assert.deepEqual(await evaluateChallenges(),await evaluateChallenges());
+});
+
+
+test('final matched scoring uses the same rubrics for direct and integrated answers',async()=>{
+  const math=scenarios.find(x=>x.id==='useful-math'),choice=scenarios.find(x=>x.id==='useful-code');
+  const direct=async(s:any,value:string)=>evaluateScenario({...s,direct:value},'B0');
+  const integrated=async(s:any,value:string)=>evaluateScenario({...s,expert:value},'B3');
+  for(const value of ['3','3/1']){
+    const a=await direct(math,value),b=await integrated(math,value);
+    assert.equal(a.answerStatus,'verified_correct');assert.equal(b.answerStatus,'verified_correct');
+    assert.equal(b.resumed,true);
+  }
+  for(const value of ['no','NO']){
+    const a=await direct(choice,value),b=await integrated(choice,value);
+    assert.equal(a.answerStatus,'verified_correct');assert.equal(b.answerStatus,'verified_correct');
+    assert.equal(b.resumed,true);
+  }
+  assert.equal((await direct(math,'-3')).answerStatus,'verified_defective');
+  assert.equal((await direct(math,'3.0')).answerStatus,'unverifiable');
+  assert.equal(assessFinalAnswer({status:'direct',answer:'3'},undefined,{id:'n',type:'rational',answer:'3'}).verdict,'unverifiable');
+  assert.equal(assessFinalAnswer({status:'direct',answer:'3'},'3',null).verdict,'unverifiable');
+  assert.equal((await direct(math,'unknown')).answerStatus,'unanswered');
+  const equivalent=await integrated(math,'3/1');
+  assert.equal(equivalent.historicalExactAnswerStatus,'incorrect');
+  assert.equal(equivalent.answerStatus,'verified_correct');
+  const usage=await evaluateScenario(scenarios.find(x=>x.id==='unknown-usage'),'B3');
+  assert.equal(usage.status,'completed');assert.equal(usage.answerStatus,'not_applicable');
+  assert.equal(usage.historicalExactAnswerStatus,'unanswered');assert.equal(usage.resumed,false);
+  assert.equal(usage.usageCoverage,'unknown');assert.equal(usage.reservations,1);assert.equal(usage.retries,0);
+  const partial=await evaluateScenario(scenarios.find(x=>x.id==='partial-expert'),'B3');
+  assert.equal(partial.answerStatus,'partial');assert.equal(partial.resumed,false);
+});
+test('challenge metrics expose nonbinary false-verification and preserve disagreements',async()=>{
+  const rows=await evaluateChallenges(),metrics=challengeMetrics(rows);
+  assert.equal(metrics.binaryControls,19);assert.equal(metrics.nonbinaryControls,8);
+  assert.equal(metrics.nonbinaryFalseVerified,0);
+  const altered=rows.map(x=>x.caseId==='unsupported'?{...x,verdict:'verified_correct'}:x);
+  const bad=challengeMetrics(altered);
+  assert.equal(bad.nonbinaryFalseVerified,1);
+  assert.deepEqual(bad.disagreements,[{caseId:'unsupported',variantId:'unverifiable',expected:'unverifiable',actual:'verified_correct'}]);
 });

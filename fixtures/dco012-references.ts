@@ -3,6 +3,10 @@
 const choice=(id:string,answer:string)=>Object.freeze({id,type:'choice',options:['yes','no'],answer});
 const numeric=(id:string,answer:string)=>Object.freeze({id,type:'rational',answer});
 const refs=new Map<string,any>([
+ ['What is 2 + 3?',numeric('legacy-addition-v1','5')],
+ ['Does ice melt when warmed above its melting point?',choice('legacy-ice-v1','yes')],
+ ['Is a claim with no evidence established?',choice('legacy-evidence-v1','no')],
+ ['Compute 4 × 2.',numeric('legacy-product-v1','8')],
  ['Compute 9 - 4.',numeric('legacy-subtraction-v1','5')],
  ['Does an empty array have length zero?',choice('legacy-array-length-v1','yes')],
  ['Does returning before an increment count later calls?',choice('legacy-return-count-v1','no')],
