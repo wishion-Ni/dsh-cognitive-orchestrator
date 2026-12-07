@@ -16,12 +16,12 @@ for(const name of ['spawn','spawnSync','exec','execSync','execFile','execFileSyn
 // Reviewed R7 fixed-fixture-only allowance; all other children remain denied.
 if(state.r7SyntheticChild){
  const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
- const fixture=path.join(process.cwd(),'tests','fixtures','claude-synthetic.cjs');
+ const workspace=path.resolve(__dirname,'../..'),fixture=path.join(workspace,'tests','fixtures','claude-synthetic.cjs');
  const expected='9c0eee0d9097f72f1074301dc597b3f3f15281bbac82facaa085a0d32988355b';
  const modes=new Set(['normal','hang','exit-nonzero','invalid-utf8']);
  cp.spawn=(file,args,options)=>{
   if(file!==process.execPath||!Array.isArray(args)||args.length!==2||args[0]!==fixture||!modes.has(args[1])||
-   !options||options.shell!==false||options.cwd!==fs.realpathSync(process.cwd())||options.env?.ELECTRON_RUN_AS_NODE!=='1'||
+   !options||options.shell!==false||options.cwd!==fs.realpathSync(workspace)||options.env?.ELECTRON_RUN_AS_NODE!=='1'||
    Object.keys(options.env).some(k=>!['SystemRoot','WINDIR','ELECTRON_RUN_AS_NODE'].includes(k))||fs.lstatSync(fixture).isSymbolicLink()||
    crypto.createHash('sha256').update(fs.readFileSync(fixture,'utf8').replace(/\r\n/g,'\n')).digest('hex')!==expected)return deny();
   return originalSpawn(file,args,options);

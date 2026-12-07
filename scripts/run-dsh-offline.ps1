@@ -3,7 +3,7 @@ param(
   [Parameter(Mandatory=$true)][string]$DshExecutable,
   [string]$HostScript = 'tests/dsh-offline/host-probe.cjs',
   [switch]$R7SyntheticChild,
-  [ValidateSet('normal','hang','exit-nonzero','cancel','invalid-utf8','stale','denied')][string]$R7FixtureMode='normal'
+  [ValidateSet('normal','hang','exit-nonzero','cancel','invalid-utf8','stale','denied','recipient','inspect')][string]$R7FixtureMode='normal'
 )
 $ErrorActionPreference = 'Stop'
 $workspace = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
@@ -25,7 +25,7 @@ if ((Get-Item -LiteralPath $exe).VersionInfo.FileVersion -ne '0.2.2-rc.5') { thr
 $asar = Join-Path (Split-Path $exe -Parent) 'resources/app.asar/dsh'
 $guard = Join-Path $workspace 'tests/dsh-offline/network-guard.cjs'
 if (-not (Test-Path -LiteralPath $guard -PathType Leaf)) { throw 'Offline guard missing.' }
-if ($R7SyntheticChild -and $hostPath -ne [IO.Path]::GetFullPath((Join-Path $workspace 'tests/dsh-offline/mvp-r1-inert-host.cjs'))) { throw 'Synthetic child restricted to the fixed fixture.' }
+if ($R7SyntheticChild -and $hostPath -notin @([IO.Path]::GetFullPath((Join-Path $workspace 'tests/dsh-offline/mvp-r1-inert-host.cjs')),[IO.Path]::GetFullPath((Join-Path $workspace 'tests/dsh-offline/native-cli-host.cjs')))) { throw 'Synthetic child restricted to the fixed fixtures.' }
 $stateBase = [IO.Path]::GetFullPath((Join-Path $workspace '.dco006-test-state'))
 [IO.Directory]::CreateDirectory($stateBase) | Out-Null
 Assert-NoReparseAncestors $stateBase
@@ -51,7 +51,10 @@ try {
   $outTask=$process.StandardOutput.ReadToEndAsync(); $errTask=$process.StandardError.ReadToEndAsync()
   if(-not $process.WaitForExit(30000)){ $process.Kill(); $process.WaitForExit(); throw 'Offline host test timed out.' }
   $outTask.Result | Write-Output; $errTask.Result | Write-Output
-  if($process.ExitCode -ne 0){throw ('Offline host test failed with exit code '+$process.ExitCode)}
+  if($process.ExitCode -ne 0){
+    $expectedInspection=$R7SyntheticChild -and $R7FixtureMode -eq 'inspect' -and $hostPath -eq [IO.Path]::GetFullPath((Join-Path $workspace 'tests/dsh-offline/native-cli-host.cjs')) -and $process.ExitCode -eq 1 -and $outTask.Result.Contains('"inspectionOnly":true') -and $errTask.Result.Contains('DCO_PROFILE_INSPECTION_COMPLETE')
+    if(-not $expectedInspection){throw ('Offline host test failed with exit code '+$process.ExitCode)}
+  }
 } finally {
   Assert-NoReparseAncestors $state
   $actual=(Resolve-Path -LiteralPath $state).Path

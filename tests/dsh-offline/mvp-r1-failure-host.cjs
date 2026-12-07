@@ -11,7 +11,7 @@ const script=async function*(options,index){
   yield {type:'block-start',index:0,blockType:'tool-call'};yield {type:'tool-call-delta',index:0,id:block.id,name:block.name,argumentsDelta:args};
   yield {type:'block-end',index:0,block};yield {type:'finish',reason:{kind:'tool-calls'}};return;
  }
- const continued=JSON.stringify(options.messages).includes('unavailable');
+ const continued=JSON.stringify(options.messages).includes('known_failure');
  const text=continued?'continued direct after unavailable expert':'direct continuation';
  yield {type:'block-start',index:0,blockType:'text'};yield {type:'text-delta',index:0,text};
  yield {type:'block-end',index:0,block:{type:'text',text}};yield {type:'finish',reason:{kind:'stop'}};
@@ -22,8 +22,8 @@ async function run(){
   await h.send('public synthetic task');
   const s=h.stats();
   assert.equal(s.calls,2);assert.equal(s.mockCalls,1);assert.equal(h.receipts().length,0);
-  assert.ok(JSON.stringify(h.messages(1)).includes('unavailable'));
-  assert.equal(h.toolEvents().some(e=>JSON.stringify(e).includes('unavailable')),true);
+  assert.ok(JSON.stringify(h.messages(1)).includes('known_failure'));
+  assert.equal(h.toolEvents().some(e=>JSON.stringify(e).includes('known_failure')),true);
   console.log(JSON.stringify({case:'post-dispatch-failure',coordinatorRequests:s.calls,expertDispatches:s.mockCalls,
    receipts:h.receipts().length,continuedSameTask:true,guard:globalThis.__DCO_OFFLINE_GUARD__.blocked}));
  }finally{await h.dispose();}

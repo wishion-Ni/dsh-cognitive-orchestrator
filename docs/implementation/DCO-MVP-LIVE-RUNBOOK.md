@@ -1,25 +1,109 @@
-# DCO-MVP — gated future live procedure
+# DCO-MVP — operator workflow for separately authorized Manual use
 
-**Not authorized or operationally ready now.** `REAL_MANUAL_ENABLED=false`; frozen historical bootstrap remains disabled. No instruction here grants authority, initializes a record or launches a provider. ADR-0011 is proposed only.
+**Current state: disabled.** `REAL_MANUAL_ENABLED=false`; no instruction here adopts ADR-0011 or authorizes a real operation. The historical bootstrap and records remain untouched. Independent implementation review, owner adoption of the proposed policy, a separate reviewed change enabling the interlock, applicable resource authority and a distinct operator execution decision are prerequisites. The proposed policy does not establish present entitlement or economic controls.
 
-## Implemented boundary
+The existing DSH 0.2.2-rc.5 CLI loads `src/dsh/native-manual-plugin.ts` from a separate profile created by `src/consult/operator.ts`. The plugin binds one native Agent/Session and verifies the approved coordinator route, actual tools and permitted handling before managed DCO publication and subsequent coordinator calls. The Manual profile disables other forwarding tools and automatic retry. Off continues to use the existing DSH configuration and does not create a DCO controller. The native account integration remains DSH-owned; DCO does not request, extract or copy credentials.
 
-The trusted host composition is `createManualDshComponents` in `src/dsh/manual-host.ts`. It must be mounted as the existing `dco_delegate` plugin and bound to the exact DSH agent by `bindAgent`; it calls the branded official backend, the module-private native launcher and existing managed publication. Model text cannot select executable, environment, credentials, argv or approval. A trusted application startup that mounts this composition is not supplied in this revision; the guarded test host uses a separately branded inert backend. Consequently there is no operational command to enable or smoke-test the real DSH route yet.
+The examples use `$DcoNode` for an existing Node 24 executable and `$ObservationBundle` / `$ManualBundle` for operator-owned private UTF-8 files ending in `.dco-evidence.json`. Do not place those files, account details, private paths or responses in the repository. Commands marked future require the prerequisites above; none were run against actual private state in this implementation.
 
-The trusted host verifier selects the existing Windows known-folder private root, requires reviewed ACL and configuration metadata, an exact scoped `manual-approval.json`, and an existing `manual-execution.sqlite`. The compact private approval binds the resource and grant digests, task/input, session, DSH configuration, coordinator route, exact executable/version/digest, model, argv and evidence digests, validity interval and operator attestations; see the exact keys and checks in `src/consult/manual-host.ts`. In particular `responseCompatibilityVerified` must represent actual separately established evidence. The verifier checks metadata rather than claiming independent organizational authentication. No sample approval is a real grant.
+## A. Offline planning and evidence validation
 
-`ManualAttemptRecord(root,'create')` provisions the minimal record only in an already independently verified trusted root, after separate policy adoption and explicit authorization; existing state must never be replaced. The implementation permits only one retained attempt, including after restart, and has no release or recovery operation. It is not a historical ledger replacement. Do not run this initialization now.
+These commands do not launch a Provider or access the fixed private root. Use a private console and save the templates as UTF-8 without a BOM:
 
-## Required future sequence
+```powershell
+& $DcoNode --no-warnings src/consult/operator.ts status
+& $DcoNode --no-warnings src/consult/operator.ts template observation
+& $DcoNode --no-warnings src/consult/operator.ts template manual
+& $DcoNode --no-warnings src/consult/operator.ts plan-argv '<approved-model>'
+& $DcoNode --no-warnings src/consult/operator.ts profile-plan '<approved-dsh-provider>' '<approved-dsh-model>'
+& $DcoNode --no-warnings src/consult/operator.ts plan-bundle $ObservationBundle
+& $DcoNode --no-warnings src/consult/operator.ts scope $ObservationBundle
+& $DcoNode --no-warnings src/consult/operator.ts validate $ObservationBundle
+```
 
-1. Independent review of this revision, explicit owner adoption of ADR-0011 and separately authorized implementation/review of a trusted DSH startup and safe private evidence provisioning. These are engineering gaps, not proof of current resource authority.
-2. Establish current applicable organization/resource authority, native subscription route, official disabled credits and residual-risk responsibilities. Independently verify executable signature/version/digest, effective tool/MCP/hook configuration, data retention, permitted recipients and current material conflicts. Preserve all historical unknowns and retained allocations. Do not collect or proxy credentials.
-3. If actual official response compatibility is still unobserved, arrange a **separately reviewed, explicitly authorized, quarantined** first observation. This revision does not implement that observation workflow; do not set the attestation by assumption. Observe and review the actual supported framing before any DSH publication. Any such observation consumes its own authorization and is not an automatic retry.
-4. For a later separately approved DSH consultation, prepare exact task/input, resource, grant, session, route, configuration and candidate-disclosure bindings; provision a new one-shot record only under the adopted policy after preserving existing historical state. Produce a current approval and configuration inventory through an independently reviewed trusted operator workflow.
-5. Only after all above conditions and explicit live activation, a reviewed change may enable the code interlock and install the trusted host composition. Run exactly one operator-authorized public-safe pure-text manual consultation through the existing `dco_delegate`, and verify the bound authorized receipt and coordinator continuation. This revision does not supply an executable command for these steps.
-6. For disablement, set `REAL_MANUAL_ENABLED=false` in a reviewed change, restart the trusted host and revoke current grants; cancel any active process using the host cancellation path. Keep the prior one-shot record and all unknown states. Stop on absent, stale or contradictory evidence, timeout, error or ambiguous outcome. There is no automatic redispatch, credit activation, account rotation or API fallback.
+Templates are intentionally incomplete and all authorization flags start false. Fill each field only from applicable current evidence: the exact resource, authority and allocation, public-safe input, executable/version/digest, model, supported native subscription route, disabled-credits evidence, permitted recipients, retention and current material-conflict assessment. Each operator attestation needs a meaningful private summary, evidence-reference digest, the displayed exact scope digest and its actual observation time. No timestamp is refreshed merely by preparing a file. `validate` checks structure, freshness and bindings; it explicitly reports `verifiedExternally:false` and does not independently authenticate organizational evidence.
 
-Quota, authentication, temporary failure and billing semantics of actual responses have not been observed. Unrecognized results remain unknown and retain the allocation. Local close is not proof of remote quiescence or zero billing. Candidate integration is not independent acceptance.
+The configuration inventory in the bundle contains metadata only: entries identify reviewed settings/MCP files and applicable customization directories using `path, exists, size, mtimeMs, ctimeMs`; missing ancestors and documented inactive user/project directories use the additional fields accepted by `src/consult/config-evidence.ts`. Include the two separately sourced `windows-registry` and `server-managed` operator attestations and actual observation times. Do not read credential or authentication files to construct the inventory. The checker verifies listed metadata; the trusted operator remains responsible for complete effective-source coverage, managed hooks and no-tool controls.
+
+For an observation bundle, the DSH executable/profile fields and `responseEvidenceDigest` are null and `responseCompatibilityVerified` is false. Its session/configuration digests identify the private observation context rather than a DSH Session. `input-digest` prompts in the private console for the exact public-safe observation text and prints only its digest:
+
+```powershell
+& $DcoNode --no-warnings src/consult/operator.ts input-digest
+```
+
+For a non-authoritative sample of the exact context shape, the existing guarded fixture can be run against the installed DSH executable; it uses an inert backend and scripted coordinator, and intentionally exits its inspection before either model request. Replace the sample route with the independently verified intended route and treat all values as candidates until checked against the actual private profile:
+
+```powershell
+& .\scripts\run-dsh-offline.ps1 -DshExecutable $DshExecutable -HostScript 'tests/dsh-offline/native-cli-host.cjs' -R7SyntheticChild -R7FixtureMode inspect
+```
+
+For Manual, include the exact `controllerOptions`, `plannedRequest`, approved `dshSessionId` and candidate `expectedDshContext`. `plan-bundle` computes grant, input, session, profile, configuration, argument and implementation digests without granting authority. The exact request and approved input references must also be made available to the coordinator in the operator's public-safe task; a different model-proposed request is denied. Obtain the program and application-package SHA-256 from trusted local file metadata, without examining credentials. The CLI is pinned to 2.1.334 and the DSH version to 0.2.2-rc.5.
+
+## B. Future separately authorized isolated response observation
+
+After the separate activation decision and only with a complete current observation bundle:
+
+``powershell
+& $DcoNode --no-warnings src/consult/operator.ts prepare $ObservationBundle
+& $DcoNode --no-warnings src/consult/operator.ts check observation
+& $DcoNode --no-warnings src/consult/operator.ts observe
+```
+
+The private console requests the explicit phrase `OBSERVE PRIVATE RESPONSE` and the exact input. Ctrl+C requests cancellation. The capability is observation-only, uses the same fixed native process and durable one-shot intent, and returns bounded structural labels and a response digest to the private console. It never supplies candidate bytes to DSH or another model. A non-success, invalid or contradictory framing does not qualify as compatibility evidence. Local close, usage, billing, remote activity and effects remain distinct; unknowns and the allocation are retained. No automatic repetition occurs.
+
+## C. Future response review and Manual preparation
+
+Independently review the observed version-specific framing and data handling. Only after a successful observed framing and an explicit operator review may its private response digest be entered as the Manual bundle's `responseEvidenceDigest` and the corresponding attestation marked true. The runtime checks that the retained observation matches the same resource and pinned executable; a Boolean alone is insufficient.
+
+Archive the completed observation preparation without deleting its attempt or allocation, then prepare a distinct Manual authorization and allocation:
+
+``powershell
+& $DcoNode --no-warnings src/consult/operator.ts archive
+& $DcoNode --no-warnings src/consult/operator.ts plan-bundle $ManualBundle
+& $DcoNode --no-warnings src/consult/operator.ts scope $ManualBundle
+& $DcoNode --no-warnings src/consult/operator.ts validate $ManualBundle
+& $DcoNode --no-warnings src/consult/operator.ts prepare-profile $ManualBundle
+& $DcoNode --no-warnings src/consult/operator.ts prepare $ManualBundle
+& $DcoNode --no-warnings src/consult/operator.ts check manual
+& $DcoNode --no-warnings src/consult/operator.ts seed-session
+& $DcoNode --no-warnings src/consult/operator.ts inspect-profile
+```
+
+The profile is created only if absent, under the existing trusted private root; it never replaces the execution record or production DSH configuration. `seed-session` creates one empty exact Session using DSH native persistence, with no model call; duplicate identity is refused. The profile inspection aborts at native Agent creation before DCO binding or the intended coordinator request, and prints the observed `expectedDshContext` and its digest only to the private console. It is a configuration inspection, not a Claude consultation or release. Its actual service-level activity and native account behavior still require separate operator authorization and verification.
+
+If the observed context differs from the candidate, stop. Archive the unconsumed preparation, update the exact context, scope and independently supported attestations, then validate and prepare again; retain the already-created Session and do not seed it a second time. Never turn a provisional context into an attested observation. The later real startup independently recomputes and compares the bound context; unknown tools, recipient services, route or changed profile deny.
+
+## D. Future separately authorized DSH Manual consultation
+
+With the reviewed current Manual bundle, matching profile and already seeded exact Session:
+
+``powershell
+& $DcoNode --no-warnings src/consult/operator.ts check manual
+& $DcoNode --no-warnings src/consult/operator.ts manual
+```
+
+The console requires `START MANUAL DSH` and an explicitly authorized public-safe coordinator task. Include the exact preapproved request and references in that task. The operator entry verifies the DSH executable and application package, profile files, implementation and Skill digests, current evidence and recipient envelope; it invokes the native DSH CLI without a shell. The existing `dco_delegate` stages exact candidate bytes and publishes once only under the bound authority. The coordinator may continue only through the checked route. This is independent of acceptance of any project result.
+
+The minimal record is append-only at the attempt level. Each attempt consumes a unique authorization and allocation, and retains unknown usage. Only one locally unresolved execution is allowed; an unresolved related result blocks its task. A distinct, currently authorized consultation may append after observed local closure and a current material-conflict assessment. Creating a new record, root or resource alias to evade prior exposure is forbidden. Unsupported older record formats are denied read-only; no migration is performed.
+
+## E. Disable, stop and recover
+
+Ctrl+C in the running private console requests cancellation and bounded local cleanup. It does not prove all descendants or remote work stopped. To prevent further launches, use:
+
+``powershell
+& $DcoNode --no-warnings src/consult/operator.ts disable
+```
+
+A disabled marker fences future host revalidation; an active operation must also be cancelled in its own console. Recovery is explicit, requires archiving the prior preparation, a distinct current bundle and allocation, no unresolved local closure or related conflict, and operator confirmation:
+
+``powershell
+& $DcoNode --no-warnings src/consult/operator.ts archive
+& $DcoNode --no-warnings src/consult/operator.ts recover $ManualBundle
+```
+
+Recovery does not launch, erase an attempt or release unknown usage. An incomplete local stop or ambiguous persistence remains blocked for separate review. Unknown actual Claude errors are reported as unknown; no quota polling, automatic retry, account rotation or paid fallback is implemented.
+
+Remaining external facts include applicable current organization/resource authority and economic controls, supported native login and model entitlement, actual effective managed/user/project settings and client retention, current material-conflict assessment, the observed response and independent compatibility review, and the owner’s explicit policy adoption and execution authorization. No actual response compatibility or billing result has been established offline.
 
 ## Public documentation checked
 

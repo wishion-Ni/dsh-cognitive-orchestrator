@@ -8,7 +8,7 @@ const issued=new WeakSet<object>();
 export const isInertManualBackend=(v:unknown)=>typeof v==='object'&&v!==null&&issued.has(v);
 
 // Only the existing guarded DSH fixture can construct this fixed inert backend.
-export function createInertManualBackend(mode:'normal'|'hang'|'exit-nonzero'|'cancel'|'invalid-utf8',onCandidate?:()=>void){
+export function createInertManualBackend(mode:'normal'|'hang'|'exit-nonzero'|'cancel'|'invalid-utf8',onCandidate?:()=>void,onStart?:()=>void){
  const guard=(globalThis as any).__DCO_OFFLINE_GUARD__,root=process.env.DSH_HOME;
  if(!guard?.r7SyntheticChild||!root||!process.versions.electron||!['normal','hang','exit-nonzero','cancel','invalid-utf8'].includes(mode))
   throw Error('inert managed backend denied');
@@ -22,21 +22,21 @@ export function createInertManualBackend(mode:'normal'|'hang'|'exit-nonzero'|'ca
    if(packet.provider!=='manual-inert'||packet.resourceId!=='manual-inert-resource'||
      packet.adapterVersion!=='manual-inert-v1'||typeof revalidate!=='function')throw Error('inert packet denied');
    const input=canonical({request:packet.request,inputContents:packet.inputContents});
-   const binding={taskDigest:digest(input),resourceDigest:digest(packet.resourceId),grantDigest:digest(packet.grantId),attemptId:packet.attemptId};
+   const binding={taskDigest:digest(input),resourceDigest:digest(packet.resourceId),grantDigest:digest(packet.grantId),authorizationDigest:digest(packet.grantId),allocationDigest:digest('allocation:'+packet.grantId),purpose:'inert',executableDigest:digest('fixed-inert-fixture'),attemptId:packet.attemptId};
    const controller=new AbortController();lastPacket=structuredClone(packet);
    try{revalidate();record.begin(binding);revalidate();}catch{unresolved=true;return {sent:true,result:Promise.resolve(null),dispose:()=>false};}
-   calls++;active=true;
+   calls++;active=true;onStart?.();
    const result=runInertManualProcess(input,mode==='cancel'?'hang':mode,controller.signal,mode==='hang'?200:5000).then(captured=>{
-    try{
-     if(captured.evidence.executionExit!=='successful'){record.observe(binding,null);unresolved=true;return null;}
+    let attempted=false;try{
+     if(captured.evidence.executionExit!=='successful'){attempted=true;record.observe(binding,null,captured.evidence.localClosure);unresolved=true;return null;}
      const bytes=captured.inspect();try{
       const parsed=parseOfficialManualResponse(bytes.stdout,65536);
-      record.observe(binding,digest(parsed.candidate));onCandidate?.();revalidate();
+      attempted=true;record.observe(binding,digest(parsed.candidate),captured.evidence.localClosure);onCandidate?.();revalidate();
       return {status:'completed',text:parsed.candidate,usage:{source:'unknown',unit:'tokens',
        observedAt:new Date().toISOString(),coverage:'unknown',inputTokens:null,outputTokens:null,reasoningTokens:null,estimatedCost:null,actualBilling:null},
        effects:'none',quiescence:'confirmed',remaining:[],retryable:false};
      }finally{bytes.stdout.fill(0);bytes.stderr.fill(0);}
-    }catch{unresolved=true;return null;}finally{captured.discard();}
+    }catch{if(!attempted){attempted=true;try{record.observe(binding,null,captured.evidence.localClosure);}catch{}}unresolved=true;return null;}finally{captured.discard();}
    }).catch(()=>{unresolved=true;return null;}).finally(()=>{active=false;});
    pending=result;return {sent:true,result,dispose(){controller.abort();return false;}};
   },

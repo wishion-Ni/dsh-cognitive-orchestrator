@@ -8,11 +8,15 @@ import {captureConsultProcess} from '../consult/capture.ts';
 import {cancelFirst} from '../consult/cancellation.ts';
 import {loadFixedManualHost} from '../consult/manual-host.ts';
 import {ManualAttemptRecord} from '../consult/manual-record.ts';
-import {parseOfficialManualResponse} from './manual-response.ts';
+import {parseOfficialManualResponse,inspectResponseFraming,supportsObservedFraming} from './manual-response.ts';
 
 // This is a code-level interlock, not a configuration switch. Changing it
 // requires separate reviewed implementation and explicit live authorization.
 export const REAL_MANUAL_ENABLED=false;
+export const MANUAL_PROCESS_DEADLINE_MS=60000;
+export const MANUAL_PROCESS_CLEANUP_MS=1000;
+// Includes bounded synchronous host revalidation before/after the 60s child.
+export const MANUAL_PUBLICATION_TTL_MS=300000;
 const fixture=fileURLToPath(new URL('../../tests/fixtures/claude-synthetic.cjs',import.meta.url));
 const fixtureHash='9c0eee0d9097f72f1074301dc597b3f3f15281bbac82facaa085a0d32988355b';
 const officialPlans=new WeakMap<object,any>();
@@ -40,21 +44,24 @@ async function launch(plan:Plan){
 
 // Trusted host issuance uses a fixed known-folder root and exact approved
 // manifest. It is disabled before any host path or evidence is inspected.
-export function issueOfficialManualCapability(){
+function issueOfficialCapability(mode:'manual'|'observation'){
  if(!REAL_MANUAL_ENABLED)throw Error('real manual consultation disabled');
- const initial=loadFixedManualHost(),approval=initial.record,capability=Object.freeze({});
+ const initial=loadFixedManualHost(mode),approval=initial.record,capability=Object.freeze({});
  const revalidate=()=>{
-  const current=loadFixedManualHost();
+  const current=loadFixedManualHost(mode);
   if(current.recordDigest!==initial.recordDigest||current.configurationDigest!==initial.configurationDigest||
     current.root.toLowerCase()!==initial.root.toLowerCase()||Date.now()>=approval.expiresAt)throw Error('manual authorization changed');
  };
- officialPlans.set(capability,{initial,approval,revalidate,used:false});
+ officialPlans.set(capability,{initial,approval,revalidate,used:false,mode});
  return capability;
 }
 
+export function issueOfficialManualCapability(){return issueOfficialCapability('manual');}
+export function issueOfficialObservationCapability(){return issueOfficialCapability('observation');}
+
 export function officialManualBinding(capability:object){
  if(!REAL_MANUAL_ENABLED)throw Error('real manual consultation disabled');
- const p=officialPlans.get(capability);if(!p||p.used)throw Error('official manual capability unavailable');
+ const p=officialPlans.get(capability);if(!p||p.used||p.mode!=='manual')throw Error('official manual capability unavailable');
  return Object.freeze({resourceDigest:p.approval.resourceDigest,grantDigest:p.approval.grantDigest,grantId:p.approval.grantId,
   taskId:p.approval.taskId,inputDigest:p.approval.inputDigest,expiresAt:p.approval.expiresAt,
   sessionDigest:p.approval.sessionDigest,dshConfigDigest:p.approval.dshConfigDigest,
@@ -66,15 +73,15 @@ export function revalidateOfficialManual(capability:object){
  p.revalidate();
 }
 // Module-private launch is reached only after durable intent and revalidation.
-export async function runOfficialManualProcess(capability:object,input:string,signal?:AbortSignal,attemptId?:string,revalidateCore?:()=>void){
+async function runOfficialExecution(mode:'manual'|'observation',capability:object,input:string,signal?:AbortSignal,attemptId?:string,revalidateCore?:()=>void){
  if(!REAL_MANUAL_ENABLED)throw Error('real manual consultation disabled');
  const p=officialPlans.get(capability);
- if(!p||p.used||typeof input!=='string'||!input.isWellFormed()||Buffer.byteLength(input)>8192||
+ if(!p||p.mode!==mode||p.used||typeof input!=='string'||!input.isWellFormed()||Buffer.byteLength(input)>8192||
   createHash('sha256').update(input,'utf8').digest('hex')!==p.approval.inputDigest)throw Error('official manual capability unavailable');
  if(typeof attemptId!=='string'||!/^[a-f0-9-]{36}$/.test(attemptId)||typeof revalidateCore!=='function')throw Error('manual attempt denied');
- p.used=true;let record:ManualAttemptRecord|undefined,captured:any,started=false,intentAttempted=false,cleanupFailed=false;
+ p.used=true;let record:ManualAttemptRecord|undefined,captured:any,started=false,intentAttempted=false,observationAttempted=false,cleanupFailed=false;
  let output:any=Object.freeze({status:'disabled',remote:'unknown',effects:'unknown',usage:'unknown',billing:'unknown'});
- const binding={taskDigest:p.approval.inputDigest,resourceDigest:p.approval.resourceDigest,grantDigest:p.approval.grantDigest,attemptId};
+ const binding={taskDigest:p.approval.inputDigest,resourceDigest:p.approval.resourceDigest,grantDigest:p.approval.grantDigest,authorizationDigest:p.initial.recordDigest,allocationDigest:p.approval.allocationDigest,purpose:mode,executableDigest:p.approval.executableDigest,attemptId};
  const inputBytes=Buffer.from(input,'utf8');
  const expiryAbort=new AbortController(),onAbort=()=>expiryAbort.abort();
  signal?.addEventListener('abort',onAbort,{once:true});if(signal?.aborted)onAbort();
@@ -87,22 +94,33 @@ export async function runOfficialManualProcess(capability:object,input:string,si
   p.revalidate();revalidateCore();
   started=true;
   captured=await launch({executable:p.approval.executable,argv:p.initial.argv,cwd:p.initial.cwd,env:p.initial.env,
-   input:inputBytes,stdoutLimit:65536,stderrLimit:16384,deadlineMs:60000,cleanupMs:1000,signal:expiryAbort.signal});
+   input:inputBytes,stdoutLimit:65536,stderrLimit:16384,deadlineMs:MANUAL_PROCESS_DEADLINE_MS,cleanupMs:MANUAL_PROCESS_CLEANUP_MS,signal:expiryAbort.signal});
   if(captured.evidence.executionExit!=='successful'){
-   record.observe(binding,null);captured.discard();
+   observationAttempted=true;record.observe(binding,null,captured.evidence.localClosure);captured.discard();
    output=Object.freeze({status:'unknown_in_flight',remote:'unknown',effects:'unknown',usage:'unknown',billing:'unknown'});
   }else{
    const bytes=captured.inspect();
    try{
-    const parsed=parseOfficialManualResponse(bytes.stdout,65536);
-    const resultDigest=createHash('sha256').update(parsed.candidate,'utf8').digest('hex');
-    record.observe(binding,resultDigest);p.revalidate();revalidateCore();
-    if(expiryAbort.signal.aborted||Date.now()>=p.approval.expiresAt)throw Error('manual observation denied');
-    output=Object.freeze({status:'completed',candidate:parsed.candidate,resultDigest,attemptId:binding.attemptId,
-     remote:'unknown',effects:'unknown',usage:'unknown',billing:'unknown',compatibility:'unverified'});
+    if(mode==='observation'){
+     const framing=inspectResponseFraming(bytes.stdout),resultDigest=createHash('sha256').update(bytes.stdout).digest('hex');
+     observationAttempted=true;record.observe(binding,resultDigest,captured.evidence.localClosure,supportsObservedFraming(framing)?'object':'invalid');p.revalidate();revalidateCore();
+     if(expiryAbort.signal.aborted||Date.now()>=p.approval.expiresAt)throw Error('private observation denied');
+     output=Object.freeze({status:'observed',framing,resultDigest,attemptId:binding.attemptId,
+      remote:'unknown',effects:'unknown',usage:'unknown',billing:'unknown'});
+    }else{
+     const parsed=parseOfficialManualResponse(bytes.stdout,65536);
+     const resultDigest=createHash('sha256').update(parsed.candidate,'utf8').digest('hex');
+     observationAttempted=true;record.observe(binding,resultDigest,captured.evidence.localClosure);p.revalidate();revalidateCore();
+     if(expiryAbort.signal.aborted||Date.now()>=p.approval.expiresAt)throw Error('manual observation denied');
+     output=Object.freeze({status:'completed',candidate:parsed.candidate,resultDigest,attemptId:binding.attemptId,
+      remote:'unknown',effects:'unknown',usage:'unknown',billing:'unknown',compatibility:'unverified'});
+    }
    }finally{bytes.stdout.fill(0);bytes.stderr.fill(0);}
   }
  }catch{
+  // Preserve an already observed close after malformed output, but never
+  // repeat a failed or ambiguous persistence transition.
+  if(record&&captured&&!observationAttempted){observationAttempted=true;try{record.observe(binding,null,captured.evidence.localClosure);}catch{}}
   output=Object.freeze({status:intentAttempted?'unknown_in_flight':'disabled',dispatch:started?'possibly_sent':'not_started_locally',
    remote:'unknown',effects:'unknown',usage:'unknown',billing:'unknown'});
  }finally{
@@ -112,6 +130,14 @@ export async function runOfficialManualProcess(capability:object,input:string,si
  }
  if(cleanupFailed)return Object.freeze({status:'unknown_in_flight',remote:'unknown',effects:'unknown',usage:'unknown',billing:'unknown'});
  return output;
+}
+export function runOfficialManualProcess(capability:object,input:string,signal?:AbortSignal,attemptId?:string,revalidateCore?:()=>void){
+ return runOfficialExecution('manual',capability,input,signal,attemptId,revalidateCore);
+}
+// Observation returns structural metadata only to a trusted private operator;
+// it does not produce a candidate or enter the DSH managed release path.
+export function runOfficialObservation(capability:object,input:string,signal?:AbortSignal,attemptId?:string){
+ return runOfficialExecution('observation',capability,input,signal,attemptId,()=>{});
 }
 // Fixed inert fixture uses the identical spawn/capture path. It cannot select
 // another executable, working directory, environment, argv or process script.

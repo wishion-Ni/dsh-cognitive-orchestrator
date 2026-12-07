@@ -5,6 +5,9 @@ const base=process.env.DCO_ASAR_ROOT+'/node_modules/@deepseek-ai/',mod=n=>requir
 const {Context}=mod('cordis'),{LlmAdapter,LlmError,createUserMessage,resolveRetryPolicy}=mod('dsh-llm');
 const {fixture}=require('../../fixtures/synthetic.ts'),{OfflineController}=require('../../src/run.ts');
 const {syntheticResult}=require('../../src/providers/mock.ts');
+const {createInertManualDshComponents}=require('../../src/dsh/manual-host.ts');
+const {attachNativeManual}=require('../../src/dsh/native-manual-plugin.ts');
+const {installRecipientGuard}=require('../../src/dsh/recipient-guard.ts');
 const {createInertManualBackend}=require('../../src/providers/manual-inert.ts');
 const {createDcoProvider}=require('../../src/dsh/provider.ts'),{createManagedDcoToolPlugin}=require('../../src/dsh/managed-tool.ts');
 const {SyntheticReleaseAuthority}=require('../../src/dsh/release.ts'),{createGuardedSyntheticAdapter}=require('../../src/dsh/synthetic-adapter.ts');
@@ -23,7 +26,7 @@ exports.createSyntheticLauncher=async function(script,scenario='success',options
   // Test-only closed choice: never accept a caller-supplied Skill path.
   const skillRoot=options.skillVersion==='accepted'?path.join(process.cwd(),'tests/fixtures/dco011-accepted'):path.join(process.cwd(),'skills');
   const compactionConfig=options.compaction?Object.freeze({auto:false,summarizationProvider:'dco-scripted',summarizationModel:'synthetic',maxTokens:512}):null;
-  const root=new Context(),f=fixture(scenario);let controller,authority,agent,handle,inertBackend,closed=false,config='fixed-synthetic-v1',now=10,markStarted,purpose='coordinator',busy=false;
+  const root=new Context(),f=fixture(scenario);let controller,authority,agent,handle,inertBackend,manualComponents,recipientGuard,closed=false,config='fixed-synthetic-v1',now=10,markStarted,purpose='coordinator',busy=false;
   const mockStarted=new Promise(resolve=>{markStarted=resolve;});
   const calls=[],retryObserved=[],resultObserved=[];let handoffs=0;
   try {
@@ -52,12 +55,13 @@ exports.createSyntheticLauncher=async function(script,scenario='success',options
     });
     const managed=createManagedDcoToolPlugin(owned.toolProvider,mod('dsh-tools').defineTool,a=>a===agent?authority:undefined);
     root.loader.builtins['safe-workdir']=mod('dsh-tool-working-directory');root.loader.builtins['safe-skill']=mod('dsh-tool-skill');
-    root.loader.builtins['dco-thin']=managed.apply;
+    const applyManaged=ctx=>{if(options.manualMode)recipientGuard=installRecipientGuard(ctx,()=>({agent,session:agent?.session,authority}));return managed.apply(ctx);};
+    applyManaged.inject=['tools','llm'];root.loader.builtins['dco-thin']=applyManaged;
     await root.plugin(mod('dsh-agent-preset-registry').default,{default:'dco-test'});root.loader.builtins['agent-preset']=mod('dsh-agent-preset').default;
     const boot=mod('dsh-app-boot'),profile=boot.resolveProfileDir('synthetic-'+crypto.randomUUID(),process.env.DSH_HOME);
     boot.initProfile(profile,[]);
     const patch=JSON.parse(fs.readFileSync(path.join(process.cwd(),'config/dco-offline-preset.yml'),'utf8'));
-    if(options.disableDco)patch[0].insert[0].config.plugins=patch[0].insert[0].config.plugins.filter(x=>x.name!=='cordis:dco-thin');
+    if(options.disableDco||options.manualMode)patch[0].insert[0].config.plugins=patch[0].insert[0].config.plugins.filter(x=>x.name!=='cordis:dco-thin');
     fs.writeFileSync(path.join(profile,'cordis.patch.yml'),JSON.stringify(patch));
     const loaded=boot.loadProfileDirectory('dco-offline',profile,path.join(process.env.DCO_ASAR_ROOT,'package.json'));
     assert.equal(loaded.layers.length,0);assert.equal(loaded.skippedBundles.length,0);
@@ -85,8 +89,13 @@ exports.createSyntheticLauncher=async function(script,scenario='success',options
     const reg=ctx=>ctx.llm.registerAdapter(['dco-scripted'],adapter);reg.inject=['llm'];await root.plugin(reg);
     assert.equal(root.llm.listProviders().length,1);
     if(compactionConfig)await root.plugin(mod('dsh-compaction-basic').default,compactionConfig);
+    if(options.manualMode){
+      inertBackend=createInertManualBackend(options.manualMode,options.staleBeforeRelease?()=>authority.revokeRelease():undefined,markStarted);
+      manualComponents=createInertManualDshComponents(f.options,mod('dsh-tools').defineTool,inertBackend);
+      attachNativeManual(root,{...manualComponents,bindAgent(...args){manualComponents.bindAgent(...args);authority=manualComponents.fixtureAuthority();}});
+    }
     handle=await root.agents.create({sessionId:'dco-synthetic-session',agentOptions:{provider:'dco-scripted',model:'synthetic'},meta:{cwd:process.cwd()},setup:async(ctx,a)=>{
-      await root.agentPresets.mount(ctx,'dco-test');agent=a;owned.bindParent(a);
+      await root.agentPresets.mount(ctx,'dco-test');agent=a;if(options.manualMode)return;owned.bindParent(a);
       const cwd=root.workingDirectory.get(a.session);
       const fileHash=p=>crypto.createHash('sha256').update(fs.readFileSync(p)).digest('hex');
       const readConfig=()=>JSON.stringify({marker:config,retryPolicy:retryPolicy??null,retryPlugin:!!options.retry,compactionConfig,resultObserver:!!options.observeResult,profileHash:fileHash(path.join(profile,'cordis.patch.yml')),
@@ -119,11 +128,11 @@ exports.createSyntheticLauncher=async function(script,scenario='success',options
       receipts(){ensure();return authority.receipts();},
       stats(){ensure();const snap=controller?.snapshot(),events=agent.session.snapshotEvents(),start=events.findLastIndex(e=>e.type==='turn/start'),end=events.findLastIndex(e=>e.type==='turn/end');
         const usage=(options.retry&&start>=0&&end>=start)?require(base+'dsh-token-meter/lib/types/client.js').deriveTurnTokenUsage(events.slice(start,end+1)):undefined;
-        return {calls:calls.length,handoffs,mockCalls:snap?.providerCalls??0,reservations:snap?.reservations??0,attempts:snap?.attempts??0,controllers:owned.metrics.controllers,pending:managed.pending(),managedCounts:managed.counts(),tools:calls[0]?.tools.map(x=>x.name).sort()??[],requestBytes:calls[0]?.requestBytes??null,schemaBytes:calls[0]?.schemaBytes??null,requestBytesByCall:calls.map(x=>x.requestBytes),schemaBytesByCall:calls.map(x=>x.schemaBytes),retryEvents:events.filter(e=>e.type==='llm/retry').length,retryObserved:[...retryObserved],turnUsage:usage??null};},
+        return {recipientChecks:manualComponents?.fixtureCounts().recipientChecks??recipientGuard?.checks()??0,calls:calls.length,handoffs,mockCalls:snap?.providerCalls??inertBackend?.invocations??0,reservations:snap?.reservations??0,attempts:snap?.attempts??0,controllers:owned.metrics.controllers,pending:managed.pending(),managedCounts:managed.counts(),tools:calls[0]?.tools.map(x=>x.name).sort()??[],requestBytes:calls[0]?.requestBytes??null,schemaBytes:calls[0]?.schemaBytes??null,requestBytesByCall:calls.map(x=>x.requestBytes),schemaBytesByCall:calls.map(x=>x.schemaBytes),retryEvents:events.filter(e=>e.type==='llm/retry').length,retryObserved:[...retryObserved],turnUsage:usage??null};},
       messages(index){ensure();return structuredClone(calls[index]?.messages??[]);},
       observedResults(){ensure();return structuredClone(resultObserved);},
       toolEvents(){ensure();return structuredClone(agent.session.snapshotEvents().filter(e=>e.type==='tool/result').map(e=>e.data));},
-      async dispose(settleMock=false){if(closed)return;closed=true;managed.dispose();authority.dispose();if(settleMock&&controller)controller.resolveMock();await handle.dispose();const snapshot=controller?.snapshot(),events=agent.session.snapshotEvents().filter(e=>e.type==='tool/result').map(e=>e.data);await root.loader.root.update([]);await root.loader.await();await root.fiber.dispose();if(inertBackend)await inertBackend.close();return {managedCounts:managed.counts(),pending:managed.pending(),receipts:authority.receipts().length,snapshot,events};},
+      async dispose(settleMock=false){if(closed)return;closed=true;managed.dispose();manualComponents?.dispose();authority.dispose();if(settleMock&&controller)controller.resolveMock();await handle.dispose();const snapshot=controller?.snapshot(),events=agent.session.snapshotEvents().filter(e=>e.type==='tool/result').map(e=>e.data);await root.loader.root.update([]);await root.loader.await();await root.fiber.dispose();if(inertBackend)await inertBackend.close();return {managedCounts:managed.counts(),pending:managed.pending(),receipts:authority.receipts().length,snapshot,events};},
     });
   } catch(error) {await root.fiber.dispose();throw error;}
 };

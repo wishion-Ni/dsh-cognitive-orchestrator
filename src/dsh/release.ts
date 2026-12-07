@@ -17,7 +17,7 @@ export class SyntheticReleaseAuthority {
       !route||(!manual&&(route.provider!=='dco-scripted'||route.model!=='synthetic'))||
       typeof readCwd!=='function'||typeof readConfig!=='function'||typeof now!=='function'||
       !Number.isFinite(releaseExpires)||!Number.isFinite(executionExpires)||(!manual&&classification!=='synthetic')||
-      !Number.isSafeInteger(pendingTtlMs)||pendingTtlMs<1||pendingTtlMs>30000||!expectedBinding||
+      !Number.isSafeInteger(pendingTtlMs)||pendingTtlMs<1||pendingTtlMs>(manual?300000:30000)||!expectedBinding||
       expectedBinding.taskId!==task||expectedBinding.classification!==classification||!Array.isArray(allowedTargets)||
       !allowedTargets.includes('session-history')||!allowedTargets.includes('result-observer')||
       allowedTargets.some(t=>!['session-history','result-observer','coordinator','compaction','test-observer'].includes(t))||
