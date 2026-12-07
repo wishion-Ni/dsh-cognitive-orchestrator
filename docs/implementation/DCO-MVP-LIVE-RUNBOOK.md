@@ -4,6 +4,10 @@
 
 The existing DSH 0.2.2-rc.5 CLI loads `src/dsh/native-manual-plugin.ts` from a separate profile created by `src/consult/operator.ts`. The plugin binds one native Agent/Session and verifies the approved coordinator route, actual tools and permitted handling before managed DCO publication and subsequent coordinator calls. The Manual profile disables other forwarding tools and automatic retry. Off continues to use the existing DSH configuration and does not create a DCO controller. The native account integration remains DSH-owned; DCO does not request, extract or copy credentials.
 
+The exact supported DSH 0.2.2-rc.5 native sign-in and non-inference account check for this isolated DSH_HOME have not been established offline. Before any Manual operation, the operator must identify and use an officially supported procedure for that exact profile under separate applicable authorization, and verify that the intended account route is effective; stop if that cannot be established. Do not assume an existing profile's login carries over or copy, extract, proxy or manipulate credentials. This instruction does not perform login or authorize a provider request.
+
+This exact-request, separately authorized per-attempt Manual mode is a bounded initial smoke-test configuration, not frictionless daily or Auto use. Unknown real error and quota framing remains unknown; no automatic retry or deliberate quota exhaustion is supported. A naturally encountered failure may be examined later only under a separately authorized private observation boundary.
+
 The examples use `$DcoNode` for an existing Node 24 executable and `$ObservationBundle` / `$ManualBundle` for operator-owned private UTF-8 files ending in `.dco-evidence.json`. Do not place those files, account details, private paths or responses in the repository. Commands marked future require the prerequisites above; none were run against actual private state in this implementation.
 
 ## A. Offline planning and evidence validation
@@ -43,7 +47,7 @@ For Manual, include the exact `controllerOptions`, `plannedRequest`, approved `d
 
 After the separate activation decision and only with a complete current observation bundle:
 
-``powershell
+```powershell
 & $DcoNode --no-warnings src/consult/operator.ts prepare $ObservationBundle
 & $DcoNode --no-warnings src/consult/operator.ts check observation
 & $DcoNode --no-warnings src/consult/operator.ts observe
@@ -57,7 +61,7 @@ Independently review the observed version-specific framing and data handling. On
 
 Archive the completed observation preparation without deleting its attempt or allocation, then prepare a distinct Manual authorization and allocation:
 
-``powershell
+```powershell
 & $DcoNode --no-warnings src/consult/operator.ts archive
 & $DcoNode --no-warnings src/consult/operator.ts plan-bundle $ManualBundle
 & $DcoNode --no-warnings src/consult/operator.ts scope $ManualBundle
@@ -77,7 +81,7 @@ If the observed context differs from the candidate, stop. Archive the unconsumed
 
 With the reviewed current Manual bundle, matching profile and already seeded exact Session:
 
-``powershell
+```powershell
 & $DcoNode --no-warnings src/consult/operator.ts check manual
 & $DcoNode --no-warnings src/consult/operator.ts manual
 ```
@@ -90,13 +94,13 @@ The minimal record is append-only at the attempt level. Each attempt consumes a 
 
 Ctrl+C in the running private console requests cancellation and bounded local cleanup. It does not prove all descendants or remote work stopped. To prevent further launches, use:
 
-``powershell
+```powershell
 & $DcoNode --no-warnings src/consult/operator.ts disable
 ```
 
 A disabled marker fences future host revalidation; an active operation must also be cancelled in its own console. Recovery is explicit, requires archiving the prior preparation, a distinct current bundle and allocation, no unresolved local closure or related conflict, and operator confirmation:
 
-``powershell
+```powershell
 & $DcoNode --no-warnings src/consult/operator.ts archive
 & $DcoNode --no-warnings src/consult/operator.ts recover $ManualBundle
 ```

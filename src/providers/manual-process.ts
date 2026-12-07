@@ -103,7 +103,7 @@ async function runOfficialExecution(mode:'manual'|'observation',capability:objec
    try{
     if(mode==='observation'){
      const framing=inspectResponseFraming(bytes.stdout),resultDigest=createHash('sha256').update(bytes.stdout).digest('hex');
-     observationAttempted=true;record.observe(binding,resultDigest,captured.evidence.localClosure,supportsObservedFraming(framing)?'object':'invalid');p.revalidate();revalidateCore();
+     observationAttempted=true;record.observe(binding,resultDigest,captured.evidence.localClosure,supportsObservedFraming(bytes.stdout)?'object':'invalid');p.revalidate();revalidateCore();
      if(expiryAbort.signal.aborted||Date.now()>=p.approval.expiresAt)throw Error('private observation denied');
      output=Object.freeze({status:'observed',framing,resultDigest,attemptId:binding.attemptId,
       remote:'unknown',effects:'unknown',usage:'unknown',billing:'unknown'});

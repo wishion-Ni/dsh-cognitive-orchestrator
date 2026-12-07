@@ -129,9 +129,9 @@ test('distinct authorizations append to one record while conflicts and replay re
 
 test('observation exposes framing only and never returns candidate bytes',()=>{
  const secret='INERT_PRIVATE_MARKER',bytes=Buffer.from(JSON.stringify({type:'result',subtype:'unknown',is_error:false,result:secret,unexpected:secret}));
- const framing=inspectResponseFraming(bytes);assert.equal(framing.json,'object');assert.equal(framing.typeValue,'result');assert.equal(framing.subtypeValue,'other');assert.equal(framing.errorValue,'false');assert.equal(framing.result,'string');assert.equal(supportsObservedFraming(framing),false);
- const valid=inspectResponseFraming(Buffer.from(JSON.stringify({type:'result',subtype:'success',is_error:false,result:secret})));
- assert.equal(supportsObservedFraming(valid),true);assert.ok(!JSON.stringify(valid).includes(secret));
+ const framing=inspectResponseFraming(bytes);assert.equal(framing.json,'object');assert.equal(framing.typeValue,'result');assert.equal(framing.subtypeValue,'other');assert.equal(framing.errorValue,'false');assert.equal(framing.result,'string');assert.equal(supportsObservedFraming(bytes),false);
+ const validBytes=Buffer.from(JSON.stringify({type:'result',subtype:'success',is_error:false,result:secret})),valid=inspectResponseFraming(validBytes);
+ assert.equal(supportsObservedFraming(validBytes),true);assert.ok(!JSON.stringify(valid).includes(secret));
  assert.ok(!JSON.stringify(framing).includes(secret));assert.equal(framing.candidate,undefined);
  assert.equal(inspectResponseFraming(Buffer.from('not-json')).json,'invalid_or_unsupported');
  assert.equal(inspectResponseFraming(Buffer.from('{"type":1,"type":2}')).json,'invalid_or_unsupported');
@@ -292,7 +292,7 @@ test('isolated Windows DSH profile is private and never overwritten',()=>{
 
 test('inert isolated capture exposes only framing and cannot use the DSH provider route',async()=>{
  const captured=await runInertManualProcess('inert private content');const bytes=captured.inspect();
- try{const frame=inspectResponseFraming(bytes.stdout);assert.ok(supportsObservedFraming(frame));
+ try{const frame=inspectResponseFraming(bytes.stdout);assert.ok(supportsObservedFraming(bytes.stdout));
   assert.ok(!JSON.stringify(frame).includes('inert private content'));assert.equal((frame as any).candidate,undefined);
   const provider=createDcoProvider(()=>{throw Error('must not instantiate');}).provider;
   await assert.rejects(provider.start({}),/direct provider dispatch denied/);

@@ -43,6 +43,8 @@ export function inspectResponseFraming(bytes:Buffer){
  }catch{return Object.freeze({json:'invalid_or_unsupported'});}
 }
 
-export function supportsObservedFraming(f:any){
- return !!f&&f.json==='object'&&f.typeValue==='result'&&f.subtypeValue==='success'&&f.errorValue==='false'&&f.result==='string';
+// Compatibility must follow the exact ordinary parser on the captured bytes.
+// The candidate returned by that parser remains local and is never exposed here.
+export function supportsObservedFraming(bytes:Buffer){
+ try{parseOfficialManualResponse(bytes,65536);return true;}catch{return false;}
 }
