@@ -6,7 +6,7 @@ import {randomUUID,createHash} from 'node:crypto';
 import {createInterface} from 'node:readline/promises';
 import {stdin,stdout} from 'node:process';
 import {scan} from '../providers/manual-response.ts';
-import {REAL_MANUAL_ENABLED,issueOfficialObservationCapability,runOfficialObservation} from '../providers/manual-process.ts';
+import {REAL_MANUAL_ENABLED,REAL_OBSERVATION_ENABLED,realModeEnabled,issueOfficialObservationCapability,runOfficialObservation} from '../providers/manual-process.ts';
 import {resolveWindowsHostFolders,verifyWindowsPrivateRoot} from './windows-private-root.ts';
 import {loadFixedManualHost} from './manual-host.ts';
 import {implementationDigest} from './code-integrity.ts';
@@ -40,7 +40,7 @@ async function confirm(prompt:string,expected:string){
  finally{rl.close();}
 }
 async function observation(){
- if(!REAL_MANUAL_ENABLED)throw Error('real manual consultation disabled');
+ if(!realModeEnabled('observation'))throw Error('real manual consultation disabled');
  if(!stdin.isTTY||!stdout.isTTY)throw Error('private console required');
  const cap=issueOfficialObservationCapability();
  const rl=createInterface({input:stdin,output:stdout}),abort=new AbortController();
@@ -109,7 +109,7 @@ async function manual(inspection=false){
 }
 async function main(){
  const [command,arg,second]=process.argv.slice(2);
- if(command==='status'){stdout.write(JSON.stringify({realManualEnabled:REAL_MANUAL_ENABLED,historicalBootstrap:'not_inspected',realResourceChecked:false})+'\n');return;}
+ if(command==='status'){stdout.write(JSON.stringify({realManualEnabled:REAL_MANUAL_ENABLED,realObservationEnabled:REAL_OBSERVATION_ENABLED,historicalBootstrap:'not_inspected',realResourceChecked:false})+'\n');return;}
  if(command==='template'){
   if(!['manual','observation'].includes(arg))throw Error('template mode denied');
   const keys=['policyAdopted','resourceAuthorized','creditsDisabled','nativeRoute','configurationReviewed','noTools','retentionApproved',
@@ -163,8 +163,7 @@ async function main(){
   stdout.write(JSON.stringify({profileDigest:profile.digest,implementationDigest:implementationDigest(),launchAuthorized:false})+'\n');return;
  }
  if(command==='check'){
-  if(!REAL_MANUAL_ENABLED)throw Error('real manual consultation disabled');
-  if(!['manual','observation'].includes(arg))throw Error('check mode denied');
+  if(!realModeEnabled(arg))throw Error('check mode denied');
   loadFixedManualHost(arg as 'manual'|'observation');
   stdout.write(JSON.stringify({status:'host_evidence_current',mode:arg,executionAuthorized:false})+'\n');return;
  }
@@ -179,8 +178,8 @@ async function main(){
   stdout.write('{"status":"profile_prepared","executionAuthorized":false}\n');return;
  }
  if(command==='prepare'){
-  if(!REAL_MANUAL_ENABLED)throw Error('real manual consultation disabled');
-  const bundle=readBundle(arg);await confirm('Confirm the applicable authority, economic controls, data scope and recipients. Type PREPARE PRIVATE EVIDENCE: ','PREPARE PRIVATE EVIDENCE');
+  const bundle=readBundle(arg);if(!realModeEnabled(bundle.approval.mode))throw Error('preparation mode denied');
+  await confirm('Confirm the applicable authority, economic controls, data scope and recipients. Type PREPARE PRIVATE EVIDENCE: ','PREPARE PRIVATE EVIDENCE');
   validateOperatorBundle(bundle);if(implementationDigest()!==bundle.approval.implementationDigest)throw Error('implementation changed');
   const root=fixedRoot();if(existsSync(join(root,'manual.disabled')))throw Error('manual host disabled');
   const files=['manual-evidence.json','manual-configuration.json','manual-approval.json'];
@@ -240,7 +239,7 @@ async function main(){
   stdout.write('{"status":"recovered","launchAuthorized":false,"priorAllocationsRetained":true}\n');return;
  }
  if(command==='disable'){
-  if(!REAL_MANUAL_ENABLED){stdout.write('{"status":"already_disabled"}\n');return;}
+  if(!REAL_MANUAL_ENABLED&&!REAL_OBSERVATION_ENABLED){stdout.write('{"status":"already_disabled"}\n');return;}
   await confirm('Type DISABLE MANUAL to prevent subsequent launches: ','DISABLE MANUAL');
   const root=fixedRoot(),marker=join(root,'manual.disabled');if(!existsSync(marker))writeNew(marker,'disabled');
   stdout.write('{"status":"disabled","activeCancellation":"use Ctrl+C in the running console"}\n');return;

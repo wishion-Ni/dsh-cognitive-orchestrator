@@ -9,7 +9,7 @@ import {digestStableFile} from './file-integrity.ts';
 import {implementationDigest} from './code-integrity.ts';
 import {ManualAttemptRecord} from './manual-record.ts';
 import {manualArgv} from './manual-manifest.ts';
-import {REAL_MANUAL_ENABLED} from '../providers/manual-process.ts';
+import {realModeEnabled} from '../providers/manual-process.ts';
 
 const sha=(v:string|Buffer)=>createHash('sha256').update(v).digest('hex');
 const digest=(v:any)=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v);
@@ -40,7 +40,7 @@ function keys(v:any,n:string[]){return v&&typeof v==='object'&&!Array.isArray(v)
 // Caller MUST enforce the real interlock before invoking this function.
 // Values are trusted-host attestations, not external organization authentication.
 export function loadFixedManualHost(mode:'manual'|'observation'='manual'){
- if(!REAL_MANUAL_ENABLED||process.platform!=='win32'||!['manual','observation'].includes(mode))throw Error('manual host denied');
+ if(!realModeEnabled(mode)||process.platform!=='win32')throw Error('manual host denied');
  const folders=resolveWindowsHostFolders(),root=join(folders.localAppData,'DCO','consult-private'),boundary=parse(root).root;
  verifyWindowsPrivateRoot(root,boundary,['manual-approval.json','manual-configuration.json','manual-evidence.json','manual-execution.sqlite']);
  if(existsSync(join(root,'manual.disabled')))throw Error('manual host disabled');

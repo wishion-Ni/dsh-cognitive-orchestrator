@@ -169,7 +169,7 @@ test('operator readiness rejects incomplete stale and unbound evidence',()=>{
 test('operator status and disabled commands do not inspect a private path',()=>{
  const env={SystemRoot:process.env.SystemRoot??'C:\\Windows',WINDIR:process.env.WINDIR??'C:\\Windows'};
  const status=spawnSync(process.execPath,['--no-warnings','src/consult/operator.ts','status'],{shell:false,encoding:'utf8',env,timeout:5000});
- assert.equal(status.status,0);assert.deepEqual(JSON.parse(status.stdout),{realManualEnabled:false,historicalBootstrap:'not_inspected',realResourceChecked:false});
+ assert.equal(status.status,0);assert.deepEqual(JSON.parse(status.stdout),{realManualEnabled:false,realObservationEnabled:true,historicalBootstrap:'not_inspected',realResourceChecked:false});
  for(const command of ['prepare','prepare-profile','seed-session','inspect-profile','observe','manual','archive','recover','check']){const r=spawnSync(process.execPath,['--no-warnings','src/consult/operator.ts',command,'not-an-evidence-file'],{shell:false,encoding:'utf8',env,timeout:5000});assert.notEqual(r.status,0);assert.equal(r.stdout,'');}
 });
 

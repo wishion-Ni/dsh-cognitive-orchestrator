@@ -1,6 +1,6 @@
 # DCO-MVP — operator workflow for separately authorized Manual use
 
-**Current state: disabled.** `REAL_MANUAL_ENABLED=false`; no instruction here adopts ADR-0011 or authorizes a real operation. The historical bootstrap and records remain untouched. Independent implementation review, owner adoption of the proposed policy, a separate reviewed change enabling the interlock, applicable resource authority and a distinct operator execution decision are prerequisites. The proposed policy does not establish present entitlement or economic controls.
+**Current state: observation-only candidate, not authorized for execution.** The owner adopted ADR-0011 at the reviewed source commit. `REAL_OBSERVATION_ENABLED=true` is a candidate requiring independent review and separate actual execution authorization; `REAL_MANUAL_ENABLED=false`, ordinary Manual and Auto remain disabled, and the historical bootstrap remains disabled. Adoption does not establish present entitlement, economic controls, allocation or permission to launch.
 
 The existing DSH 0.2.2-rc.5 CLI loads `src/dsh/native-manual-plugin.ts` from a separate profile created by `src/consult/operator.ts`. The plugin binds one native Agent/Session and verifies the approved coordinator route, actual tools and permitted handling before managed DCO publication and subsequent coordinator calls. The Manual profile disables other forwarding tools and automatic retry. Off continues to use the existing DSH configuration and does not create a DCO controller. The native account integration remains DSH-owned; DCO does not request, extract or copy credentials.
 
@@ -9,6 +9,14 @@ The exact supported DSH 0.2.2-rc.5 native sign-in and non-inference account chec
 This exact-request, separately authorized per-attempt Manual mode is a bounded initial smoke-test configuration, not frictionless daily or Auto use. Unknown real error and quota framing remains unknown; no automatic retry or deliberate quota exhaustion is supported. A naturally encountered failure may be examined later only under a separately authorized private observation boundary.
 
 The examples use `$DcoNode` for an existing Node 24 executable and `$ObservationBundle` / `$ManualBundle` for operator-owned private UTF-8 files ending in `.dco-evidence.json`. Do not place those files, account details, private paths or responses in the repository. Commands marked future require the prerequisites above; none were run against actual private state in this implementation.
+
+## Observation candidate: current evidence and minimum procedure
+
+The exact proposed public-safe input is `Calculate 17 × 19. Return only the integer result.` (mathematical answer 323). This is a framing observation, not a benchmark; the observation path does not disclose or publish the candidate answer. The native subscription route and exact model must be established from current evidence; prior account, entitlement, version, digest and credits observations are not current proof. The fixed host pins CLI 2.1.334 and its reviewed digest and will deny a mismatch, but that pin does not establish the installed identity today.
+
+Before any authorization, establish: (1) current Team/resource authority for this exact public input, automation and applicable residual risks; (2) supported native subscription route and exact entitled model, without extracting or copying credentials; (3) current official controls against unauthorized paid continuation; (4) exact executable signature, version and digest and complete effective configuration, including managed sources; (5) effective no-tool/MCP/hook controls; (6) approved data processing, storage and client retention; (7) current local material-conflict assessment and applicable residual-overlap authority; and (8) one distinct, bounded observation allocation and exact execution scope. Unknown, stale or conflicting required evidence denies. Do not reuse old observation times or make affirmative flags from assumptions.
+
+For offline planning only, use `template observation`, `input-digest`, `plan-argv <approved-model>`, and, after current evidence is gathered in an operator-owned draft, `plan-bundle`, `scope` and `validate`. The template is incomplete and not an approval. After the independently reviewed candidate and separate actual authorization, the minimal single-observation sequence is `prepare $ObservationBundle`, `check observation`, then `observe` in the private console; `prepare` may initialize the minimal execution record, so do not run it without separate authorization. The operator must enter the exact input and type the displayed confirmation. Do not repeat after an unknown outcome. Run `disable` and type `DISABLE MANUAL` to fence future launches; use Ctrl+C in the running console as well for active cancellation. Local cancellation does not prove remote termination.
 
 ## A. Offline planning and evidence validation
 
@@ -45,7 +53,7 @@ For Manual, include the exact `controllerOptions`, `plannedRequest`, approved `d
 
 ## B. Future separately authorized isolated response observation
 
-After the separate activation decision and only with a complete current observation bundle:
+After independent review, separate authorization for actual record initialization, allocation and this single execution, and a complete current observation bundle (none granted by this preparation task):
 
 ```powershell
 & $DcoNode --no-warnings src/consult/operator.ts prepare $ObservationBundle
@@ -98,7 +106,7 @@ Ctrl+C in the running private console requests cancellation and bounded local cl
 & $DcoNode --no-warnings src/consult/operator.ts disable
 ```
 
-A disabled marker fences future host revalidation; an active operation must also be cancelled in its own console. Recovery is explicit, requires archiving the prior preparation, a distinct current bundle and allocation, no unresolved local closure or related conflict, and operator confirmation:
+A disabled marker fences future host revalidation; an active operation must also be cancelled in its own console. The following recovery is unavailable while `REAL_MANUAL_ENABLED=false`. Any later recovery requires its own review and authority, archiving the prior preparation, a distinct current bundle and allocation, no unresolved local closure or related conflict, and operator confirmation:
 
 ```powershell
 & $DcoNode --no-warnings src/consult/operator.ts archive
@@ -107,7 +115,7 @@ A disabled marker fences future host revalidation; an active operation must also
 
 Recovery does not launch, erase an attempt or release unknown usage. An incomplete local stop or ambiguous persistence remains blocked for separate review. Unknown actual Claude errors are reported as unknown; no quota polling, automatic retry, account rotation or paid fallback is implemented.
 
-Remaining external facts include applicable current organization/resource authority and economic controls, supported native login and model entitlement, actual effective managed/user/project settings and client retention, current material-conflict assessment, the observed response and independent compatibility review, and the owner’s explicit policy adoption and execution authorization. No actual response compatibility or billing result has been established offline.
+Remaining external facts include applicable current organization/resource authority and economic controls, supported native login and model entitlement, actual effective managed/user/project settings and client retention, current material-conflict assessment, the observed response and independent compatibility review, and separate observation execution authorization. No actual response compatibility or billing result has been established offline.
 
 ## Public documentation checked
 

@@ -13,6 +13,9 @@ import {parseOfficialManualResponse,inspectResponseFraming,supportsObservedFrami
 // This is a code-level interlock, not a configuration switch. Changing it
 // requires separate reviewed implementation and explicit live authorization.
 export const REAL_MANUAL_ENABLED=false;
+// Review-required observation-only candidate; current evidence and explicit operator authorization remain mandatory.
+export const REAL_OBSERVATION_ENABLED=true;
+export function realModeEnabled(mode:unknown){return mode==='observation'?REAL_OBSERVATION_ENABLED:mode==='manual'?REAL_MANUAL_ENABLED:false;}
 export const MANUAL_PROCESS_DEADLINE_MS=60000;
 export const MANUAL_PROCESS_CLEANUP_MS=1000;
 // Includes bounded synchronous host revalidation before/after the 60s child.
@@ -43,9 +46,9 @@ async function launch(plan:Plan){
 }
 
 // Trusted host issuance uses a fixed known-folder root and exact approved
-// manifest. It is disabled before any host path or evidence is inspected.
+// manifest. Each disabled mode is rejected before host paths or evidence are inspected.
 function issueOfficialCapability(mode:'manual'|'observation'){
- if(!REAL_MANUAL_ENABLED)throw Error('real manual consultation disabled');
+ if(!realModeEnabled(mode))throw Error('real manual consultation disabled');
  const initial=loadFixedManualHost(mode),approval=initial.record,capability=Object.freeze({});
  const revalidate=()=>{
   const current=loadFixedManualHost(mode);
@@ -74,7 +77,7 @@ export function revalidateOfficialManual(capability:object){
 }
 // Module-private launch is reached only after durable intent and revalidation.
 async function runOfficialExecution(mode:'manual'|'observation',capability:object,input:string,signal?:AbortSignal,attemptId?:string,revalidateCore?:()=>void){
- if(!REAL_MANUAL_ENABLED)throw Error('real manual consultation disabled');
+ if(!realModeEnabled(mode))throw Error('real manual consultation disabled');
  const p=officialPlans.get(capability);
  if(!p||p.mode!==mode||p.used||typeof input!=='string'||!input.isWellFormed()||Buffer.byteLength(input)>8192||
   createHash('sha256').update(input,'utf8').digest('hex')!==p.approval.inputDigest)throw Error('official manual capability unavailable');
