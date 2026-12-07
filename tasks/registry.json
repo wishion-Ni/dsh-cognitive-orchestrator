@@ -306,6 +306,28 @@
         "reference": "https://github.com/wishion-Ni/dsh-cognitive-orchestrator/pull/9#pullrequestreview-6203597973",
         "date": "2026-12-05"
       }
+    },
+    {
+      "id": "DCO-012",
+      "phase": "Offline evaluation",
+      "title": "Independent Evaluation and Adversarial Benchmark Validation",
+      "status": "review_ready",
+      "depends_on": [
+        "DCO-010",
+        "DCO-011"
+      ],
+      "spec": "docs/implementation/DCO-012.md",
+      "acceptance": [
+        "Explicit finite content rubrics and existing identity fences reject unsupported or contradictory assessments",
+        "Separated author-created challenges test clean, defective, partial, unknown and identity mutations",
+        "Matched offline evaluation preserves lifecycle, unknown usage, coverage and deterministic reproducibility",
+        "Accepted core and guarded DSH direct-path regressions pass without real provider or production access",
+        "Sanitized evidence records limitations and requires pinned independent review"
+      ],
+      "evidence": [
+        "docs/evidence/DCO-012.md"
+      ],
+      "review": null
     }
   ]
 }
