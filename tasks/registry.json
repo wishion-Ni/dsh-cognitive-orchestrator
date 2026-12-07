@@ -311,7 +311,7 @@
       "id": "DCO-012",
       "phase": "Offline evaluation",
       "title": "Independent Evaluation and Adversarial Benchmark Validation",
-      "status": "review_ready",
+      "status": "accepted",
       "depends_on": [
         "DCO-010",
         "DCO-011"
@@ -327,7 +327,14 @@
       "evidence": [
         "docs/evidence/DCO-012.md"
       ],
-      "review": null
+      "review": {
+        "result": "pass",
+        "reviewer": "Independent ChatGPT review",
+        "reviewed_commit": "164253b157a08f2016e1be2bc491c8008a707c57",
+        "review_id": 6214922789,
+        "reference": "https://github.com/wishion-Ni/dsh-cognitive-orchestrator/pull/11#pullrequestreview-6214922789",
+        "date": "2026-12-07"
+      }
     }
   ]
 }
