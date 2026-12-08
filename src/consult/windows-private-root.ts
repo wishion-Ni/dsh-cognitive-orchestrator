@@ -85,7 +85,22 @@ export function verifyWindowsPrivateRoot(root:string,boundary:string,requiredFil
 // place. A non-sync and lifecycle decision remains separately necessary.
 function getWindowsHostFolders(){
   if(process.platform!=='win32')throw Error('private root denied');
-  const command="[Console]::WriteLine([Environment]::GetFolderPath([Environment+SpecialFolder]::UserProfile));[Console]::WriteLine([Environment]::GetFolderPath([Environment+SpecialFolder]::ApplicationData));[Console]::WriteLine([Environment]::GetFolderPath([Environment+SpecialFolder]::LocalApplicationData));[Console]::WriteLine([Environment]::GetFolderPath([Environment+SpecialFolder]::CommonApplicationData));[Console]::WriteLine([Environment]::GetFolderPath([Environment+SpecialFolder]::ProgramFiles))";
+  const command=String.raw`
+$ErrorActionPreference='Stop'
+$profile=[Environment]::GetFolderPath([Environment+SpecialFolder]::UserProfile)
+$key=[Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders')
+if(!$key -or ![IO.Path]::IsPathRooted($profile)){exit 1}
+[Console]::WriteLine($profile)
+foreach($name in @('AppData','Local AppData')){
+  $value=$key.GetValue($name,$null,[Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+  if($value -isnot [string]){exit 1}
+  $value=[regex]::Replace($value,'%USERPROFILE%', [System.Text.RegularExpressions.MatchEvaluator]{param($match)$profile},[System.Text.RegularExpressions.RegexOptions]::IgnoreCase)
+  if($value.Contains('%') -or ![IO.Path]::IsPathRooted($value)){exit 1}
+  [Console]::WriteLine($value)
+}
+[Console]::WriteLine([Environment]::GetFolderPath([Environment+SpecialFolder]::CommonApplicationData))
+[Console]::WriteLine([Environment]::GetFolderPath([Environment+SpecialFolder]::ProgramFiles))
+`;
   const result=spawnSync(windowsPowerShell,['-NoProfile','-NonInteractive','-Command',command],{
     encoding:'utf8',windowsHide:true,shell:false,env:{SystemRoot:'C:\\Windows',WINDIR:'C:\\Windows'},timeout:5000,maxBuffer:4096});
   const values=result.stdout.trim().split(/\r?\n/);
