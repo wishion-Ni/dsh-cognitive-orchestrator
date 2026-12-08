@@ -232,7 +232,8 @@ async function main(){
   const root=fixedRoot(),marker=join(root,'manual.disabled');
   const activeFiles=['manual-approval.json','manual-configuration.json','manual-evidence.json'].map(f=>join(root,f));
   if(activeFiles.some(existsSync)||!existsSync(marker)||lstatSync(marker).isSymbolicLink()||!lstatSync(marker).isFile())throw Error('manual recovery denied');
-  const recheck=()=>{const db=new ManualAttemptRecord(root,'open');
+  const recheck=()=>{if(implementationDigest()!==bundle.approval.implementationDigest)throw Error('implementation changed');
+   const db=new ManualAttemptRecord(root,'open');
    try{validateRecovery(bundle,db.snapshot());}finally{db.close();}
   };
   recheck();await confirm('Confirm the new evidence and authorized allocation. Type RECOVER MANUAL: ','RECOVER MANUAL');

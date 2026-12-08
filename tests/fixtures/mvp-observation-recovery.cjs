@@ -5,7 +5,7 @@ const {pathToFileURL}=require('node:url');
 const {createHash}=require('node:crypto');
 const scenario=process.argv[2],root=join('C:\\INERT-DCO','DCO','consult-private');
 const mode=scenario.includes('manual')?'manual':scenario.includes('unknown-mode')?'unknown':'observation';
-const bundle={approval:{mode},configuration:{synthetic:true}};
+const bundle={approval:{mode,implementationDigest:'a'.repeat(64)},configuration:{synthetic:true}};
 const raw=JSON.stringify(bundle);
 const files=new Map([[join(root,'manual.disabled'),'disabled']]);
 if(scenario.startsWith('archive')||scenario==='recover-active'){
@@ -13,7 +13,7 @@ if(scenario.startsWith('archive')||scenario==='recover-active'){
  files.set(join(root,'manual-configuration.json'),JSON.stringify(bundle.configuration));
  files.set(join(root,'manual-approval.json'),JSON.stringify(bundle.approval));
 }
-let writes=0,unlinks=0,records=0,checks=0,out='',launches=0;
+let writes=0,unlinks=0,records=0,checks=0,digestChecks=0,confirmed=false,out='',launches=0;
 const fail=()=>{launches++;throw Error('unexpected process-related operation');};
 const fakeFs={
  existsSync:p=>files.has(String(p)),
@@ -27,13 +27,13 @@ const fakeFs={
 };
 mock.module('node:fs',{namedExports:fakeFs});
 mock.module('node:process',{namedExports:{stdin:{isTTY:true},stdout:{isTTY:true,write:s=>{out+=s;}}}});
-mock.module('node:readline/promises',{namedExports:{createInterface:()=>({question:async prompt=>prompt.includes('ARCHIVE')?'ARCHIVE PREPARATION':'RECOVER MANUAL',close(){}})}});
+mock.module('node:readline/promises',{namedExports:{createInterface:()=>({question:async prompt=>{confirmed=true;return prompt.includes('ARCHIVE')?'ARCHIVE PREPARATION':'RECOVER MANUAL';},close(){}})}});
 const mod=(p,namedExports)=>mock.module(pathToFileURL(join(process.cwd(),p)).href,{namedExports});
 mod('src/providers/manual-response.ts',{scan(){}});
 mod('src/providers/manual-process.ts',{REAL_MANUAL_ENABLED:false,REAL_OBSERVATION_ENABLED:true,realModeEnabled:m=>m==='observation',issueOfficialObservationCapability:fail,runOfficialObservation:fail});
 mod('src/consult/windows-private-root.ts',{resolveWindowsHostFolders:()=>({localAppData:'C:\\INERT-DCO'}),verifyWindowsPrivateRoot(){}});
 mod('src/consult/manual-host.ts',{loadFixedManualHost:fail});
-mod('src/consult/code-integrity.ts',{implementationDigest:()=>''});
+mod('src/consult/code-integrity.ts',{implementationDigest:()=>{digestChecks++;return scenario==='recover-old-implementation'||scenario==='recover-implementation-race'&&confirmed?'b'.repeat(64):'a'.repeat(64);}});
 mod('src/dsh/recipient-guard.ts',{parseProfileInspection:fail});
 mod('src/dsh/profile-storage.ts',{prepareProfileStorage:fail});
 mod('src/dsh/manual-profile.ts',{manualProfileArtifacts:fail});
@@ -48,5 +48,5 @@ process.argv=[oldArgv[0],join(process.cwd(),'src/consult/operator.ts'),scenario.
 files.set(join(root,'new.dco-evidence.json'),raw);
 (async()=>{await import(pathToFileURL(join(process.cwd(),'src/consult/operator.ts')).href);await new Promise(r=>setTimeout(r,30));
  const ok=process.exitCode!==1;process.exitCode=0;
- process.stdout.write(JSON.stringify({ok,out,writes,unlinks,records,checks,marker:files.has(join(root,'manual.disabled')),active:files.has(join(root,'manual-evidence.json')),archived:files.has(join(root,'manual-evidence-'+createHash('sha256').update(raw).digest('hex')+'.json')),launches})+'\n');
+ process.stdout.write(JSON.stringify({ok,out,writes,unlinks,records,checks,digestChecks,confirmed,marker:files.has(join(root,'manual.disabled')),active:files.has(join(root,'manual-evidence.json')),archived:files.has(join(root,'manual-evidence-'+createHash('sha256').update(raw).digest('hex')+'.json')),launches})+'\n');
 })().catch(e=>{process.stderr.write(String(e));process.exitCode=2;});
