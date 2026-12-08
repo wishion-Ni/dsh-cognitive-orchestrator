@@ -194,12 +194,13 @@ async function main(){
   stdout.write('{"status":"prepared","executionAuthorized":false}\n');return;
  }
  if(command==='archive'){
-  if(!REAL_MANUAL_ENABLED)throw Error('real manual consultation disabled');
+  if(!REAL_MANUAL_ENABLED&&!REAL_OBSERVATION_ENABLED)throw Error('real manual consultation disabled');
   await confirm('Type ARCHIVE PREPARATION to retain prior evidence before a distinct authorization: ','ARCHIVE PREPARATION');
   const root=fixedRoot(),files=['manual-evidence.json','manual-configuration.json','manual-approval.json'];
   verifyWindowsPrivateRoot(root,parse(root).root,[...files,'manual-execution.sqlite']);
   const db=new ManualAttemptRecord(root,'open');try{if(db.snapshot().some(r=>r.local_closure!=='observed'))throw Error('local execution unresolved');}finally{db.close();}
   const raw=readFileSync(join(root,files[0]),'utf8'),bundle=JSON.parse(raw);
+  if(!realModeEnabled(bundle?.approval?.mode))throw Error('archive mode denied');
   if(JSON.stringify(bundle)!==raw||JSON.stringify(bundle.configuration)!==readFileSync(join(root,files[1]),'utf8')||
    JSON.stringify(bundle.approval)!==readFileSync(join(root,files[2]),'utf8'))throw Error('preparation mismatch');
   const digest=createHash('sha256').update(raw,'utf8').digest('hex'),archive=join(root,'manual-evidence-'+digest+'.json');
@@ -227,8 +228,8 @@ async function main(){
  if(command==='manual'){await manual();return;}
  if(command==='inspect-profile'){await manual(true);return;}
  if(command==='recover'){
-  if(!REAL_MANUAL_ENABLED)throw Error('real manual consultation disabled');
-  const bundle=readBundle(arg),a=bundle.approval,root=fixedRoot(),marker=join(root,'manual.disabled');
+  const bundle=readBundle(arg);if(!realModeEnabled(bundle.approval.mode))throw Error('recovery mode denied');
+  const root=fixedRoot(),marker=join(root,'manual.disabled');
   const activeFiles=['manual-approval.json','manual-configuration.json','manual-evidence.json'].map(f=>join(root,f));
   if(activeFiles.some(existsSync)||!existsSync(marker)||lstatSync(marker).isSymbolicLink()||!lstatSync(marker).isFile())throw Error('manual recovery denied');
   const recheck=()=>{const db=new ManualAttemptRecord(root,'open');

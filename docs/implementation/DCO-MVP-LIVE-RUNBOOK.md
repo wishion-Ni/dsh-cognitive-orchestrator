@@ -110,11 +110,11 @@ Ctrl+C in the running private console requests cancellation and bounded local cl
 & $DcoNode --no-warnings src/consult/operator.ts disable
 ```
 
-A disabled marker fences future host revalidation; an active operation must also be cancelled in its own console. The following recovery is unavailable while `REAL_MANUAL_ENABLED=false`. Any later recovery requires its own review and authority, archiving the prior preparation, a distinct current bundle and allocation, no unresolved local closure or related conflict, and operator confirmation:
+A disabled marker fences future host revalidation; an active operation must also be cancelled in its own console. After independent review of this recovery change, archive and recover are available only for an enabled mode: observation when `REAL_OBSERVATION_ENABLED=true`, or Manual when `REAL_MANUAL_ENABLED=true`. Archive checks the retained preparation's mode and preserves the exact evidence and all attempts; recovery validates a current separately authorized bundle, requires no active preparation, and rechecks the retained record before and after operator confirmation. It rejects unresolved local closure, reused committed authorization or allocation, and unresolved related results. With no committed attempt, the record does not itself show a consumed allocation; applicable authorization and current evidence remain necessary. Never delete the marker or replace the record to bypass these checks. For observation use `$ObservationBundle`; Manual remains disabled:
 
 ```powershell
 & $DcoNode --no-warnings src/consult/operator.ts archive
-& $DcoNode --no-warnings src/consult/operator.ts recover $ManualBundle
+& $DcoNode --no-warnings src/consult/operator.ts recover $ObservationBundle
 ```
 
 Recovery does not launch, erase an attempt or release unknown usage. An incomplete local stop or ambiguous persistence remains blocked for separate review. Unknown actual Claude errors are reported as unknown; no quota polling, automatic retry, account rotation or paid fallback is implemented.

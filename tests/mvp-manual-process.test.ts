@@ -152,8 +152,11 @@ test('operator readiness rejects incomplete stale and unbound evidence',()=>{
  const bundle={approval:a,configuration:config,attestations};
  assert.equal(validateOperatorBundle(bundle,now).verifiedExternally,false);
  const previous={local_closure:'observed',resource_digest:a.resourceDigest,authorization_digest:'5'.repeat(64),allocation_digest:'6'.repeat(64),task_digest:'7'.repeat(64),result_digest:null};
+ // No committed attempt: the existing allocation has not been consumed by this record.
+ assert.equal(validateRecovery(bundle,[],now).priorAllocationsRetained,true);
  assert.equal(validateRecovery(bundle,[previous],now).priorAllocationsRetained,true);
  assert.throws(()=>validateRecovery(bundle,[{...previous,local_closure:'unknown'}],now));
+ assert.throws(()=>validateRecovery(bundle,[{...previous,authorization_digest:sha(JSON.stringify(a))}],now));
  assert.throws(()=>validateRecovery(bundle,[{...previous,allocation_digest:a.allocationDigest}],now));
  assert.throws(()=>validateRecovery(bundle,[{...previous,task_digest:a.inputDigest}],now));
  assert.throws(()=>validateOperatorBundle({...bundle,attestations:attestations.slice(1)},now));
