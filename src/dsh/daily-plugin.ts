@@ -8,9 +8,10 @@ export const inject=['commands'];
 export function apply(ctx:any,testOptions?:{root?:string;deps?:any}){
   if(!ctx||typeof ctx.commands?.register!=='function')throw Error('daily command host unavailable');
   const testGuard=!!(globalThis as any).__DCO_OFFLINE_GUARD__?.r7SyntheticChild;
-  if(testOptions&&!testGuard)throw Error('daily test options denied');
-  const configuredRoot=testOptions?.root;
-  const deps=testOptions?.deps;
+  const hasTestOptions=!!testOptions&&(Object.hasOwn(testOptions,'root')||Object.hasOwn(testOptions,'deps'));
+  if(hasTestOptions&&!testGuard)throw Error('daily test options denied');
+  const configuredRoot=hasTestOptions?testOptions.root:undefined;
+  const deps=hasTestOptions?testOptions.deps:undefined;
   const dispose=ctx.commands.register({
     name:'dco',
     description:'DCO bounded Claude consultation (human-initiated; Daily is default-off).',

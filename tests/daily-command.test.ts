@@ -213,6 +213,8 @@ test('expired policy can be renewed without re-observing response compatibility'
     assert.equal(renewed.configuration.externalSources[1].observedAt,old.configuration.externalSources[1].observedAt);
     assert.equal(renewed.configuration.externalSources[1].observationDigest,old.configuration.externalSources[1].observationDigest);
     assert.equal(renewed.configuration.externalSources[1].provenanceDigest,old.configuration.externalSources[1].provenanceDigest);
+    assert.ok(renewed.expiresAt>now);assert.ok(renewed.expiresAt<=renewed.issuedAt+3600000);
+    assert.ok(renewed.expiresAt<=renewed.configuration.externalSources[1].observedAt+86400000);
     assert.ok(readFileSync(join(ws.daily,'policies',validateDailyPolicy(old,oldNow).policyDigest+'.json'),'utf8').length>0);
     assert.equal(readdirSync(ws.daily).includes('daily.enabled'),false);
   }finally{ws.cleanup();}
@@ -287,8 +289,16 @@ test('pre-spawn cancellation and expiry retain the intent without spawning',asyn
     const input2=canonical({request:b2.plannedRequest,inputContents:{}});
     const r2=await runDailyProcess(expired,input2,new AbortController().signal,randomUUID(),()=>{});
     assert.equal(r2,null);assert.equal(expired.lastFailure,'timeout');
+    const b3=buildDailyBundle(policy,{task:'Review pre-spawn host failure.',mode:'review'},ctx,
+      {humanAuthorized:true,currentApplicable:true,responseObserved:true,routeMatched:true,implementationReviewed:true,noTools:true},now).bundle;
+    const denied={...plan,approval:b3.approval,approvalJson:JSON.stringify(b3.approval),revalidateHost:()=>{throw Error('host denied');}};
+    const input3=canonical({request:b3.plannedRequest,inputContents:{}});
+    const r3=await runDailyProcess(denied,input3,new AbortController().signal,randomUUID(),()=>{});
+    assert.equal(r3,null);assert.equal(denied.lastFailure,'pre_spawn_failure');
     const db=new ManualAttemptRecord(ws.consult,'open');const rows=db.snapshot();db.close();
-    assert.equal(rows.filter(x=>x.purpose==='manual').length,2);
+    const local=rows.filter(x=>x.purpose==='manual');
+    assert.equal(local.length,3);
+    assert.ok(local.every(x=>x.local_closure==='observed'&&x.result_digest===null));
   }finally{ws.cleanup();}
 });
 

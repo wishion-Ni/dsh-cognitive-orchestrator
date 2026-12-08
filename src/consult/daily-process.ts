@@ -25,21 +25,21 @@ export async function runDailyProcess(plan:DailyProcessPlan,input:string,signal:
   try{plan.verifyLedger?.();}catch{plan.lastFailure='ledger_unavailable';throw Error('daily ledger unavailable');}
   const file=join(plan.ledgerRoot,'manual-execution.sqlite');
   if(!existsSync(file)){plan.lastFailure='ledger_unavailable';throw Error('daily ledger unavailable');}
-  let record:ManualAttemptRecord|undefined,captured:any,started=false;
+  let record:ManualAttemptRecord|undefined,captured:any,intentWritten=false,spawnAttempted=false;
   const binding={taskDigest:plan.approval.inputDigest,resourceDigest:plan.approval.resourceDigest,
     grantDigest:plan.approval.grantDigest,authorizationDigest:sha(plan.approvalJson),
     allocationDigest:plan.approval.allocationDigest,purpose:'manual' as const,
     executableDigest:plan.approval.executableDigest,attemptId};
   try{
     record=new ManualAttemptRecord(plan.ledgerRoot,'open');
-    record.begin(binding);revalidate();
+    record.begin(binding);intentWritten=true;revalidate();
     plan.currentAttemptId=attemptId;plan.revalidateHost?.(attemptId);
     if(signal?.aborted||Date.now()>=plan.approval.expiresAt){
       record.observe(binding,null,'observed');
       plan.lastFailure=signal?.aborted?'cancelled':'timeout';
       return null;
     }
-    started=true;
+    spawnAttempted=true;
     captured=await launchClaude({executable:plan.executable,argv:plan.argv,cwd:plan.cwd,env:plan.env,
       input:Buffer.from(input,'utf8'),stdoutLimit:plan.stdoutLimit,stderrLimit:plan.stderrLimit,
       deadlineMs:plan.deadlineMs,cleanupMs:plan.cleanupMs,signal});
@@ -62,9 +62,14 @@ export async function runDailyProcess(plan:DailyProcessPlan,input:string,signal:
       return null;
     }finally{bytes.stdout.fill(0);bytes.stderr.fill(0);}
   }catch(error){
-    plan.lastFailure=started?'process_error':'record_conflict';
-    if(record&&started&&captured&&captured.evidence?.localClosure){
-      try{record.observe(binding,null,captured.evidence.localClosure);}catch{}
+    if(record&&intentWritten&&!spawnAttempted){
+      try{record.observe(binding,null,'observed');}catch{}
+      plan.lastFailure='pre_spawn_failure';
+    }else{
+      plan.lastFailure=spawnAttempted?'process_error':'record_conflict';
+      if(record&&spawnAttempted&&captured&&captured.evidence?.localClosure){
+        try{record.observe(binding,null,captured.evidence.localClosure);}catch{}
+      }
     }
     try{captured?.discard();}catch{}
     return null;

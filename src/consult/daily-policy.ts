@@ -178,16 +178,19 @@ export function buildDailyBundle(policy:DailyPolicy,input:DailyRequestInput,cont
   const inputDigest=manualInputDigest(controllerOptions,request);
   const sessionDigest=sha(context.sessionId),dshConfigDigest=sha(context.config);
   const expectedDshContext=context.expected;
-  const configuration=p.configuration,impl=implementationDigest();
-  const applicabilityBinding={policyDigest:sha(canonical(p)),
+  const configuration=structuredClone(p.configuration);
+  const official=configuration.externalSources.find((s:any)=>s.kind==='server-managed');
+  official.inputDigest=inputDigest;official.recipientSessionDigest=sessionDigest;official.recipientContextDigest=dshConfigDigest;
+  const configurationDigest=sha(JSON.stringify(configuration)),impl=implementationDigest();
+  const applicabilityBinding={policyDigest:sha(canonical(p)),policyConfigurationDigest:p.configurationDigest,
     stable:{inputDigest:p.inputDigest,sessionDigest:p.sessionDigest,dshConfigDigest:p.dshConfigDigest},
     actual:{inputDigest,sessionDigest,dshConfigDigest},implementationDigest:impl,
     implementationReviewDigest:p.implementationReviewDigest,environmentDigest:p.environmentDigest,
-    configurationDigest:p.configurationDigest,argvDigest,recipientScope:p.recipientScope,toolScope:p.toolScope,fileInputs:p.fileInputs};
+    configurationDigest,argvDigest,recipientScope:p.recipientScope,toolScope:p.toolScope,fileInputs:p.fileInputs};
   const approval={version:2,mode:'daily',resourceDigest:p.resourceDigest,grantDigest:digest(grant),grantId,taskId,
     inputDigest,sessionDigest,dshConfigDigest,coordinatorProvider:p.coordinatorProvider,coordinatorModel:p.coordinatorModel,
     executable:p.executable,executableDigest:p.executableDigest,executableVersion:p.executableVersion,model:p.model,
-    configurationDigest:p.configurationDigest,coverageDigest:p.coverageDigest,argvDigest,allocationDigest:sha(canonical({grantId,requestId})),
+    configurationDigest,policyConfigurationDigest:p.configurationDigest,coverageDigest:p.coverageDigest,argvDigest,allocationDigest:sha(canonical({grantId,requestId})),
     implementationDigest:impl,implementationReviewDigest:p.implementationReviewDigest,environmentDigest:p.environmentDigest,issuedAt,expiresAt,
     economicEvidence:structuredClone(p.economicEvidence),...flags,responseEvidenceDigest:p.responseCompatibility.resultDigest,
     policyDigest:sha(canonical(p)),attestationsDigest:sha(canonical(p.attestations)),recipientScope:p.recipientScope,
@@ -198,7 +201,7 @@ export function buildDailyBundle(policy:DailyPolicy,input:DailyRequestInput,cont
 
 const approvalKeys=['version','mode','resourceDigest','grantDigest','grantId','taskId','inputDigest','sessionDigest','dshConfigDigest',
   'coordinatorProvider','coordinatorModel','executable','executableDigest','executableVersion','model','configurationDigest',
-  'coverageDigest','argvDigest','allocationDigest','implementationDigest','implementationReviewDigest','environmentDigest','issuedAt','expiresAt','economicEvidence','applicabilityBindingDigest',
+  'coverageDigest','policyConfigurationDigest','argvDigest','allocationDigest','implementationDigest','implementationReviewDigest','environmentDigest','issuedAt','expiresAt','economicEvidence','applicabilityBindingDigest',
   'policyAdopted','resourceAuthorized','nativeRoute','configurationReviewed','noTools','retentionApproved','noMaterialConflict',
   'residualRiskAuthorized','allocationAuthorized','manualApproved','implementationReviewed','disclosureAuthorized',
   'responseCompatibilityVerified','responseEvidenceDigest','policyDigest','attestationsDigest','recipientScope','toolScope','fileInputs'];
@@ -215,7 +218,7 @@ export function validateDailyBundle(bundle:any,policy:DailyPolicy,context:any,no
     a.issuedAt>now||now>=a.expiresAt||a.expiresAt-a.issuedAt>60000||a.resourceDigest!==p.resourceDigest||
     a.policyDigest!==sha(canonical(p))||a.executable!==p.executable||a.executableDigest!==p.executableDigest||a.model!==p.model||
     a.coordinatorProvider!==p.coordinatorProvider||a.coordinatorModel!==p.coordinatorModel||a.environmentDigest!==p.environmentDigest||
-    a.configurationDigest!==p.configurationDigest||a.coverageDigest!==p.coverageDigest||a.implementationDigest!==p.implementationDigest||
+    a.policyConfigurationDigest!==p.configurationDigest||a.coverageDigest!==p.coverageDigest||a.implementationDigest!==p.implementationDigest||
     a.implementationReviewDigest!==p.implementationReviewDigest||
     a.recipientScope!==p.recipientScope||a.toolScope!=='none'||a.fileInputs!==false||
     a.responseCompatibilityVerified!==true||a.responseEvidenceDigest!==p.responseCompatibility.resultDigest||
@@ -225,7 +228,7 @@ export function validateDailyBundle(bundle:any,policy:DailyPolicy,context:any,no
   if(!context||typeof context.sessionId!=='string'||typeof context.config!=='string'||canonical(context.expected)!==context.config||
     context.selection?.provider!==p.coordinatorProvider||context.selection?.model!==p.coordinatorModel||
     a.sessionDigest!==sha(context.sessionId)||a.dshConfigDigest!==sha(context.config))throw Error('daily approval denied');
-  const applicabilityBinding={policyDigest:a.policyDigest,
+  const applicabilityBinding={policyDigest:a.policyDigest,policyConfigurationDigest:a.policyConfigurationDigest,
     stable:{inputDigest:p.inputDigest,sessionDigest:p.sessionDigest,dshConfigDigest:p.dshConfigDigest},
     actual:{inputDigest:a.inputDigest,sessionDigest:a.sessionDigest,dshConfigDigest:a.dshConfigDigest},
     implementationDigest:a.implementationDigest,implementationReviewDigest:a.implementationReviewDigest,
@@ -237,6 +240,9 @@ export function validateDailyBundle(bundle:any,policy:DailyPolicy,context:any,no
   validateGrant(o.grant);validateCapability(o.capability);validateBudget(o.budget);validateRequest(bundle.plannedRequest);
   if(bundle.plannedRequest.inputRefs.length||bundle.plannedRequest.requestedScope.length||o.grant.scopes.length||o.capability.scopes.length||
     Object.keys(o.inputs).length||Object.keys(o.grant.inputHashes).length)throw Error('daily approval denied');
+  const official=bundle.configuration?.externalSources?.find((s:any)=>s.kind==='server-managed');
+  if(!official||official.inputDigest!==a.inputDigest||official.recipientSessionDigest!==a.sessionDigest||
+    official.recipientContextDigest!==a.dshConfigDigest)throw Error('daily approval denied');
   if(digest(o.grant)!==a.grantDigest||o.grant.id!==a.grantId||o.host.taskId!==a.taskId||o.host.resourceId!==a.resourceDigest||
     o.host.provider!=='official-claude-code'||o.host.adapterVersion!=='official-cli-2.1.334'||o.host.classification!=='public-safe'||
     manualInputDigest(o,bundle.plannedRequest)!==a.inputDigest||a.implementationDigest!==implementationDigest()||

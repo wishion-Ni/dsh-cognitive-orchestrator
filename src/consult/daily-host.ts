@@ -109,6 +109,17 @@ function verifyHostPolicy(state:DailyState,options:DailyOptions={},ignoreAttempt
   }finally{db.close();}
 }
 
+function verifyExecutionConfiguration(bundle:any,state:DailyState){
+  try{
+    verifyConfigurationEvidence(bundle.configuration,
+      [state.folders.profile,state.folders.appData,state.folders.localAppData,state.folders.programData,canonicalConsultRoot(state.folders)],
+      bundle.approval.configurationDigest,{model:state.policy.model,argvDigest:bundle.approval.argvDigest,
+        coverageDigest:bundle.approval.coverageDigest,managedRoot:join(state.folders.programFiles,'ClaudeCode'),
+        programFilesRoot:state.folders.programFiles,now:Date.now(),approvalIssuedAt:bundle.approval.issuedAt,
+        requireExternalSources:true,approval:bundle.approval});
+  }catch{throw Error('daily configuration denied');}
+}
+
 function hostFailure(error:unknown){
   const message=String((error as Error)?.message??'');
   if(message.includes('executable'))return 'executable_denied';
@@ -170,6 +181,7 @@ function outcomeText(code:string){
     local_stop_unknown:'Local process closure was not observed. The attempt remains unresolved and blocks dispatch.',
     release_denied:'The result could not be published to the exact caller Session. The attempt is retained; no retry.',
     process_error:'The consultation failed before a verified result. The attempt is retained; no automatic retry.',
+    pre_spawn_failure:'The attempt was known not to start. Local closure is recorded as observed with no result; no automatic retry.',
     authority_denied:'The current evidence did not authorize this exact human command.',
     not_configured:'No Daily policy or enablement is present. Daily is off.',
   };
@@ -343,13 +355,19 @@ export async function handleDailyCommand({ctx,agent,line,signal,root:rootInput,d
         const current=loadHistoricalPolicy(root,{...deps,now});
         if(current.policy.implementationDigest!==implementationDigest())return {kind:'error' as const,text:outcomeText('implementation_denied')};
         const renewed=structuredClone(current.policy);
-        renewed.issuedAt=now;renewed.expiresAt=now+3590000;
+        renewed.issuedAt=now;
         const configuration=structuredClone(renewed.configuration);
         for(const source of configuration.externalSources){
           if(source.kind==='windows-registry')source.observedAt=now;
           else source.applicableAt=now;
         }
         renewed.configuration=configuration;renewed.configurationDigest=sha(JSON.stringify(configuration));
+        const server=configuration.externalSources.find((s:any)=>s.kind==='server-managed');
+        const windows=configuration.externalSources.find((s:any)=>s.kind==='windows-registry');
+        const validity=[now+3600000,server.observedAt+86400000,server.applicableAt+3600000,windows.observedAt+3600000];
+        if(renewed.economicEvidence.kind==='official_control_verified')validity.push(renewed.economicEvidence.observedAt+3600000);
+        renewed.expiresAt=Math.min(...validity);
+        if(renewed.expiresAt<=now)return {kind:'error' as const,text:outcomeText('configuration_denied')};
         try{
           validateDailyPolicy(renewed,now);
           const host=verifyHostPolicy(stateForPolicy(root,renewed,deps),{...deps,now});
@@ -398,6 +416,7 @@ export async function handleDailyCommand({ctx,agent,line,signal,root:rootInput,d
     let built:any;try{built=buildDailyBundle(state.policy,parsed,context,evidence,now);}catch{return {kind:'error' as const,text:outcomeText('authority_denied')};}
     const bundle=built.bundle;
     try{validateDailyBundle(bundle,state.policy,context,now);}catch{return {kind:'error' as const,text:outcomeText('session_mismatch')};}
+    try{verifyExecutionConfiguration(bundle,state);}catch{return {kind:'error' as const,text:outcomeText('configuration_denied')};}
     if(parsed.dryRun){
       return {kind:'success' as const,text:['DCO consult preview (no dispatch).','task: '+parsed.task,
         'mode: '+parsed.mode+' | tools: none | model: '+state.policy.model,'inputs: none',

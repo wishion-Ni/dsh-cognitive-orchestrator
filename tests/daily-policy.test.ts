@@ -36,7 +36,14 @@ test('daily builder derives exact empty-input scope, session, route and environm
     assert.equal(b.approval.sessionDigest,sha(ctx.sessionId));
     assert.equal(b.approval.dshConfigDigest,sha(ctx.config));
     assert.equal(b.approval.environmentDigest,p.environmentDigest);
-    assert.equal(b.approval.configurationDigest,p.configurationDigest);
+    assert.equal(b.approval.policyConfigurationDigest,p.configurationDigest);
+    const official=b.configuration.externalSources.find((s:any)=>s.kind==='server-managed');
+    const stableOfficial=p.configuration.externalSources.find((s:any)=>s.kind==='server-managed');
+    assert.equal(official.inputDigest,b.approval.inputDigest);
+    assert.equal(official.recipientSessionDigest,b.approval.sessionDigest);
+    assert.equal(official.recipientContextDigest,b.approval.dshConfigDigest);
+    assert.equal(official.observationDigest,stableOfficial.observationDigest);
+    assert.equal(official.observedAt,stableOfficial.observedAt);
     assert.deepEqual(b.plannedRequest.inputRefs,[]);assert.deepEqual(b.plannedRequest.requestedScope,[]);
     assert.equal(b.controllerOptions.grant.scopes.length,0);assert.equal(b.controllerOptions.capability.scopes.length,0);
     assert.equal(b.controllerOptions.host.classification,'public-safe');
