@@ -1,0 +1,38 @@
+
+'use strict';
+const {mock}=require('node:test'),{join}=require('node:path'),{pathToFileURL}=require('node:url');
+const scenario=process.argv[2],session=scenario.startsWith('session-');let checks=0,created=0,manualHost=0,launches=0,out='',err='';
+const stderrWrite=process.stderr.write;process.stderr.write=(chunk)=>{err+=String(chunk);return true;};
+const fail=()=>{launches++;throw Error('unexpected invocation');};
+const mod=(p,namedExports)=>mock.module(pathToFileURL(join(process.cwd(),p)).href,{namedExports});
+mock.module('node:process',{namedExports:{stdin:{isTTY:true},stdout:{isTTY:true,write:s=>{out+=s;}}}});
+mock.module('node:readline/promises',{namedExports:{createInterface:()=>({question:async()=> session?'CREATE SETUP SESSION':'PREPARE ISOLATED DSH SETUP',close(){}})}});
+mock.module('node:child_process',{namedExports:{spawn:fail,spawnSync:()=>{
+ if(!session)return fail();launches++;
+ const result={status:1,signal:null,stdout:'',stderr:''};
+ if(scenario==='session-timeout')return {...result,error:{code:'ETIMEDOUT'}};
+ if(scenario==='session-output')return {...result,error:{code:'ENOBUFS'}};
+ if(scenario==='session-start')return {...result,error:{code:'ENOENT'}};
+ if(scenario==='session-auth')return {...result,stderr:'DCO_SESSION_FAILURE:authorization_or_identity'};
+ if(scenario==='session-partial')return {...result,stderr:'DCO_SESSION_FAILURE:session_or_cleanup'};
+ if(scenario==='session-bad-output')return {...result,status:0,stdout:'unexpected'};
+ return {...result,stderr:'untrusted error'};
+}}});
+mod('src/providers/manual-response.ts',{scan(){}});
+mod('src/providers/manual-process.ts',{REAL_MANUAL_ENABLED:true,REAL_OBSERVATION_ENABLED:true,realModeEnabled:()=>true,issueOfficialObservationCapability:fail,runOfficialObservation:fail});
+mod('src/consult/windows-private-root.ts',{resolveWindowsHostFolders:fail,verifyWindowsPrivateRoot:fail});
+mod('src/consult/manual-host.ts',{loadFixedManualHost(){manualHost++;throw Error('manual host not allowed');}});
+mod('src/consult/code-integrity.ts',{implementationDigest:fail});
+mod('src/consult/file-integrity.ts',{digestStableFile:fail,digestDshArchive:fail});
+mod('src/consult/capture.ts',{captureConsultProcess:fail});
+mod('src/dsh/recipient-guard.ts',{parseProfileInspection:fail});
+mod('src/dsh/manual-profile.ts',{manualProfileArtifacts:fail});
+mod('src/dsh/profile-storage.ts',{prepareProfileStorage(){if(scenario==='existing')throw Error('existing DSH profile retained');created++;}});
+mod('src/dsh/setup-authority.ts',{loadSetupAuthority:()=>{checks++;if(scenario==='denied')throw Error('setup denied');return {scopeDigest:scenario==='changed'&&checks>1?'b':'a',root:'INERT',artifacts:{},home:'INERT',cwd:'INERT',temp:'INERT',record:{dshExecutable:'INERT'}};},validSetupInspectionExit:fail});
+mod('src/contracts.ts',{digest:fail});mod('src/consult/manual-manifest.ts',{manualArgv:fail});
+mod('src/consult/operator-evidence.ts',{manualInputDigest:fail,operatorScopeDigest:fail,STABLE_ATTESTATION_KINDS:[],attestationSetDigest:fail,validateOperatorBundle:fail,validateRecovery:fail});
+mod('src/consult/manual-record.ts',{ManualAttemptRecord:class{constructor(){throw Error('record access denied');}}});
+process.argv=[process.execPath,'operator.ts',session?'setup-session':'setup-profile'];
+(async()=>{await import(pathToFileURL(join(process.cwd(),'src/consult/operator.ts')).href);await new Promise(r=>setTimeout(r,25));
+ const ok=process.exitCode!==1;process.exitCode=0;process.stderr.write=stderrWrite;process.stdout.write(JSON.stringify({ok,checks,created,manualHost,launches,out,err})+'\n');
+})().catch(()=>{process.exitCode=2;});

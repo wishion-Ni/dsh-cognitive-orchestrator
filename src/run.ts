@@ -1,6 +1,9 @@
 
 import {canonical,digest,strict,str,natural,validateRequest,validateBudget,validateGrant,validateCapability,validateResult,validatePacket,usageTotal,validateReview} from './contracts.ts';
 import {MockProvider} from './providers/mock.ts';
+import {randomUUID} from 'node:crypto';
+import {isOfficialManualBackend,officialBackendBinding} from './providers/manual-backend.ts';
+import {isInertManualBackend} from './providers/manual-inert.ts';
 import {manifest,review,handoff} from './evidence.ts';
 
 // This class models a trusted synthetic host. Request fields are never authority.
@@ -9,15 +12,21 @@ export class OfflineController {
   #logical=new Map(); #seq=0; #attemptSeq=0; #reservations=0; #unknownUsage=0; #attempts=0; #delegations=0;
   #events=[]; #quarantine=[]; #records=[]; #accepted=[]; #initialized=true; #reviewAttempts=0; #reviewDelegations=0;
   #reviewGrants=new Map(); #reviewSeq=0;
-  constructor({grant,capability,budget,host,inputs,clock=()=>Date.now(),scenario='success',resume=false}) {
+  constructor({grant,capability,budget,host,inputs,clock=()=>Date.now(),scenario='success',resume=false,trustedBackend=null}) {
     if(resume)throw Error('restart/resume refused: process-bound offline state');
     validateGrant(grant);validateCapability(capability);validateBudget(budget);
     strict(host,['taskId','baseline','resourceId','provider','adapterVersion','purpose','audience','classification','depth','implementer'],'host');
     for(const k of ['taskId','baseline','resourceId','provider','adapterVersion','purpose','audience','classification','implementer'])str(host[k],k);
     natural(host.depth,'depth');
-    if(host.provider!=='mock'||host.adapterVersion!=='mock-v1'||host.classification!=='synthetic'||host.audience!=='synthetic'||capability.mockOnly!==true)throw Error('offline synthetic mock only');
+    const mock=host.provider==='mock'&&host.adapterVersion==='mock-v1'&&host.classification==='synthetic'&&host.audience==='synthetic'&&capability.mockOnly===true&&trustedBackend===null;
+    const official=host.provider==='official-claude-code'&&host.adapterVersion==='official-cli-2.1.334'&&
+      host.classification==='public-safe'&&capability.mockOnly===false&&grant.ownerDomain!=='synthetic'&&isOfficialManualBackend(trustedBackend);
+    const inert=host.provider==='manual-inert'&&host.resourceId==='manual-inert-resource'&&host.adapterVersion==='manual-inert-v1'&&
+      host.classification==='synthetic'&&host.audience==='synthetic'&&grant.ownerDomain==='synthetic'&&capability.mockOnly===true&&isInertManualBackend(trustedBackend);
+    if(!mock&&!official&&!inert)throw Error('offline synthetic mock only or trusted official capability required');
+    if(official){const b=officialBackendBinding(trustedBackend);if(digest(grant)!==b.grantDigest||grant.id!==b.grantId||host.taskId!==b.taskId||host.resourceId!==b.resourceDigest)throw Error('official host grant mismatch');}
     if(!inputs||typeof inputs!=='object'||Array.isArray(inputs))throw Error('invalid inputs');
-    this.#grant=structuredClone(grant);this.#capability=structuredClone(capability);this.#budget=structuredClone(budget);this.#host=structuredClone(host);this.#inputs=structuredClone(inputs);this.#clock=clock;this.#backend=new MockProvider(scenario);
+    this.#grant=structuredClone(grant);this.#capability=structuredClone(capability);this.#budget=structuredClone(budget);this.#host=structuredClone(host);this.#inputs=structuredClone(inputs);this.#clock=clock;this.#backend=(official||inert)?trustedBackend:new MockProvider(scenario);
   }
   #normalize(request) {
     const req=structuredClone(request);validateRequest(req);
@@ -95,10 +104,10 @@ export class OfflineController {
     const limitAttempts=this.#budget.maxAttempts-(reserved?0:Math.max(0,reserve-this.#reviewAttempts)),limitLogical=this.#budget.maxDelegations-(reserved?0:Math.max(0,reserve-this.#reviewDelegations));
     const needsAllocation=!isRetry||previous.allocated===false;
     if(this.#attempts>=limitAttempts||(needsAllocation&&this.#delegations>=limitLogical))throw Error('budget or review reserve exhausted');
-    const logicalId=isRetry?previous.id:'logical-'+(++this.#seq),attemptId='attempt-'+(++this.#attemptSeq);
+    const logicalId=isRetry?previous.id:'logical-'+(++this.#seq),attemptId=['official-claude-code','manual-inert'].includes(this.#host.provider)?randomUUID():'attempt-'+(++this.#attemptSeq);
     if(needsAllocation){this.#delegations++;if(reserved)this.#reviewDelegations++;}this.#attempts++;if(reserved)this.#reviewAttempts++;this.#reservations++;
     this.#logical.set(identity,{id:logicalId,retryable:false,allocated:true});const gen=this.#generation;
-    const packet=Object.freeze({taskId:this.#host.taskId,baseline:this.#host.baseline,logicalId,attemptId,resourceId:this.#host.resourceId,provider:'mock',adapterVersion:'mock-v1',grantId:this.#grant.id,inputHashes:Object.freeze({...hashes}),inputContents:Object.freeze({...contents}),reviewTarget:reviewTarget&&Object.freeze(reviewTarget),reviewContent,effectiveScope:Object.freeze([...req.requestedScope]),deadline:this.#budget.deadline,request:req});
+    const packet=Object.freeze({taskId:this.#host.taskId,baseline:this.#host.baseline,logicalId,attemptId,resourceId:this.#host.resourceId,provider:this.#host.provider,adapterVersion:this.#host.adapterVersion,grantId:this.#grant.id,inputHashes:Object.freeze({...hashes}),inputContents:Object.freeze({...contents}),reviewTarget:reviewTarget&&Object.freeze(reviewTarget),reviewContent,effectiveScope:Object.freeze([...req.requestedScope]),deadline:this.#budget.deadline,request:req});
     validatePacket(packet);
     const job={logicalId,attemptId,identity,gen,packet,req,size,stopped:false,phase:'running',handle:null,settled:false,resolve:null,timer:null};
     this.#current=job;this.#events.push({type:'reserved',logicalId,attemptId,contextBytes:size+(reviewContent===null?0:Buffer.byteLength(reviewContent,'utf8'))});
@@ -106,7 +115,10 @@ export class OfflineController {
     // Intent is recorded before start crosses the mock boundary.
     this.#events.push({type:'dispatch_intent',logicalId,attemptId});
     let handle;
-    try { handle=this.#backend.start(packet); } catch {
+    try { handle=this.#backend.start(packet,()=>{
+      const current=this.#authorize(req);
+      if(this.#current!==job||job.phase!=='running'||gen!==this.#generation||canonical(current.hashes)!==canonical(packet.inputHashes)||canonical(current.contents)!==canonical(packet.inputContents))throw Error('authorization changed');
+    }); } catch {
       if(reviewGrant)reviewGrant.used=true;
       this.#markUnknown(job,'ambiguous_start_exception');return answer;
     }
@@ -153,7 +165,7 @@ export class OfflineController {
       this.#settle(job,{status:'quarantined',logicalId:job.logicalId,attemptId:job.attemptId});return;
     }
     try { validateResult(result); result=structuredClone(result); } catch { result=null; }
-    if(!result||result.status==='unknown'||result.quiescence==='unknown'||result.effects==='unknown') {this.#markUnknown(job,'unknown_outcome');return;}
+    if(!result||result.status==='unknown'||((result.quiescence==='unknown'||result.effects==='unknown')&&this.#host.provider!=='official-claude-code')) {this.#markUnknown(job,'unknown_outcome');return;}
     // Estimates and incomplete measurements are not proven settlement, even when numeric.
     const usageUncertain=!['reported','actual'].includes(result.usage.source)||result.usage.coverage!=='complete'||usageTotal(result.usage)===null;
     if(usageUncertain)this.#unknownUsage++;else this.#reservations--;
@@ -165,7 +177,7 @@ export class OfflineController {
       this.#events.push({type:'quarantined',logicalId:job.logicalId,attemptId:job.attemptId});
       this.#settle(job,{status:'quarantined',logicalId:job.logicalId,attemptId:job.attemptId});return;
     }
-    const m=manifest(result.text,job.packet.baseline,this.#host.classification);
+    const m=manifest(result.text,job.packet.baseline,this.#host.classification,this.#host.provider);
     const record={logicalId:job.logicalId,attemptId:job.attemptId,status:result.status,result,manifest:m,criteria:[...job.req.acceptanceCriteria],req:structuredClone(job.req),generation:job.gen,reviewTarget:job.packet.reviewTarget,integrated:false};
     this.#records.push(record);this.#logical.set(job.identity,{id:job.logicalId,retryable:result.status==='failed'&&result.retryable,allocated:true});
     this.#events.push({type:result.status,logicalId:job.logicalId,attemptId:job.attemptId,usageTotal:usageTotal(result.usage)});

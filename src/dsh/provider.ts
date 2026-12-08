@@ -4,8 +4,9 @@ import {OfflineController} from '../run.ts';
 import {SyntheticReleaseAuthority} from './release.ts';
 
 // The parent object is bound by trusted host code, never by the model.
-export function createDcoProvider(createController) {
-  if(typeof createController!=='function')throw Error('trusted synthetic controller factory required');
+export function createDcoProvider(createController, options={}) {
+  if(typeof createController!=='function'||!options||typeof options!=='object'||Object.keys(options).some(k=>k!=='safeFailures')||
+    (options.safeFailures!==undefined&&typeof options.safeFailures!=='boolean'))throw Error('trusted controller factory required');
   const metrics={starts:0,controllers:0,disposed:0};
   let controller,parent;
   function bindParent(agent) {
@@ -15,6 +16,7 @@ export function createDcoProvider(createController) {
   // Only the explicitly wired thin tool receives this host-owned capability.
   // Registry callers must not obtain either a dispatch or publication handle.
   const toolProvider={
+    safeFailures:options.safeFailures===true,
     name:'dco',
     capabilities:Object.freeze({agentOptions:false,agentPreset:false,outputSchema:false,depthLimit:false}),
     inheritsParentContext:false,
