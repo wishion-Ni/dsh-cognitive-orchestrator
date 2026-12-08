@@ -1,0 +1,27 @@
+
+'use strict';
+const {mock}=require('node:test'),{join}=require('node:path'),{pathToFileURL}=require('node:url');
+const scenario=process.argv[2];let checks=0,created=0,manualHost=0,launches=0,out='';
+const fail=()=>{launches++;throw Error('unexpected invocation');};
+const mod=(p,namedExports)=>mock.module(pathToFileURL(join(process.cwd(),p)).href,{namedExports});
+mock.module('node:process',{namedExports:{stdin:{isTTY:true},stdout:{isTTY:true,write:s=>{out+=s;}}}});
+mock.module('node:readline/promises',{namedExports:{createInterface:()=>({question:async()=> 'PREPARE ISOLATED DSH SETUP',close(){}})}});
+mock.module('node:child_process',{namedExports:{spawn:fail,spawnSync:fail}});
+mod('src/providers/manual-response.ts',{scan(){}});
+mod('src/providers/manual-process.ts',{REAL_MANUAL_ENABLED:true,REAL_OBSERVATION_ENABLED:true,realModeEnabled:()=>true,issueOfficialObservationCapability:fail,runOfficialObservation:fail});
+mod('src/consult/windows-private-root.ts',{resolveWindowsHostFolders:fail,verifyWindowsPrivateRoot:fail});
+mod('src/consult/manual-host.ts',{loadFixedManualHost(){manualHost++;throw Error('manual host not allowed');}});
+mod('src/consult/code-integrity.ts',{implementationDigest:fail});
+mod('src/consult/file-integrity.ts',{digestStableFile:fail});
+mod('src/consult/capture.ts',{captureConsultProcess:fail});
+mod('src/dsh/recipient-guard.ts',{parseProfileInspection:fail});
+mod('src/dsh/manual-profile.ts',{manualProfileArtifacts:fail});
+mod('src/dsh/profile-storage.ts',{prepareProfileStorage(){if(scenario==='existing')throw Error('existing DSH profile retained');created++;}});
+mod('src/dsh/setup-authority.ts',{loadSetupAuthority:()=>{checks++;if(scenario==='denied')throw Error('setup denied');return {scopeDigest:scenario==='changed'&&checks>1?'b':'a',root:'INERT',artifacts:{}};},validSetupInspectionExit:fail});
+mod('src/contracts.ts',{digest:fail});mod('src/consult/manual-manifest.ts',{manualArgv:fail});
+mod('src/consult/operator-evidence.ts',{manualInputDigest:fail,operatorScopeDigest:fail,validateOperatorBundle:fail,validateRecovery:fail});
+mod('src/consult/manual-record.ts',{ManualAttemptRecord:class{constructor(){throw Error('record access denied');}}});
+process.argv=[process.execPath,'operator.ts','setup-profile'];
+(async()=>{await import(pathToFileURL(join(process.cwd(),'src/consult/operator.ts')).href);await new Promise(r=>setTimeout(r,25));
+ const ok=process.exitCode!==1;process.exitCode=0;process.stdout.write(JSON.stringify({ok,checks,created,manualHost,launches,out})+'\n');
+})().catch(()=>{process.exitCode=2;});

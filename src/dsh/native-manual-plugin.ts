@@ -4,6 +4,7 @@ import {dirname,join} from 'node:path';
 import {createRequire} from 'node:module';
 import {loadFixedManualHost} from '../consult/manual-host.ts';
 import {createManualDshComponents} from './manual-host.ts';
+import {createInspectionDcoTool} from './managed-tool.ts';
 
 // Native DSH plugin entry. The profile owns configuration and mounting;
 // no model-controlled request can select the backend or host evidence.
@@ -40,6 +41,15 @@ export function attachNativeManual(ctx:any,components:any){
 // Installed only in an explicitly prepared private profile. Issuance is
 // code-disabled before the private root, evidence, or DSH adapter is read.
 export function apply(ctx:any){
+ if(process.env.DCO_SETUP_INSPECTION==='1'){
+  const fence=(globalThis as any).__DCO_SETUP_INSPECTION__;
+  if(!fence||typeof fence.verify!=='function'||fence.verify()!==true||typeof fence.verifyRuntime!=='function'||fence.verifyRuntime(ctx.llm)!==true||process.env.DCO_MANUAL_INSPECTION!=='1')throw Error('DSH setup inspection denied');
+  const dshRoot=join(dirname(process.execPath),'resources','app.asar','dsh');
+  const requireFromDsh=createRequire(join(dshRoot,'package.json')),{defineTool}=requireFromDsh('@deepseek-ai/dsh-tools');
+  const components={apply(c:any){return c.tools.register(createInspectionDcoTool(defineTool));},
+   bindAgent(){throw Error('DSH setup binding denied');},dispose(){}};
+  attachNativeManual(ctx,components);return;
+ }
  if((globalThis as any).__DCO_OFFLINE_GUARD__?.r7SyntheticChild===true&&process.versions.electron){
   const requireFixture=createRequire(import.meta.url),{fixture}=requireFixture('../../fixtures/synthetic.ts');
   const {createInertManualBackend}=requireFixture('../providers/manual-inert.ts');

@@ -1,5 +1,18 @@
 import {SyntheticReleaseAuthority} from './release.ts';
 
+// Both actual Manual and non-dispatch inspection use this exact tool schema.
+export function dcoDelegateShape(){return {
+  name:'dco_delegate',description:'Delegate one bounded authorized task.',
+  parameters:{request:{type:'string',required:true,description:'JSON delegation request.'}},
+  output:{schema:{type:'object',additionalProperties:false,properties:{ready:{type:'boolean',required:true}}},render:()=>[]}
+};}
+
+export function createInspectionDcoTool(defineTool){
+ if(typeof defineTool!=='function')throw Error('DSH setup inspection denied');
+ return defineTool({...dcoDelegateShape(),execute(){throw Error('DSH setup delegation denied');},
+  finalizeContent(){throw Error('DSH setup publication denied');}});
+}
+
 // The launcher alone owns the supplied provider and authority. The registered
 // tool exposes no authority or result-body accessor to model arguments.
 export function createManagedDcoToolPlugin(provider,defineTool,getAuthority,slotTtlMs=30000) {
@@ -15,10 +28,7 @@ export function createManagedDcoToolPlugin(provider,defineTool,getAuthority,slot
   const apply=ctx=>{
     if(typeof ctx.effect==='function')ctx.effect(()=>()=>{clear(slot);safeFailure=null;},'dco-managed-release-cleanup');
     return ctx.tools.register(defineTool({
-      name:'dco_delegate',
-      description:'Delegate one bounded authorized task.',
-      parameters:{request:{type:'string',required:true,description:'JSON delegation request.'}},
-      output:{schema:{type:'object',additionalProperties:false,properties:{ready:{type:'boolean',required:true}}},render:()=>[]},
+      ...dcoDelegateShape(),
       async execute(args,exec) {
         executions++;
         if(!exec.agent?.session||!exec.signal||exec.signal.aborted||typeof exec.token!=='symbol'||slot||safeFailure)throw Error('host session unavailable');

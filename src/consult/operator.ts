@@ -17,6 +17,9 @@ import {digest} from '../contracts.ts';
 import {manualArgv} from './manual-manifest.ts';
 import {manualInputDigest,operatorScopeDigest,validateOperatorBundle,validateRecovery} from './operator-evidence.ts';
 import {ManualAttemptRecord} from './manual-record.ts';
+import {loadSetupAuthority,validSetupInspectionExit} from '../dsh/setup-authority.ts';
+import {digestStableFile} from './file-integrity.ts';
+import {captureConsultProcess} from './capture.ts';
 
 function readDraft(path:string){
  if(typeof path!=='string'||!path.toLowerCase().endsWith('.dco-evidence.json'))throw Error('evidence file denied');
@@ -110,6 +113,12 @@ async function manual(inspection=false){
 async function main(){
  const [command,arg,second]=process.argv.slice(2);
  if(command==='status'){stdout.write(JSON.stringify({realManualEnabled:REAL_MANUAL_ENABLED,realObservationEnabled:REAL_OBSERVATION_ENABLED,historicalBootstrap:'not_inspected',realResourceChecked:false})+'\n');return;}
+ if(command==='setup-template'){
+  if(typeof arg!=='string'||!isAbsolute(arg)||typeof second!=='string')throw Error('DSH setup template denied');
+  const now=Date.now(),art=manualProfileArtifacts({provider:'deepseek-account',model:second});
+  const a={version:1,dshExecutable:arg,dshExecutableDigest:digestStableFile(arg),dshAsarDigest:digestStableFile(join(dirname(arg),'resources','app.asar')),implementationDigest:implementationDigest(),coordinatorProvider:'deepseek-account',coordinatorModel:second,profileDigest:art.digest,sessionId:'session-'+randomUUID(),issuedAt:now,expiresAt:now+3600000};
+  stdout.write(JSON.stringify(a)+'\n');return;
+ }
  if(command==='template'){
   if(!['manual','observation'].includes(arg))throw Error('template mode denied');
   const keys=['policyAdopted','resourceAuthorized','nativeRoute','configurationReviewed','noTools','retentionApproved',
@@ -167,6 +176,44 @@ async function main(){
   if(!realModeEnabled(arg))throw Error('check mode denied');
   loadFixedManualHost(arg as 'manual'|'observation');
   stdout.write(JSON.stringify({status:'host_evidence_current',mode:arg,executionAuthorized:false})+'\n');return;
+ }
+ if(command==='setup-profile'){
+  const prior=loadSetupAuthority();await confirm('Type PREPARE ISOLATED DSH SETUP to create a setup-only profile: ','PREPARE ISOLATED DSH SETUP');
+  const current=loadSetupAuthority();if(current.scopeDigest!==prior.scopeDigest)throw Error('DSH setup changed');
+  prepareProfileStorage(current.root,current.artifacts);loadSetupAuthority(true);
+  stdout.write('{"status":"setup_profile_prepared","executionAuthorized":false}\n');return;
+ }
+ if(command==='setup-session'){
+  const prior=loadSetupAuthority(true);await confirm('Type CREATE SETUP SESSION to create one empty isolated session: ','CREATE SETUP SESSION');
+  const current=loadSetupAuthority(true);if(current.scopeDigest!==prior.scopeDigest)throw Error('DSH setup changed');
+  const a=current.record,entry=fileURLToPath(new URL('../dsh/setup-session-entry.cjs',import.meta.url));
+  const result=spawnSync(a.dshExecutable,['--expose-internals',entry],{shell:false,windowsHide:true,cwd:current.cwd,encoding:'utf8',timeout:10000,maxBuffer:2048,
+   env:{SystemRoot:'C:\\Windows',WINDIR:'C:\\Windows',PATH:'C:\\Windows\\System32',HOME:current.home,USERPROFILE:current.home,APPDATA:current.home,LOCALAPPDATA:current.home,TEMP:current.temp,TMP:current.temp,DSH_HOME:current.home,ELECTRON_RUN_AS_NODE:'1',DSH_TELEMETRY_DISABLED:'1'}});
+  if(result.error||result.status!==0||result.stdout.trim()!=='{"status":"empty_setup_session_prepared","modelCalls":0}')throw Error('DSH setup session unavailable');
+  const after=loadSetupAuthority(true);if(after.scopeDigest!==prior.scopeDigest)throw Error('DSH setup changed');
+  stdout.write('{"status":"empty_setup_session_prepared","executionAuthorized":false}\n');return;
+ }
+ if(command==='setup-inspect'){
+  const prior=loadSetupAuthority(true);await confirm('Type INSPECT DSH SETUP to inspect without model dispatch: ','INSPECT DSH SETUP');
+  const host=loadSetupAuthority(true);if(host.scopeDigest!==prior.scopeDigest)throw Error('DSH setup changed');
+  const a=host.record,entry=fileURLToPath(new URL('../dsh/setup-inspection-entry.cjs',import.meta.url));
+  const abort=new AbortController(),stop=()=>abort.abort();process.once('SIGINT',stop);
+  try{
+   const child=spawn(a.dshExecutable,['--expose-internals',entry],{shell:false,windowsHide:true,cwd:host.cwd,stdio:['ignore','pipe','pipe'],
+    env:{SystemRoot:'C:\\Windows',WINDIR:'C:\\Windows',PATH:'C:\\Windows\\System32',HOME:host.home,USERPROFILE:host.home,APPDATA:host.home,LOCALAPPDATA:host.home,TEMP:host.temp,TMP:host.temp,DSH_HOME:host.home,ELECTRON_RUN_AS_NODE:'1',DSH_TELEMETRY_DISABLED:'1',DCO_SETUP_INSPECTION:'1',DCO_MANUAL_INSPECTION:'1'}});
+   const captured=await captureConsultProcess(child,{stdoutLimit:65536,stderrLimit:16384,deadlineMs:30000,cleanupMs:1000,signal:abort.signal,authorize:()=>!abort.signal.aborted});
+   try{
+    const e=captured.evidence;if(e.localClosure!=='observed'||e.executionExit==='unknown'||e.reason!=='closed'||![0,1].includes(e.exitCode))throw Error('DSH setup inspection incomplete');
+    const bytes=captured.inspect();try{
+     const stderr=bytes.stderr.toString('utf8');
+     if(!validSetupInspectionExit(e.exitCode,stderr))throw Error('DSH setup inspection incomplete');
+     const result=parseProfileInspection(bytes.stdout.toString('utf8'));
+     if(result.context?.selection?.provider!==a.coordinatorProvider||result.context?.selection?.model!==a.coordinatorModel)throw Error('DSH setup route changed');
+     const after=loadSetupAuthority(true);if(after.scopeDigest!==prior.scopeDigest||abort.signal.aborted)throw Error('DSH setup changed');
+     stdout.write(JSON.stringify({status:'setup_context_observed',expectedDshContext:result.context,dshConfigDigest:result.digest,modelDispatch:'fenced',executionAuthorized:false})+'\n');
+    }finally{bytes.stdout.fill(0);bytes.stderr.fill(0);}
+   }finally{captured.discard();}
+  }finally{process.removeListener('SIGINT',stop);}return;
  }
  if(command==='prepare-profile'){
   if(!REAL_MANUAL_ENABLED)throw Error('real manual consultation disabled');

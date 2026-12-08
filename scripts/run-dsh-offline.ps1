@@ -53,7 +53,9 @@ try {
   $outTask.Result | Write-Output; $errTask.Result | Write-Output
   if($process.ExitCode -ne 0){
     $expectedInspection=$R7SyntheticChild -and $R7FixtureMode -eq 'inspect' -and $hostPath -eq [IO.Path]::GetFullPath((Join-Path $workspace 'tests/dsh-offline/native-cli-host.cjs')) -and $process.ExitCode -eq 1 -and $outTask.Result.Contains('"inspectionOnly":true') -and $errTask.Result.Contains('DCO_PROFILE_INSPECTION_COMPLETE')
-    if(-not $expectedInspection){throw ('Offline host test failed with exit code '+$process.ExitCode)}
+    $expectedSetupInspection=$hostPath -eq [IO.Path]::GetFullPath((Join-Path $workspace 'tests/dsh-offline/setup-native-context.cjs')) -and $process.ExitCode -eq 1 -and $outTask.Result.Contains('"nativeProfile":true') -and $outTask.Result.Contains('"inferenceFenced":true') -and $errTask.Result.Contains('DCO_PROFILE_INSPECTION_COMPLETE')
+    $expectedSetupEntry=$hostPath -eq [IO.Path]::GetFullPath((Join-Path $workspace 'tests/dsh-offline/setup-native-entry.cjs')) -and $process.ExitCode -eq 1 -and $outTask.Result.Contains('"actualInspectionEntry":true') -and $outTask.Result.Contains('"inferenceFenced":true') -and $errTask.Result.Contains('DCO_PROFILE_INSPECTION_COMPLETE')
+    if(-not $expectedInspection -and -not $expectedSetupInspection -and -not $expectedSetupEntry){throw ('Offline host test failed with exit code '+$process.ExitCode)}
   }
 } finally {
   Assert-NoReparseAncestors $state
