@@ -32,13 +32,13 @@ function contents(path:any){
  if(p.endsWith('manual-evidence.json'))return JSON.stringify(bundle);
  throw Error('unexpected file');
 }
-let configCalls=0,archiveCalls=0,archiveDigest='8'.repeat(64);
+let configCalls=0,archiveCalls=0,archiveDigest='8'.repeat(64),hostEnvironmentDigest='1'.repeat(64);
 mock.module('../src/providers/manual-process.ts',{namedExports:{realModeEnabled:(mode:unknown)=>mode==='observation'||mode==='manual'}});
 mock.module('../src/consult/windows-private-root.ts',{namedExports:{
  resolveWindowsHostFolders:()=>({profile:'C:\\INERT',appData:'C:\\INERT',localAppData:'C:\\INERT',programData:'C:\\INERT',programFiles:'C:\\INERT'}),
  verifyWindowsPrivateRoot:()=>{}
 }});
-mock.module('../src/consult/config-evidence.ts',{namedExports:{verifyConfigurationEvidence:()=>{configCalls++;throw Error('SYNTHETIC_CONFIG_GATE');}}});
+mock.module('../src/consult/config-evidence.ts',{namedExports:{manualExecutionEnvironment:()=>({cwd:'C:\\INERT\\work',temp:'C:\\INERT\\temp',env:{}}),manualEnvironmentDigest:()=>hostEnvironmentDigest,validateConfigurationSources:()=>true,verifyConfigurationEvidence:()=>{configCalls++;throw Error('SYNTHETIC_CONFIG_GATE');}}});
 mock.module('../src/consult/file-integrity.ts',{namedExports:{digestStableFile:()=>'5'.repeat(64),digestDshArchive:()=>{archiveCalls++;return archiveDigest;}}});
 mock.module('../src/consult/code-integrity.ts',{namedExports:{implementationDigest:()=>'7'.repeat(64)}});
 mock.module('../src/consult/manual-record.ts',{namedExports:{ManualAttemptRecord:class{}}});
@@ -66,4 +66,14 @@ test('manual host uses the shared archive identity before proceeding',()=>{
  assert.throws(()=>loadFixedManualHost('manual'),/DSH identity denied/);assert.equal(archiveCalls,before+1);
  archiveDigest='8'.repeat(64);rebuild();let message='';try{loadFixedManualHost('manual');}catch(e){message=(e as Error).message;}
  assert.equal(archiveCalls,before+2);assert.notEqual(message,'DSH identity denied');
+});
+
+test('manual host binds approved environment to the current host environment',()=>{
+ a.mode='manual';a.dshExecutable='C:\\INERT\\dsh.exe';a.dshExecutableDigest='5'.repeat(64);
+ a.dshExecutableVersion='0.2.2-rc.5';a.dshAsarDigest='8'.repeat(64);a.dshProfileDigest='6'.repeat(64);
+ a.responseCompatibilityVerified=true;a.responseEvidenceDigest='9'.repeat(64);a.environmentDigest='1'.repeat(64);
+ archiveDigest='8'.repeat(64);hostEnvironmentDigest='2'.repeat(64);rebuild();
+ assert.throws(()=>loadFixedManualHost('manual'),/manual environment denied/);
+ hostEnvironmentDigest='1'.repeat(64);rebuild();let message='';try{loadFixedManualHost('manual');}catch(e){message=(e as Error).message;}
+ assert.notEqual(message,'manual environment denied');
 });

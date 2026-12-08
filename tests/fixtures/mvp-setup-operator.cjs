@@ -30,7 +30,7 @@ mod('src/dsh/manual-profile.ts',{manualProfileArtifacts:fail});
 mod('src/dsh/profile-storage.ts',{prepareProfileStorage(){if(scenario==='existing')throw Error('existing DSH profile retained');created++;}});
 mod('src/dsh/setup-authority.ts',{loadSetupAuthority:()=>{checks++;if(scenario==='denied')throw Error('setup denied');return {scopeDigest:scenario==='changed'&&checks>1?'b':'a',root:'INERT',artifacts:{},home:'INERT',cwd:'INERT',temp:'INERT',record:{dshExecutable:'INERT'}};},validSetupInspectionExit:fail});
 mod('src/contracts.ts',{digest:fail});mod('src/consult/manual-manifest.ts',{manualArgv:fail});
-mod('src/consult/operator-evidence.ts',{manualInputDigest:fail,operatorScopeDigest:fail,validateOperatorBundle:fail,validateRecovery:fail});
+mod('src/consult/operator-evidence.ts',{manualInputDigest:fail,operatorScopeDigest:fail,STABLE_ATTESTATION_KINDS:[],attestationSetDigest:fail,validateOperatorBundle:fail,validateRecovery:fail});
 mod('src/consult/manual-record.ts',{ManualAttemptRecord:class{constructor(){throw Error('record access denied');}}});
 process.argv=[process.execPath,'operator.ts',session?'setup-session':'setup-profile'];
 (async()=>{await import(pathToFileURL(join(process.cwd(),'src/consult/operator.ts')).href);await new Promise(r=>setTimeout(r,25));

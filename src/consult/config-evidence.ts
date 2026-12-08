@@ -1,6 +1,6 @@
 import {createHash} from 'node:crypto';
 import {existsSync,lstatSync,realpathSync} from 'node:fs';
-import {basename,dirname,isAbsolute,relative,resolve,sep} from 'node:path';
+import {basename,dirname,isAbsolute,join,relative,resolve,sep} from 'node:path';
 import {manualArgv} from './manual-manifest.ts';
 
 // Metadata-only comparison for an operator-reviewed configuration inventory.
@@ -12,6 +12,80 @@ const names=new Set(['settings.json','settings.local.json','managed-settings.jso
 const absentDirectories=new Set(['hooks','plugins','skills']);
 const managedFiles=new Set(['managed-settings.json','managed-mcp.json']);
 const managedDirectory='managed-settings.d';
+
+// The host constructs this environment from Windows known folders, not from
+// model input or caller-provided environment overrides.
+export function manualExecutionEnvironment(folders:any){
+ if(!folders||!['profile','appData','localAppData'].every(k=>typeof folders[k]==='string'&&isAbsolute(folders[k])))throw Error('configuration denied');
+ const root=join(folders.localAppData,'DCO','consult-private'),cwd=join(root,'work'),temp=join(root,'temp');
+ const env=Object.freeze({SystemRoot:'C:\\Windows',WINDIR:'C:\\Windows',PATH:'C:\\Windows\\System32',
+  USERPROFILE:folders.profile,APPDATA:folders.appData,LOCALAPPDATA:folders.localAppData,TEMP:temp,TMP:temp});
+ return Object.freeze({cwd,temp,env});
+}
+export function manualEnvironmentDigest(cwd:string,env:any){
+ const names=['SystemRoot','WINDIR','PATH','USERPROFILE','APPDATA','LOCALAPPDATA','TEMP','TMP'];
+ if(typeof cwd!=='string'||!isAbsolute(cwd)||!env||typeof env!=='object'||Array.isArray(env)||
+  Object.keys(env).sort().join(',')!==[...names].sort().join(',')||names.some(k=>typeof env[k]!=='string'||!env[k]))throw Error('configuration denied');
+ return hash({cwd,env:Object.fromEntries(names.map(k=>[k,env[k]]))});
+}
+const exact=(v:any,keys:string[])=>!!v&&typeof v==='object'&&!Array.isArray(v)&&Object.keys(v).sort().join(',')===[...keys].sort().join(',');
+const hex=(v:unknown)=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v);
+const hour=3600000,day=86400000;
+// reportDigest refers to the retained, sanitized operator evidence record;
+// it is not a claim that the client's complete private output was recorded.
+export function officialClientProvenanceDigest(reportDigest:string,observedAt:number){
+ if(!hex(reportDigest)||!Number.isSafeInteger(observedAt)||observedAt<1)throw Error('configuration denied');
+ return hash({reportDigest,observedAt});
+}
+// A diagnostic's original observation is stable; per-execution applicability
+// and recipient bindings are separate and remain in the approved config scope.
+export function officialClientObservationDigest(source:any){
+ if(!source||typeof source!=='object')throw Error('configuration denied');
+ return hash({assertion:source.assertion,diagnostic:source.diagnostic,observedAt:source.observedAt,
+  resourceDigest:source.resourceDigest,route:source.route,executableDigest:source.executableDigest,
+  executableVersion:source.executableVersion,environmentDigest:source.environmentDigest,
+  remoteStatus:source.remoteStatus,organizationPolicy:source.organizationPolicy,reportDigest:source.reportDigest,provenanceDigest:source.provenanceDigest,
+  limitations:source.limitations,hookCoverage:source.hookCoverage,destinationCoverage:source.destinationCoverage,scope:source.scope});
+}
+function freshUntil(time:any,limit:number,issued:any,expires:any,now:number){
+ return Number.isSafeInteger(time)&&time>0&&Number.isSafeInteger(time+limit)&&time<=issued&&time<=now&&
+  now-time<limit&&expires<=time+limit;
+}
+// Shared by preparation and host verification. The trusted operator's current
+// assertions describe applicability; they do not prove unobserved hooks safe.
+export function validateConfigurationSources(sources:any,a:any,now:number){
+ if(!Array.isArray(sources)||sources.length!==2||!a||!hex(a.coverageDigest)||
+  !Number.isSafeInteger(now)||!Number.isSafeInteger(a.issuedAt)||!Number.isSafeInteger(a.expiresAt)||
+  a.issuedAt>now||a.expiresAt<=now||a.expiresAt-a.issuedAt>hour)throw Error('configuration denied');
+ const seen=new Set<string>();
+ for(const source of sources){
+  if(!source||!['windows-registry','server-managed'].includes(source.kind)||seen.has(source.kind)||source.evidenceDigest!==a.coverageDigest)throw Error('configuration denied');
+  seen.add(source.kind);
+  if(source.assertion==='operator-attested'){
+   if(!exact(source,['kind','assertion','evidenceDigest','observedAt'])||!freshUntil(source.observedAt,hour,a.issuedAt,a.expiresAt,now))throw Error('configuration denied');
+   continue;
+  }
+  if(source.kind!=='server-managed'||source.assertion!=='official_client_observed'||
+   !exact(source,['kind','assertion','evidenceDigest','observedAt','applicableAt','resourceDigest','route','executableDigest','executableVersion','environmentDigest','diagnostic','remoteStatus','organizationPolicy','reportDigest','provenanceDigest','observationDigest','limitations','hookCoverage','destinationCoverage','scope','state','changeStatus','compatibility','inputDigest','recipientSessionDigest','recipientContextDigest','implementationDigest','argvDigest'])||
+   a.mode!=='manual'||!hex(a.environmentDigest)||source.environmentDigest!==a.environmentDigest||
+   source.resourceDigest!==a.resourceDigest||source.route!=='native_team_subscription'||a.economicEvidence?.route!==source.route||
+   source.executableDigest!==a.executableDigest||source.executableVersion!==a.executableVersion||a.executableVersion!=='2.1.334'||
+   source.inputDigest!==a.inputDigest||source.recipientSessionDigest!==a.sessionDigest||source.recipientContextDigest!==a.dshConfigDigest||
+   source.implementationDigest!==a.implementationDigest||source.argvDigest!==a.argvDigest||
+   !hex(source.observationDigest)||source.observationDigest!==officialClientObservationDigest(source)||
+   source.diagnostic!=='claude_doctor'||!['reported_none_configured','reported_configured'].includes(source.remoteStatus)||
+   !['reported_loaded','not_reported'].includes(source.organizationPolicy)||!hex(source.reportDigest)||!hex(source.provenanceDigest)||
+   source.provenanceDigest!==officialClientProvenanceDigest(source.reportDigest,source.observedAt)||
+   typeof source.limitations!=='string'||source.limitations.trim().length<24||source.limitations.length>1024||
+   source.hookCoverage!=='unknown'||source.destinationCoverage!=='unknown'||source.scope!=='ordinary_public_safe_p0'||
+   source.state!=='current'||source.changeStatus!=='no_known_change'||source.compatibility!=='no_known_incompatibility'||
+   a.resourceAuthorized!==true||a.residualRiskAuthorized!==true||a.disclosureAuthorized!==true||a.noTools!==true||
+   source.applicableAt<source.observedAt||
+   !freshUntil(source.observedAt,day,a.issuedAt,a.expiresAt,now)||!freshUntil(source.applicableAt,hour,a.issuedAt,a.expiresAt,now)||
+   hash(manualArgv(a.model))!==a.argvDigest)throw Error('configuration denied');
+ }
+ return true;
+}
 function samePath(a:string,b:string){return a.toLowerCase()===b.toLowerCase();}
 function inside(root:string,path:string){const r=relative(root,path);return r!==''&&r!=='..'&&!r.startsWith('..'+sep)&&!isAbsolute(r);}
 function checkAncestors(path:string,root:string){
@@ -22,7 +96,7 @@ function checkAncestors(path:string,root:string){
   }
   const stat=lstatSync(root);if(!stat.isDirectory()||stat.isSymbolicLink()||!samePath(realpathSync(root),root))throw Error('configuration denied');
 }
-type InactiveContext={model:string;argvDigest:string;coverageDigest:string;managedRoot:string;programFilesRoot?:string;now?:number;approvalIssuedAt?:number;requireExternalSources?:boolean};
+type InactiveContext={model:string;argvDigest:string;coverageDigest:string;managedRoot:string;programFilesRoot?:string;now?:number;approvalIssuedAt?:number;requireExternalSources?:boolean;approval?:any};
 export function verifyConfigurationEvidence(evidence:unknown,allowedRoots:readonly string[],expectedDigest:string,context?:InactiveContext){
   try{
     if(!evidence||typeof evidence!=='object'||Array.isArray(evidence)||
@@ -33,16 +107,9 @@ export function verifyConfigurationEvidence(evidence:unknown,allowedRoots:readon
     if(doc.version!==1||!Array.isArray(doc.entries)||doc.entries.length<1||doc.entries.length>64||hash(doc)!==expectedDigest)throw Error('invalid');
     if(context?.requireExternalSources===true&&!doc.externalSources)throw Error('invalid');
     if(doc.externalSources!==undefined){
-      if(!context||! /^[a-f0-9]{64}$/.test(context.coverageDigest)||!Number.isSafeInteger(context.now)||!Number.isSafeInteger(context.approvalIssuedAt)||
-        context.approvalIssuedAt!>context.now!||!Array.isArray(doc.externalSources)||doc.externalSources.length!==2)throw Error('invalid');
-      const kinds=new Set<string>();
-      for(const source of doc.externalSources){
-        if(!source||typeof source!=='object'||Array.isArray(source)||Object.keys(source).sort().join(',')!=='assertion,evidenceDigest,kind,observedAt'||
-          !['windows-registry','server-managed'].includes(source.kind)||source.assertion!=='operator-attested'||
-          source.evidenceDigest!==context.coverageDigest||!Number.isSafeInteger(source.observedAt)||source.observedAt>context.approvalIssuedAt!||
-          context.now!-source.observedAt>3600000||kinds.has(source.kind))throw Error('invalid');
-        kinds.add(source.kind);
-      }
+      if(!context||!context.approval||context.approval.coverageDigest!==context.coverageDigest||
+        context.approval.issuedAt!==context.approvalIssuedAt||!Number.isSafeInteger(context.now))throw Error('invalid');
+      validateConfigurationSources(doc.externalSources,context.approval,context.now!);
     }
     const seen=new Set<string>();
     for(const item of doc.entries){

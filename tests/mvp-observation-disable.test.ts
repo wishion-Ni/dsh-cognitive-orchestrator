@@ -8,7 +8,7 @@ mock.module('../src/consult/windows-private-root.ts',{namedExports:{
  resolveWindowsHostFolders:()=>{roots++;return {localAppData:'C:\\INERT-DCO-TEST'};},
  verifyWindowsPrivateRoot:()=>{}
 }});
-mock.module('../src/consult/config-evidence.ts',{namedExports:{verifyConfigurationEvidence:()=>{}}});
+mock.module('../src/consult/config-evidence.ts',{namedExports:{manualExecutionEnvironment:()=>({cwd:'C:\\INERT\\work',temp:'C:\\INERT\\temp',env:{}}),manualEnvironmentDigest:()=>'',validateConfigurationSources:()=>true,verifyConfigurationEvidence:()=>{}}});
 mock.module('../src/consult/file-integrity.ts',{namedExports:{digestStableFile:()=>'',digestDshArchive:()=>''}});
 mock.module('../src/consult/code-integrity.ts',{namedExports:{implementationDigest:()=>''}});
 mock.module('../src/consult/manual-record.ts',{namedExports:{ManualAttemptRecord:class{}}});

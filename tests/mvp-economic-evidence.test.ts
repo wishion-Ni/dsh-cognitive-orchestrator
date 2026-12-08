@@ -65,6 +65,14 @@ test('operator templates default to unknown economic evidence and no authority',
   assert.equal(template.approval.economicEvidence.kind,'');assert.equal(template.approval.economicEvidence.state,'unknown');
   assert.equal(template.approval.manualApproved,false);assert.equal(template.approval.allocationAuthorized,false);
   assert.equal(Object.hasOwn(template.approval,'creditsDisabled'),false);
+  if(mode==='manual'){
+   const source=template.configuration.externalSources.find((v:any)=>v.kind==='server-managed');
+   assert.equal(source.assertion,'official_client_observed');assert.equal(source.state,'unknown');
+   assert.equal(source.hookCoverage,'unknown');assert.equal(source.destinationCoverage,'unknown');
+   assert.equal(source.observedAt,null);assert.equal(source.applicableAt,null);assert.equal(template.approval.environmentDigest,'');assert.equal(template.approval.attestationsDigest,'');
+   const stable=template.attestations.find((v:any)=>v.kind==='implementationReviewed');
+   assert.equal(stable.observedAt,null);assert.equal(stable.applicableAt,null);assert.equal(stable.state,'unknown');
+  }
  }
 });
 test('economic source and state are bound to the approved scope',()=>{

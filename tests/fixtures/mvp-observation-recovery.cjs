@@ -33,6 +33,7 @@ mod('src/providers/manual-response.ts',{scan(){}});
 mod('src/providers/manual-process.ts',{REAL_MANUAL_ENABLED:manualEnabled,REAL_OBSERVATION_ENABLED:true,realModeEnabled:m=>m==='observation'||manualEnabled&&m==='manual',issueOfficialObservationCapability:fail,runOfficialObservation:fail});
 mod('src/consult/windows-private-root.ts',{resolveWindowsHostFolders:()=>({localAppData:'C:\\INERT-DCO'}),verifyWindowsPrivateRoot(){}});
 mod('src/consult/manual-host.ts',{loadFixedManualHost:fail});
+mod('src/consult/config-evidence.ts',{manualExecutionEnvironment:fail,manualEnvironmentDigest:fail,officialClientObservationDigest:fail,officialClientProvenanceDigest:fail});
 mod('src/consult/code-integrity.ts',{implementationDigest:()=>{digestChecks++;return scenario==='recover-old-implementation'||scenario==='recover-implementation-race'&&confirmed?'b'.repeat(64):'a'.repeat(64);}});
 mod('src/consult/file-integrity.ts',{digestStableFile:fail,digestDshArchive:fail});
 mod('src/consult/capture.ts',{captureConsultProcess:fail});
@@ -42,7 +43,7 @@ mod('src/dsh/profile-storage.ts',{prepareProfileStorage:fail});
 mod('src/dsh/manual-profile.ts',{manualProfileArtifacts:fail});
 mod('src/contracts.ts',{digest:fail});
 mod('src/consult/manual-manifest.ts',{manualArgv:fail});
-mod('src/consult/operator-evidence.ts',{manualInputDigest:fail,operatorScopeDigest:fail,
+mod('src/consult/operator-evidence.ts',{manualInputDigest:fail,operatorScopeDigest:fail,STABLE_ATTESTATION_KINDS:[],attestationSetDigest:fail,
  validateOperatorBundle:()=>{if(scenario==='recover-stale')throw Error('stale');},
  validateRecovery:()=>{checks++;if(scenario==='recover-unresolved'||scenario==='recover-race'&&checks===2)throw Error('unresolved');}});
 mod('src/consult/manual-record.ts',{ManualAttemptRecord:class{snapshot(){records++;return scenario==='archive-unresolved'?[{local_closure:'unknown'}]:[];}close(){}}});

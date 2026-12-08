@@ -15,12 +15,13 @@ import {prepareProfileStorage} from '../dsh/profile-storage.ts';
 import {manualProfileArtifacts} from '../dsh/manual-profile.ts';
 import {digest} from '../contracts.ts';
 import {manualArgv} from './manual-manifest.ts';
-import {manualInputDigest,operatorScopeDigest,validateOperatorBundle,validateRecovery} from './operator-evidence.ts';
+import {manualInputDigest,operatorScopeDigest,validateOperatorBundle,validateRecovery,STABLE_ATTESTATION_KINDS,attestationSetDigest} from './operator-evidence.ts';
 import {ManualAttemptRecord} from './manual-record.ts';
 import {loadSetupAuthority,validSetupInspectionExit} from '../dsh/setup-authority.ts';
 import {digestStableFile,digestDshArchive} from './file-integrity.ts';
 import {sessionProcessFailure} from '../dsh/session-seed.ts';
 import {captureConsultProcess} from './capture.ts';
+import {manualExecutionEnvironment,manualEnvironmentDigest,officialClientObservationDigest,officialClientProvenanceDigest} from './config-evidence.ts';
 
 function readDraft(path:string){
  if(typeof path!=='string'||!path.toLowerCase().endsWith('.dco-evidence.json'))throw Error('evidence file denied');
@@ -130,9 +131,21 @@ async function main(){
    dshExecutableVersion:null,dshAsarDigest:null,dshProfileDigest:null,issuedAt:null,expiresAt:null,
    economicEvidence:{kind:'',resourceDigest:'',route:'native_team_subscription',assertion:'',source:'',sourceDigest:'',confirmedAt:null,observedAt:null,scope:'ordinary_public_safe_p0',limitations:'',state:'unknown'}};
   for(const k of keys)approval[k]=false;approval.responseCompatibilityVerified=false;approval.responseEvidenceDigest=null;
+  if(arg==='manual'){approval.environmentDigest='';approval.attestationsDigest='';}
   const kinds=[...keys,...(arg==='manual'?['responseCompatibilityVerified']:[])];
   const template:any={approval,configuration:{version:1,entries:[],externalSources:[]},attestations:kinds.map(kind=>({kind,summary:'',referenceDigest:'',scopeDigest:'',observedAt:null}))};
-  if(arg==='manual'){template.controllerOptions=null;template.plannedRequest=null;template.dshSessionId='';template.expectedDshContext=null;}
+  if(arg==='manual'){
+   template.controllerOptions=null;template.plannedRequest=null;template.dshSessionId='';template.expectedDshContext=null;
+   for(const item of template.attestations)if(STABLE_ATTESTATION_KINDS.includes(item.kind)){item.applicableAt=null;item.state='unknown';}
+   template.configuration.externalSources=[
+    {kind:'windows-registry',assertion:'operator-attested',evidenceDigest:'',observedAt:null},
+    {kind:'server-managed',assertion:'official_client_observed',evidenceDigest:'',observedAt:null,applicableAt:null,
+     resourceDigest:'',route:'native_team_subscription',executableDigest:'',executableVersion:'2.1.334',environmentDigest:'',
+     diagnostic:'claude_doctor',remoteStatus:'unknown',organizationPolicy:'not_reported',reportDigest:'',provenanceDigest:'',observationDigest:'',limitations:'',
+     hookCoverage:'unknown',destinationCoverage:'unknown',scope:'ordinary_public_safe_p0',state:'unknown',changeStatus:'unknown',compatibility:'unknown',
+     inputDigest:'',recipientSessionDigest:'',recipientContextDigest:'',implementationDigest:'',argvDigest:''}
+   ];
+  }
   stdout.write(JSON.stringify(template,null,2)+'\n');return;
  }
  if(command==='plan-argv'){
@@ -148,6 +161,13 @@ async function main(){
    result.sessionDigest=createHash('sha256').update(bundle.dshSessionId,'utf8').digest('hex');
    result.dshConfigDigest=createHash('sha256').update(JSON.stringify(bundle.expectedDshContext)).digest('hex');
    result.dshProfileDigest=manualProfileArtifacts({provider:a.coordinatorProvider,model:a.coordinatorModel}).digest;
+   if(Object.hasOwn(a,'environmentDigest')){const e=manualExecutionEnvironment(resolveWindowsHostFolders());result.environmentDigest=manualEnvironmentDigest(e.cwd,e.env);}
+   if(Object.hasOwn(a,'attestationsDigest'))result.attestationsDigest=attestationSetDigest(bundle.attestations);
+   const official=config.externalSources?.find((v:any)=>v?.kind==='server-managed'&&v.assertion==='official_client_observed');
+   if(official&&typeof official.reportDigest==='string'&&/^[a-f0-9]{64}$/.test(official.reportDigest)&&Number.isSafeInteger(official.observedAt)&&official.observedAt>0){
+    result.officialClientProvenanceDigest=officialClientProvenanceDigest(official.reportDigest,official.observedAt);
+    result.officialClientObservationDigest=officialClientObservationDigest({...official,provenanceDigest:result.officialClientProvenanceDigest});
+   }
   }
   stdout.write(JSON.stringify(result)+'\n');return;
  }

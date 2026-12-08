@@ -3,7 +3,7 @@ import {spawnSync} from 'node:child_process';
 import {existsSync,lstatSync,readFileSync,realpathSync} from 'node:fs';
 import {isAbsolute,join,parse,dirname} from 'node:path';
 import {resolveWindowsHostFolders,verifyWindowsPrivateRoot} from './windows-private-root.ts';
-import {verifyConfigurationEvidence} from './config-evidence.ts';
+import {verifyConfigurationEvidence,manualExecutionEnvironment,manualEnvironmentDigest} from './config-evidence.ts';
 import {validateOperatorBundle} from './operator-evidence.ts';
 import {digestStableFile,digestDshArchive} from './file-integrity.ts';
 import {implementationDigest} from './code-integrity.ts';
@@ -44,16 +44,19 @@ export function loadFixedManualHost(mode:'manual'|'observation'='manual'){
  const folders=resolveWindowsHostFolders(),root=join(folders.localAppData,'DCO','consult-private'),boundary=parse(root).root;
  verifyWindowsPrivateRoot(root,boundary,['manual-approval.json','manual-configuration.json','manual-evidence.json','manual-execution.sqlite']);
  if(existsSync(join(root,'manual.disabled')))throw Error('manual host disabled');
- const cwd=join(root,'work'),temp=join(root,'temp');
+ const {cwd,temp,env}=manualExecutionEnvironment(folders);
  verifyWindowsPrivateRoot(cwd,root,[]);verifyWindowsPrivateRoot(temp,root,[]);
  const file=join(root,'manual-approval.json'),before=lstatSync(file);
  if(before.size<1||before.size>32768||before.isSymbolicLink())throw Error('manual host denied');
  const raw=readFileSync(file,'utf8'),after=lstatSync(file);
  if(before.size!==after.size||before.mtimeMs!==after.mtimeMs||before.ctimeMs!==after.ctimeMs)throw Error('manual host denied');
  const a=JSON.parse(raw);
- if(JSON.stringify(a)!==raw||!keys(a,['version','mode','resourceDigest','grantDigest','grantId','taskId','inputDigest','sessionDigest','dshConfigDigest','coordinatorProvider','coordinatorModel','executable','executableDigest','executableVersion','model',
+ const approvalKeys=['version','mode','resourceDigest','grantDigest','grantId','taskId','inputDigest','sessionDigest','dshConfigDigest','coordinatorProvider','coordinatorModel','executable','executableDigest','executableVersion','model',
   'configurationDigest','coverageDigest','argvDigest','allocationDigest','implementationDigest','dshExecutable','dshExecutableDigest','dshExecutableVersion','dshAsarDigest','dshProfileDigest','issuedAt','expiresAt','economicEvidence','policyAdopted','resourceAuthorized','nativeRoute','configurationReviewed','noTools','retentionApproved',
-  'noMaterialConflict','residualRiskAuthorized','allocationAuthorized','manualApproved','implementationReviewed','disclosureAuthorized','responseCompatibilityVerified','responseEvidenceDigest']))throw Error('manual host denied');
+  'noMaterialConflict','residualRiskAuthorized','allocationAuthorized','manualApproved','implementationReviewed','disclosureAuthorized','responseCompatibilityVerified','responseEvidenceDigest'];
+ if(Object.hasOwn(a,'environmentDigest'))approvalKeys.push('environmentDigest');
+ if(Object.hasOwn(a,'attestationsDigest'))approvalKeys.push('attestationsDigest');
+ if(JSON.stringify(a)!==raw||!keys(a,approvalKeys))throw Error('manual host denied');
  const flags=['policyAdopted','resourceAuthorized','nativeRoute','configurationReviewed','noTools','retentionApproved',
   'noMaterialConflict','residualRiskAuthorized','allocationAuthorized','manualApproved','implementationReviewed','disclosureAuthorized'];
  if(a.version!==1||a.mode!==mode||(mode==='manual'?(a.responseCompatibilityVerified!==true||!digest(a.responseEvidenceDigest)):(a.responseCompatibilityVerified!==false||a.responseEvidenceDigest!==null))||flags.some(k=>a[k]!==true)||!digest(a.resourceDigest)||!digest(a.grantDigest)||!digest(a.inputDigest)||
@@ -65,6 +68,7 @@ export function loadFixedManualHost(mode:'manual'|'observation'='manual'){
   a.expiresAt-a.issuedAt>3600000)throw Error('manual host denied');
  if(mode==='manual'&&(digestStableFile(a.dshExecutable)!==a.dshExecutableDigest||
   digestDshArchive(a.dshExecutable)!==a.dshAsarDigest))throw Error('DSH identity denied');
+ if(Object.hasOwn(a,'environmentDigest')&&manualEnvironmentDigest(cwd,env)!==a.environmentDigest)throw Error('manual environment denied');
  const argv=manualArgv(a.model);
  if(sha(JSON.stringify(argv))!==a.argvDigest)throw Error('manual host denied');
  const configFile=join(root,'manual-configuration.json'),configBefore=lstatSync(configFile);
@@ -81,10 +85,8 @@ export function loadFixedManualHost(mode:'manual'|'observation'='manual'){
  if(mode==='manual'){const db=new ManualAttemptRecord(root,'open');try{if(!db.hasObservedFraming(a.resourceDigest,a.executableDigest,a.responseEvidenceDigest))throw Error('response evidence unavailable');}finally{db.close();}}
  verifyConfigurationEvidence(configuration,[folders.profile,folders.appData,folders.localAppData,folders.programData,root],a.configurationDigest,
   {model:a.model,argvDigest:a.argvDigest,coverageDigest:a.coverageDigest,managedRoot:join(folders.programFiles,'ClaudeCode'),
-   programFilesRoot:folders.programFiles,now:Date.now(),approvalIssuedAt:a.issuedAt,requireExternalSources:true});
- if(configuration.externalSources.some((v:any)=>!Number.isSafeInteger(v.observedAt+3600000)||a.expiresAt>v.observedAt+3600000))throw Error('manual host denied');
+   programFilesRoot:folders.programFiles,now:Date.now(),approvalIssuedAt:a.issuedAt,requireExternalSources:true,approval:a});
  verifyExecutable(a.executable);
  return Object.freeze({record:Object.freeze(a),recordDigest:sha(raw),configurationDigest:sha(configRaw),root,cwd,temp,folders,argv,
-  env:Object.freeze({SystemRoot:'C:\\Windows',WINDIR:'C:\\Windows',PATH:'C:\\Windows\\System32',
-   USERPROFILE:folders.profile,APPDATA:folders.appData,LOCALAPPDATA:folders.localAppData,TEMP:temp,TMP:temp})});
+  env});
 }
