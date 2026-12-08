@@ -12,16 +12,22 @@ an ordinary DSH profile. It registers no model-callable tool and creates no
 state at load time. Daily is off until a validated policy and a current
 enablement exist under the private Daily root.
 
-The command builds one `Daily` approval from a stable policy plus the exact
-task text, computes every grant/input/session/config/argv digest, runs one
-fixed no-tools Claude process in the fixed private work/temp environment, and
-publishes the parsed candidate once through the existing one-shot release
-authority into the caller's Session. It does not start a second DSH coordinator
-process, seed a separate Session, or ask a model to select a model, executable,
-root or allocation. This first release accepts public-safe text only;
-`--input` and `--read` are deferred. The attempt record is the existing
-canonical `consult-private/manual-execution.sqlite`; Daily never creates a
-second ledger.
+The command is registered through the native DSH human-command API and is
+invoked through its native command service; no model-callable tool is
+registered. The command builds one `Daily` approval from a stable policy plus the exact
+task text, computes every grant/input/session/config/argv digest, and binds
+the stable policy scope together with the actual caller Session/input/context
+in an applicability digest. It runs one fixed no-tools Claude process in the
+fixed private work/temp environment and publishes the parsed candidate once
+through the existing one-shot release authority into the caller's Session. It
+does not start a second DSH coordinator process, seed a separate Session, or
+ask a model to select a model, executable, root or allocation. This first
+release accepts public-safe text only; `--input` and `--read` are deferred. The
+attempt record is the existing canonical
+`consult-private/manual-execution.sqlite`; Daily never creates a second ledger.
+The configuration digest uses the accepted Manual `JSON.stringify`
+convention. Actual file metadata, the Windows known-folder Registry read and
+operator-attested Claude registry evidence remain distinct checks.
 
 ## Prerequisites
 
@@ -50,6 +56,7 @@ second ledger.
 /dco consult --dry-run [--mode review] <task>
 /dco consult [--mode review] <task>
 /dco policy update <private-policy.json>
+/dco policy renew
 ```
 
 `--dry-run` builds and validates the exact request but performs no persistence
@@ -67,10 +74,12 @@ release.
    current enablement (at most one hour).
 5. Run `/dco consult --dry-run ...`; inspect the task, mode, model, deadline
    and request identity. Then run the same command without `--dry-run`.
-6. To renew, run `/dco policy update <new-policy.json>`; this retains the prior
-   policy archive, response observation, economic evidence and attestations,
-   updates current configuration/implementation evidence, and removes
-   `daily.enabled` so `/dco enable` is explicit again.
+6. To renew after expiry, run `/dco policy renew`; the host retains the prior
+   policy archive, response observation, provenance, observationDigest,
+   economic evidence and attestations, updates only current applicability, and
+   removes `daily.enabled`. For a reviewed implementation/configuration change
+   use `/dco policy update <new-policy.json>`; a changed implementation needs a
+   new implementation-review binding.
 7. On completion, failure, cancellation or any ambiguity, run `/dco disable`.
    Do not retry an unknown result; the retained canonical record fences the
    same task and cross-mode conflicts.

@@ -3,7 +3,8 @@ import {runDailyProcess} from '../consult/daily-process.ts';
 
 export type DailyBackendPlan={
   root:string;ledgerRoot:string;approval:any;approvalJson:string;executable:string;argv:readonly string[];cwd:string;env:NodeJS.ProcessEnv;
-  stdoutLimit:number;stderrLimit:number;deadlineMs:number;cleanupMs:number;lastFailure:string|null;revalidate:()=>void;
+  stdoutLimit:number;stderrLimit:number;deadlineMs:number;cleanupMs:number;lastFailure:string|null;
+  revalidateHost?:(attemptId?:string)=>void;currentAttemptId?:string;verifyLedger?:()=>void;
 };
 
 // The Daily command path uses the same branded official-backend seam as Manual,
@@ -16,5 +17,5 @@ export function createDailyBackend(plan:DailyBackendPlan){
     coordinatorProvider:plan.approval.coordinatorProvider,coordinatorModel:plan.approval.coordinatorModel};
   return createOfficialBackend(binding,
     (packet,input,signal,revalidate)=>runDailyProcess(plan,input,signal,packet.attemptId,revalidate),
-    plan.revalidate);
+    ()=>plan.revalidateHost?.(plan.currentAttemptId),{once:true});
 }

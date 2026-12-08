@@ -11,7 +11,7 @@ export type DailyProcessPlan={
   root:string;ledgerRoot:string;approval:any;approvalJson:string;
   executable:string;argv:readonly string[];cwd:string;env:NodeJS.ProcessEnv;
   stdoutLimit:number;stderrLimit:number;deadlineMs:number;cleanupMs:number;
-  lastFailure:string|null;
+  lastFailure:string|null;revalidateHost?:(attemptId?:string)=>void;currentAttemptId?:string;verifyLedger?:()=>void;
 };
 
 // A Daily attempt uses the ONE canonical ManualAttemptRecord in consult-private,
@@ -22,6 +22,7 @@ export async function runDailyProcess(plan:DailyProcessPlan,input:string,signal:
     typeof attemptId!=='string'||!/^[a-f0-9-]{36}$/.test(attemptId)||typeof revalidate!=='function')throw Error('daily process denied');
   if(sha(input)!==plan.approval.inputDigest)throw Error('daily input denied');
   plan.lastFailure=null;
+  try{plan.verifyLedger?.();}catch{plan.lastFailure='ledger_unavailable';throw Error('daily ledger unavailable');}
   const file=join(plan.ledgerRoot,'manual-execution.sqlite');
   if(!existsSync(file)){plan.lastFailure='ledger_unavailable';throw Error('daily ledger unavailable');}
   let record:ManualAttemptRecord|undefined,captured:any,started=false;
@@ -32,6 +33,12 @@ export async function runDailyProcess(plan:DailyProcessPlan,input:string,signal:
   try{
     record=new ManualAttemptRecord(plan.ledgerRoot,'open');
     record.begin(binding);revalidate();
+    plan.currentAttemptId=attemptId;plan.revalidateHost?.(attemptId);
+    if(signal?.aborted||Date.now()>=plan.approval.expiresAt){
+      record.observe(binding,null,'observed');
+      plan.lastFailure=signal?.aborted?'cancelled':'timeout';
+      return null;
+    }
     started=true;
     captured=await launchClaude({executable:plan.executable,argv:plan.argv,cwd:plan.cwd,env:plan.env,
       input:Buffer.from(input,'utf8'),stdoutLimit:plan.stdoutLimit,stderrLimit:plan.stderrLimit,

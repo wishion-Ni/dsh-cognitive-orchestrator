@@ -15,6 +15,7 @@ when DSH loads. Daily is off until a validated `policy.json` and a current
 - `/dco policy validate <file>`
 - `/dco policy install <file>`
 - `/dco policy update <file>`
+- `/dco policy renew`
 
 This first release accepts public-safe text only. `--input` and `--read` are
 deferred. The command builds one grant, budget, request, session/config
@@ -45,9 +46,10 @@ Then, in a private operator session:
 3. `/dco policy install <file>` -> create-only installation after host checks.
 4. `/dco enable` -> bounded current enablement (at most one hour).
 5. `/dco consult ...` -> one human-triggered consultation.
-6. `/dco policy update <file>` -> retain prior policy, response observation,
-   economic evidence and attestations while renewing current configuration;
-   prior policy is archived under `policies/` and enablement must be renewed.
+6. `/dco policy renew` -> host-constructed renewal of current applicability
+   without re-observing response compatibility; `/dco policy update <file>` is
+   for reviewed implementation/configuration changes. Prior policy is archived
+   under `policies/` and enablement must be renewed.
 
 ## Limits
 

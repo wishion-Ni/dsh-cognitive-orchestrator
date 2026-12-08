@@ -22,22 +22,28 @@ export type DailyPolicy={
   adapterVersion:'official-cli-2.1.334';executable:string;executableDigest:string;executableVersion:'2.1.334';
   model:string;coordinatorProvider:string;coordinatorModel:string;classification:'public-safe';
   argvDigest:string;environmentDigest:string;configuration:any;configurationDigest:string;coverageDigest:string;
-  economicEvidence:any;responseCompatibility:any;implementationDigest:string;recipientScope:typeof DAILY_RECIPIENT_SCOPE;
-  toolScope:'none';fileInputs:false;ownerDomain:'personal'|'organization';scopes:string[];baseline:string;
+  economicEvidence:any;responseCompatibility:any;implementationDigest:string;
+  implementationReview:{referenceDigest:string;observedAt:number};implementationReviewDigest:string;
+  recipientScope:typeof DAILY_RECIPIENT_SCOPE;toolScope:'none';fileInputs:false;ownerDomain:'personal'|'organization';scopes:string[];baseline:string;
   inputDigest:string;sessionDigest:string;dshConfigDigest:string;resourceAuthorized:true;residualRiskAuthorized:true;
   disclosureAuthorized:true;noTools:true;attestations:any[];issuedAt:number;expiresAt:number;
 };
 
 const policyKeys=['version','mode','resourceDigest','nativeRoute','provider','adapterVersion','executable','executableDigest',
   'executableVersion','model','coordinatorProvider','coordinatorModel','classification','argvDigest','environmentDigest','configuration','configurationDigest','coverageDigest',
-  'economicEvidence','responseCompatibility','implementationDigest','recipientScope','toolScope','fileInputs','ownerDomain',
+  'economicEvidence','responseCompatibility','implementationDigest','implementationReview','implementationReviewDigest',
+  'recipientScope','toolScope','fileInputs','ownerDomain',
   'scopes','baseline','inputDigest','sessionDigest','dshConfigDigest','resourceAuthorized','residualRiskAuthorized',
   'disclosureAuthorized','noTools','attestations','issuedAt','expiresAt'];
 const responseKeys=['verified','resultDigest','observedAt','executableDigest','resourceDigest','state','scope'];
 const attestationKeys=['kind','summary','referenceDigest','observedAt'];
 const configurationKeys=['version','entries','externalSources'];
+const reviewKeys=['referenceDigest','observedAt'];
 
-export function validateDailyPolicy(value:any,now=Date.now()){
+export function validateDailyPolicy(value:any,now=Date.now(),options:{historical?:boolean}={}){
+  const configurationDigestMatches=exact(value?.configuration,configurationKeys)&&
+    (sha(JSON.stringify(value.configuration))===value?.configurationDigest||
+      (options.historical===true&&sha(canonical(value.configuration))===value?.configurationDigest));
   if(!exact(value,policyKeys)||value.version!==2||value.mode!=='daily'||!hex(value.resourceDigest)||
     value.nativeRoute!=='native_team_subscription'||value.provider!=='official-claude-code'||
     value.adapterVersion!=='official-cli-2.1.334'||typeof value.executable!=='string'||!isAbsolute(value.executable)||
@@ -48,25 +54,32 @@ export function validateDailyPolicy(value:any,now=Date.now()){
     !exact(value.configuration,configurationKeys)||value.configuration.version!==1||!Array.isArray(value.configuration.entries)||
     value.configuration.entries.length<1||value.configuration.entries.length>64||!Array.isArray(value.configuration.externalSources)||
     value.configuration.externalSources.length!==2||value.configuration.externalSources.some((s:any)=>!s||!hex(s.evidenceDigest)||s.evidenceDigest!==value.coverageDigest)||
-    !hex(value.configurationDigest)||sha(canonical(value.configuration))!==value.configurationDigest||!hex(value.coverageDigest)||
-    !hex(value.implementationDigest)||value.implementationDigest!==implementationDigest()||
+    !hex(value.configurationDigest)||!configurationDigestMatches||!hex(value.coverageDigest)||
+    !hex(value.implementationDigest)||(options.historical!==true&&value.implementationDigest!==implementationDigest())||
+    !exact(value.implementationReview,reviewKeys)||!hex(value.implementationReview.referenceDigest)||
+    !Number.isSafeInteger(value.implementationReview.observedAt)||value.implementationReview.observedAt<1||
+    !hex(value.implementationReviewDigest)||
+    value.implementationReviewDigest!==sha(canonical({implementationDigest:value.implementationDigest,
+      referenceDigest:value.implementationReview.referenceDigest,observedAt:value.implementationReview.observedAt}))||
     value.recipientScope!==DAILY_RECIPIENT_SCOPE||value.toolScope!=='none'||value.fileInputs!==false||
     !['personal','organization'].includes(value.ownerDomain)||!Array.isArray(value.scopes)||value.scopes.length!==0||
     !text(value.baseline,1,128)||!hex(value.inputDigest)||!hex(value.sessionDigest)||!hex(value.dshConfigDigest)||
     value.resourceAuthorized!==true||value.residualRiskAuthorized!==true||value.disclosureAuthorized!==true||value.noTools!==true||
-    !Number.isSafeInteger(value.issuedAt)||!Number.isSafeInteger(value.expiresAt)||value.issuedAt>now||now>=value.expiresAt||
-    value.expiresAt-value.issuedAt>3600000)throw Error('daily policy denied');
+    !Number.isSafeInteger(value.issuedAt)||!Number.isSafeInteger(value.expiresAt)||value.expiresAt<=value.issuedAt||
+    (options.historical!==true&&(value.issuedAt>now||now>=value.expiresAt))||value.expiresAt-value.issuedAt>3600000)throw Error('daily policy denied');
   const r=value.responseCompatibility;
   if(!exact(r,responseKeys)||r.verified!==true||r.state!=='current'||r.scope!=='ordinary_public_safe_p0'||
     !hex(r.resultDigest)||!hex(r.executableDigest)||!hex(r.resourceDigest)||r.executableDigest!==value.executableDigest||
     r.resourceDigest!==value.resourceDigest||!Number.isSafeInteger(r.observedAt)||r.observedAt<1||r.observedAt>value.issuedAt)
     throw Error('daily policy denied');
-  validateEconomicEvidence(value.economicEvidence,value,now);
+  validateEconomicEvidence(value.economicEvidence,value,options.historical===true?value.issuedAt:now);
   if(!Array.isArray(value.attestations)||value.attestations.length!==DAILY_ATTESTATION_KINDS.length)throw Error('daily policy denied');
   const seen=new Set<string>();
   for(const a of value.attestations){
     if(!exact(a,attestationKeys)||!DAILY_ATTESTATION_KINDS.includes(a.kind)||seen.has(a.kind)||!text(a.summary,24,2048)||
       !hex(a.referenceDigest)||!Number.isSafeInteger(a.observedAt)||a.observedAt<1||a.observedAt>value.issuedAt)throw Error('daily policy denied');
+    if(a.kind==='implementationReviewed'&&(a.referenceDigest!==value.implementationReview.referenceDigest||
+      a.observedAt!==value.implementationReview.observedAt))throw Error('daily policy denied');
     seen.add(a.kind);
   }
   if(seen.size!==DAILY_ATTESTATION_KINDS.length)throw Error('daily policy denied');
@@ -92,7 +105,8 @@ export function dailyPolicyTemplate(now=Date.now()){
       assertion:'allowance_exhaustion_stops_without_extra_charge',source:'resource_user',sourceDigest:'',confirmedAt:null,
       observedAt:null,scope:'ordinary_public_safe_p0',limitations:'',state:'unknown'},
     responseCompatibility:{verified:false,resultDigest:'',observedAt:null,executableDigest:'',resourceDigest:'',state:'unknown',scope:'ordinary_public_safe_p0'},
-    implementationDigest:'',recipientScope:DAILY_RECIPIENT_SCOPE,toolScope:'none',fileInputs:false,ownerDomain:'personal',scopes:[],
+    implementationDigest:'',implementationReview:{referenceDigest:'',observedAt:null},implementationReviewDigest:'',
+    recipientScope:DAILY_RECIPIENT_SCOPE,toolScope:'none',fileInputs:false,ownerDomain:'personal',scopes:[],
     baseline:'e4bf60fd5ff8ad93a4b2c02d2c72dce53027ad18',inputDigest:'',sessionDigest:'',dshConfigDigest:'',
     resourceAuthorized:false,residualRiskAuthorized:false,disclosureAuthorized:false,noTools:false,
     attestations:DAILY_ATTESTATION_KINDS.map(kind=>({kind,summary:'',referenceDigest:'',observedAt:null})),
@@ -164,22 +178,27 @@ export function buildDailyBundle(policy:DailyPolicy,input:DailyRequestInput,cont
   const inputDigest=manualInputDigest(controllerOptions,request);
   const sessionDigest=sha(context.sessionId),dshConfigDigest=sha(context.config);
   const expectedDshContext=context.expected;
-  const configuration=p.configuration;
+  const configuration=p.configuration,impl=implementationDigest();
+  const applicabilityBinding={policyDigest:sha(canonical(p)),
+    stable:{inputDigest:p.inputDigest,sessionDigest:p.sessionDigest,dshConfigDigest:p.dshConfigDigest},
+    actual:{inputDigest,sessionDigest,dshConfigDigest},implementationDigest:impl,
+    implementationReviewDigest:p.implementationReviewDigest,environmentDigest:p.environmentDigest,
+    configurationDigest:p.configurationDigest,argvDigest,recipientScope:p.recipientScope,toolScope:p.toolScope,fileInputs:p.fileInputs};
   const approval={version:2,mode:'daily',resourceDigest:p.resourceDigest,grantDigest:digest(grant),grantId,taskId,
     inputDigest,sessionDigest,dshConfigDigest,coordinatorProvider:p.coordinatorProvider,coordinatorModel:p.coordinatorModel,
     executable:p.executable,executableDigest:p.executableDigest,executableVersion:p.executableVersion,model:p.model,
     configurationDigest:p.configurationDigest,coverageDigest:p.coverageDigest,argvDigest,allocationDigest:sha(canonical({grantId,requestId})),
-    implementationDigest:implementationDigest(),environmentDigest:p.environmentDigest,issuedAt,expiresAt,
+    implementationDigest:impl,implementationReviewDigest:p.implementationReviewDigest,environmentDigest:p.environmentDigest,issuedAt,expiresAt,
     economicEvidence:structuredClone(p.economicEvidence),...flags,responseEvidenceDigest:p.responseCompatibility.resultDigest,
     policyDigest:sha(canonical(p)),attestationsDigest:sha(canonical(p.attestations)),recipientScope:p.recipientScope,
-    toolScope:p.toolScope,fileInputs:p.fileInputs};
+    toolScope:p.toolScope,fileInputs:p.fileInputs,applicabilityBindingDigest:sha(canonical(applicabilityBinding))};
   const bundle={approval,configuration,controllerOptions,plannedRequest:request,expectedDshContext,requestId};
   return Object.freeze({bundle:Object.freeze(bundle),policyDigest:approval.policyDigest,scopeDigest:sha(canonical(approval))});
 }
 
 const approvalKeys=['version','mode','resourceDigest','grantDigest','grantId','taskId','inputDigest','sessionDigest','dshConfigDigest',
   'coordinatorProvider','coordinatorModel','executable','executableDigest','executableVersion','model','configurationDigest',
-  'coverageDigest','argvDigest','allocationDigest','implementationDigest','environmentDigest','issuedAt','expiresAt','economicEvidence',
+  'coverageDigest','argvDigest','allocationDigest','implementationDigest','implementationReviewDigest','environmentDigest','issuedAt','expiresAt','economicEvidence','applicabilityBindingDigest',
   'policyAdopted','resourceAuthorized','nativeRoute','configurationReviewed','noTools','retentionApproved','noMaterialConflict',
   'residualRiskAuthorized','allocationAuthorized','manualApproved','implementationReviewed','disclosureAuthorized',
   'responseCompatibilityVerified','responseEvidenceDigest','policyDigest','attestationsDigest','recipientScope','toolScope','fileInputs'];
@@ -189,7 +208,7 @@ export function validateDailyBundle(bundle:any,policy:DailyPolicy,context:any,no
   const p=validateDailyPolicy(policy,now).policy,a=bundle?.approval;
   if(!exact(bundle,bundleKeys)||!exact(a,approvalKeys)||a.version!==2||a.mode!=='daily'||!hex(a.resourceDigest)||!hex(a.grantDigest)||
     !hex(a.inputDigest)||!hex(a.sessionDigest)||!hex(a.dshConfigDigest)||!hex(a.configurationDigest)||!hex(a.coverageDigest)||
-    !hex(a.argvDigest)||!hex(a.allocationDigest)||!hex(a.implementationDigest)||!hex(a.environmentDigest)||!hex(a.responseEvidenceDigest)||
+    !hex(a.argvDigest)||!hex(a.allocationDigest)||!hex(a.implementationDigest)||!hex(a.implementationReviewDigest)||!hex(a.environmentDigest)||!hex(a.responseEvidenceDigest)||!hex(a.applicabilityBindingDigest)||
     !hex(a.policyDigest)||!hex(a.attestationsDigest)||!text(a.grantId,1,256)||!text(a.taskId,1,256)||
     !text(a.coordinatorProvider,1,256)||!text(a.coordinatorModel,1,256)||typeof a.executable!=='string'||!hex(a.executableDigest)||
     a.executableVersion!=='2.1.334'||typeof a.model!=='string'||!Number.isSafeInteger(a.issuedAt)||!Number.isSafeInteger(a.expiresAt)||
@@ -197,6 +216,7 @@ export function validateDailyBundle(bundle:any,policy:DailyPolicy,context:any,no
     a.policyDigest!==sha(canonical(p))||a.executable!==p.executable||a.executableDigest!==p.executableDigest||a.model!==p.model||
     a.coordinatorProvider!==p.coordinatorProvider||a.coordinatorModel!==p.coordinatorModel||a.environmentDigest!==p.environmentDigest||
     a.configurationDigest!==p.configurationDigest||a.coverageDigest!==p.coverageDigest||a.implementationDigest!==p.implementationDigest||
+    a.implementationReviewDigest!==p.implementationReviewDigest||
     a.recipientScope!==p.recipientScope||a.toolScope!=='none'||a.fileInputs!==false||
     a.responseCompatibilityVerified!==true||a.responseEvidenceDigest!==p.responseCompatibility.resultDigest||
     a.attestationsDigest!==sha(canonical(p.attestations))||canonical(a.economicEvidence)!==canonical(p.economicEvidence)||
@@ -205,6 +225,13 @@ export function validateDailyBundle(bundle:any,policy:DailyPolicy,context:any,no
   if(!context||typeof context.sessionId!=='string'||typeof context.config!=='string'||canonical(context.expected)!==context.config||
     context.selection?.provider!==p.coordinatorProvider||context.selection?.model!==p.coordinatorModel||
     a.sessionDigest!==sha(context.sessionId)||a.dshConfigDigest!==sha(context.config))throw Error('daily approval denied');
+  const applicabilityBinding={policyDigest:a.policyDigest,
+    stable:{inputDigest:p.inputDigest,sessionDigest:p.sessionDigest,dshConfigDigest:p.dshConfigDigest},
+    actual:{inputDigest:a.inputDigest,sessionDigest:a.sessionDigest,dshConfigDigest:a.dshConfigDigest},
+    implementationDigest:a.implementationDigest,implementationReviewDigest:a.implementationReviewDigest,
+    environmentDigest:a.environmentDigest,configurationDigest:a.configurationDigest,argvDigest:a.argvDigest,
+    recipientScope:a.recipientScope,toolScope:a.toolScope,fileInputs:a.fileInputs};
+  if(a.applicabilityBindingDigest!==sha(canonical(applicabilityBinding)))throw Error('daily approval denied');
   const o=bundle.controllerOptions;
   if(!exact(o,['host','grant','capability','budget','inputs'])||!o.host||!o.grant||!o.capability||!o.budget||!o.inputs)throw Error('daily approval denied');
   validateGrant(o.grant);validateCapability(o.capability);validateBudget(o.budget);validateRequest(bundle.plannedRequest);
@@ -213,6 +240,6 @@ export function validateDailyBundle(bundle:any,policy:DailyPolicy,context:any,no
   if(digest(o.grant)!==a.grantDigest||o.grant.id!==a.grantId||o.host.taskId!==a.taskId||o.host.resourceId!==a.resourceDigest||
     o.host.provider!=='official-claude-code'||o.host.adapterVersion!=='official-cli-2.1.334'||o.host.classification!=='public-safe'||
     manualInputDigest(o,bundle.plannedRequest)!==a.inputDigest||a.implementationDigest!==implementationDigest()||
-    sha(JSON.stringify(manualArgv(a.model)))!==a.argvDigest||sha(canonical(bundle.configuration))!==a.configurationDigest)throw Error('daily approval denied');
+    sha(JSON.stringify(manualArgv(a.model)))!==a.argvDigest||sha(JSON.stringify(bundle.configuration))!==a.configurationDigest)throw Error('daily approval denied');
   return Object.freeze({approval:a,policy:p,context});
 }

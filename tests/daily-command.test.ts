@@ -1,14 +1,18 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
+import {randomUUID} from 'node:crypto';
 import {existsSync,mkdirSync,readFileSync,readdirSync,writeFileSync} from 'node:fs';
 import {join,parse} from 'node:path';
 import {canonical} from '../src/contracts.ts';
+import {implementationDigest} from '../src/consult/code-integrity.ts';
+import {runDailyProcess} from '../src/consult/daily-process.ts';
 import {manualExecutionEnvironment} from '../src/consult/config-evidence.ts';
 import {buildDailyBundle,validateDailyPolicy} from '../src/consult/daily-policy.ts';
 import {handleDailyCommand,loadDailyState} from '../src/consult/daily-host.ts';
 import {verifyDailyPrivateRoot} from '../src/consult/windows-private-root.ts';
 import {ManualAttemptRecord} from '../src/consult/manual-record.ts';
 import {createDailyBackend} from '../src/providers/daily-backend.ts';
+import {createOfficialBackend} from '../src/providers/manual-backend.ts';
 import {SyntheticReleaseAuthority} from '../src/dsh/release.ts';
 import {
   canonicalLedger,dailyContext,dailyPolicy,depsFor,fixturePath,installPolicy,observeResponse,sha,
@@ -132,7 +136,7 @@ test('daily runs Claude in the fixed private cwd, not the DSH project cwd',async
   }finally{ws.cleanup();}
 });
 
-test('daily denies executable, configuration and environment mismatches',async()=>{
+test('daily denies mismatches and accepts actual configuration metadata',async()=>{
   const ws=workspace();try{
     const now=Date.now(),policy=dailyPolicy(ws.folders,now);installPolicy(ws.daily,policy,now);observeResponse(ws.folders,policy);
     const h=harness(process.cwd()),base=depsFor(ws,canonicalLedger(ws.folders));
@@ -147,7 +151,7 @@ test('daily denies executable, configuration and environment mismatches',async()
     assert.match(r.text,/EXECUTABLE_DENIED/);
     r=await handleDailyCommand({ctx:h.ctx,agent:h.agent,line:'consult Review retry handling.',signal:new AbortController().signal,root:ws.daily,
       deps:{...base,verifyExecutable:()=>{},verifyConfiguration:undefined}});
-    assert.match(r.text,/CONFIGURATION_DENIED/);
+    assert.equal(r.kind,'success',r.text);
     const bad=dailyPolicy(ws.folders,now,{environmentDigest:'0'.repeat(64)});
     const badDaily=join(ws.base,'bad-daily');mkdirSync(badDaily);
     writeFileSync(join(badDaily,'policy.json'),JSON.stringify(bad),'utf8');
@@ -186,18 +190,52 @@ test('policy install and update retain prior observations and archive policy',as
     let r=await handleDailyCommand({ctx:h.ctx,agent:h.agent,line:'policy install '+path,signal:new AbortController().signal,root:ws.daily,deps:base});
     assert.equal(r.kind,'success',r.text);
     const old=validateDailyPolicy(policy,now);
-    const renewed=dailyPolicy(ws.folders,now,{issuedAt:now,expiresAt:now+3590000,
-      configuration:{...policy.configuration,entries:[{path:join(ws.folders.appData,'Claude','settings.json'),exists:false,size:null,mtimeMs:null,ctimeMs:null}]}});
-    // Keep the exact external evidence digest bound to the original coverage.
-    renewed.configuration.externalSources[0].evidenceDigest=renewed.coverageDigest;
-    renewed.configuration.externalSources[1].evidenceDigest=renewed.coverageDigest;
-    renewed.configurationDigest=sha(canonical(renewed.configuration));
+    const renewed=dailyPolicy(ws.folders,now,{issuedAt:now,expiresAt:now+3590000});
     const renewedPath=join(ws.base,'policy-renewed.json');writeFileSync(renewedPath,JSON.stringify(renewed),'utf8');
     r=await handleDailyCommand({ctx:h.ctx,agent:h.agent,line:'policy update '+renewedPath,signal:new AbortController().signal,root:ws.daily,deps:base});
     assert.equal(r.kind,'success',r.text);
     assert.ok(readFileSync(join(ws.daily,'policies',old.policyDigest+'.json'),'utf8').length>0);
     assert.equal(readFileSync(join(ws.daily,'policy.json'),'utf8'),JSON.stringify(renewed));
     assert.equal(readdirSync(ws.daily).includes('daily.enabled'),false);
+  }finally{ws.cleanup();}
+});
+
+test('expired policy can be renewed without re-observing response compatibility',async()=>{
+  const ws=workspace();try{
+    const now=Date.now(),oldNow=now-7200000,old=dailyPolicy(ws.folders,oldNow);
+    writeFileSync(join(ws.daily,'policy.json'),JSON.stringify(old),'utf8');observeResponse(ws.folders,old);
+    const h=harness(process.cwd()),base=depsFor(ws,canonicalLedger(ws.folders));
+    const r=await handleDailyCommand({ctx:h.ctx,agent:h.agent,line:'policy renew',signal:new AbortController().signal,root:ws.daily,deps:base});
+    assert.equal(r.kind,'success',r.text);
+    const renewed=JSON.parse(readFileSync(join(ws.daily,'policy.json'),'utf8'));
+    assert.ok(renewed.issuedAt>=now-1000);
+    assert.equal(renewed.responseCompatibility.observedAt,old.responseCompatibility.observedAt);
+    assert.equal(renewed.configuration.externalSources[1].observedAt,old.configuration.externalSources[1].observedAt);
+    assert.equal(renewed.configuration.externalSources[1].observationDigest,old.configuration.externalSources[1].observationDigest);
+    assert.equal(renewed.configuration.externalSources[1].provenanceDigest,old.configuration.externalSources[1].provenanceDigest);
+    assert.ok(readFileSync(join(ws.daily,'policies',validateDailyPolicy(old,oldNow).policyDigest+'.json'),'utf8').length>0);
+    assert.equal(readdirSync(ws.daily).includes('daily.enabled'),false);
+  }finally{ws.cleanup();}
+});
+
+test('historical policy under a changed implementation can be archived and updated',async()=>{
+  const ws=workspace();try{
+    const now=Date.now(),old=dailyPolicy(ws.folders,now);
+    const oldImpl='0'.repeat(64),oldRef=sha('old-implementation-review'),oldObs=now-2000;
+    old.implementationDigest=oldImpl;
+    old.implementationReview={referenceDigest:oldRef,observedAt:oldObs};
+    old.implementationReviewDigest=sha(canonical({implementationDigest:oldImpl,referenceDigest:oldRef,observedAt:oldObs}));
+    old.attestations=old.attestations.map((a:any)=>a.kind==='implementationReviewed'?{...a,referenceDigest:oldRef,observedAt:oldObs}:a);
+    writeFileSync(join(ws.daily,'policy.json'),JSON.stringify(old),'utf8');observeResponse(ws.folders,old);
+    const bright=dailyPolicy(ws.folders,now,{issuedAt:now,expiresAt:now+3590000});
+    const path=join(ws.base,'new-policy.json');writeFileSync(path,JSON.stringify(bright),'utf8');
+    const h=harness(process.cwd()),base=depsFor(ws,canonicalLedger(ws.folders));
+    const r=await handleDailyCommand({ctx:h.ctx,agent:h.agent,line:'policy update '+path,signal:new AbortController().signal,root:ws.daily,deps:base});
+    assert.equal(r.kind,'success',r.text);
+    assert.ok(readFileSync(join(ws.daily,'policies',validateDailyPolicy(old,now,{historical:true}).policyDigest+'.json'),'utf8').length>0);
+    const current=JSON.parse(readFileSync(join(ws.daily,'policy.json'),'utf8'));
+    assert.equal(current.implementationDigest,implementationDigest());
+    assert.notEqual(current.implementationReviewDigest,old.implementationReviewDigest);
   }finally{ws.cleanup();}
 });
 
@@ -221,6 +259,55 @@ test('timeout and cancellation retain one canonical unknown attempt and do not r
         deps:{...depsFor(ws2,canonicalLedger(ws2.folders)),argv:[fixturePath,'hang']}});
       assert.equal(r2.kind,'error');assert.match(r2.text,/CANCELLED/);
     }finally{ws2.cleanup();}
+  }finally{ws.cleanup();}
+});
+
+test('pre-spawn cancellation and expiry retain the intent without spawning',async()=>{
+  const ws=workspace();try{
+    const now=Date.now(),policy=dailyPolicy(ws.folders,now),ctx=dailyContext(process.cwd());
+    installPolicy(ws.daily,policy,now);observeResponse(ws.folders,policy);
+    const built=buildDailyBundle(policy,{task:'Review retry handling.',mode:'review'},ctx,
+      {humanAuthorized:true,currentApplicable:true,responseObserved:true,routeMatched:true,implementationReviewed:true,noTools:true},now);
+    const b=built.bundle,o=b.controllerOptions,exec=manualExecutionEnvironment(ws.folders);
+    const input=canonical({request:b.plannedRequest,inputContents:{}});
+    const plan:any={root:ws.daily,ledgerRoot:ws.consult,approval:b.approval,approvalJson:JSON.stringify(b.approval),
+      executable:process.execPath,argv:[fixturePath,'normal'],cwd:exec.cwd,env:exec.env,
+      stdoutLimit:65536,stderrLimit:16384,deadlineMs:60000,cleanupMs:1000,lastFailure:null,revalidateHost:()=>{}};
+    const attemptId=randomUUID();
+    let ledgerChecks=0;
+    const blocked={...plan,verifyLedger:()=>{ledgerChecks++;throw Error('private root denied');}};
+    await assert.rejects(()=>runDailyProcess(blocked,input,new AbortController().signal,randomUUID(),()=>{}),/ledger unavailable/);
+    assert.equal(ledgerChecks,1);
+    const aborted=new AbortController();aborted.abort();
+    const r=await runDailyProcess(plan,input,aborted.signal,attemptId,()=>{});
+    assert.equal(r,null);assert.equal(plan.lastFailure,'cancelled');
+    const b2=buildDailyBundle(policy,{task:'Review expiry handling.',mode:'review'},ctx,
+      {humanAuthorized:true,currentApplicable:true,responseObserved:true,routeMatched:true,implementationReviewed:true,noTools:true},now).bundle;
+    const expired={...plan,approval:{...b2.approval,expiresAt:Date.now()-1},approvalJson:JSON.stringify({...b2.approval,expiresAt:Date.now()-1})};
+    const input2=canonical({request:b2.plannedRequest,inputContents:{}});
+    const r2=await runDailyProcess(expired,input2,new AbortController().signal,randomUUID(),()=>{});
+    assert.equal(r2,null);assert.equal(expired.lastFailure,'timeout');
+    const db=new ManualAttemptRecord(ws.consult,'open');const rows=db.snapshot();db.close();
+    assert.equal(rows.filter(x=>x.purpose==='manual').length,2);
+  }finally{ws.cleanup();}
+});
+
+test('backend enforces one-shot consumption at the capability layer',()=>{
+  const ws=workspace();try{
+    const now=Date.now(),policy=dailyPolicy(ws.folders,now),ctx=dailyContext(process.cwd());
+    const b=buildDailyBundle(policy,{task:'Review retry handling.',mode:'review'},ctx,
+      {humanAuthorized:true,currentApplicable:true,responseObserved:true,routeMatched:true,implementationReviewed:true,noTools:true},now).bundle;
+    const o=b.controllerOptions;
+    const packet={taskId:o.host.taskId,baseline:o.host.baseline,logicalId:'logical-backend-once',attemptId:randomUUID(),
+      resourceId:o.host.resourceId,provider:o.host.provider,adapterVersion:o.host.adapterVersion,grantId:o.grant.id,
+      inputHashes:o.grant.inputHashes,inputContents:o.inputs,reviewTarget:null,reviewContent:null,effectiveScope:[],
+      deadline:o.budget.deadline,request:b.plannedRequest};
+    const backend=createOfficialBackend({resourceDigest:b.approval.resourceDigest,grantDigest:b.approval.grantDigest,
+      grantId:b.approval.grantId,taskId:b.approval.taskId,inputDigest:b.approval.inputDigest},
+    async()=>({status:'completed',candidate:'once'}),()=>{},{once:true});
+    const first=backend.start(packet,()=>{});
+    assert.equal(first.sent,true);
+    assert.throws(()=>backend.start(packet,()=>{}),/official backend consumed/);
   }finally{ws.cleanup();}
 });
 

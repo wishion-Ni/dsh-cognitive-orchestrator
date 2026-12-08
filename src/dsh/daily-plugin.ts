@@ -5,15 +5,19 @@ import {dailyRoot,handleDailyCommand} from '../consult/daily-host.ts';
 // off unless a validated policy and current enablement exist.
 export const inject=['commands'];
 
-export function apply(ctx:any){
+export function apply(ctx:any,testOptions?:{root?:string;deps?:any}){
   if(!ctx||typeof ctx.commands?.register!=='function')throw Error('daily command host unavailable');
+  const testGuard=!!(globalThis as any).__DCO_OFFLINE_GUARD__?.r7SyntheticChild;
+  if(testOptions&&!testGuard)throw Error('daily test options denied');
+  const configuredRoot=testOptions?.root;
+  const deps=testOptions?.deps;
   const dispose=ctx.commands.register({
     name:'dco',
     description:'DCO bounded Claude consultation (human-initiated; Daily is default-off).',
-    input:{hint:'consult [--dry-run] [--mode review] <task> | status | enable | disable | policy template|validate|install|update'},
+    input:{hint:'consult [--dry-run] [--mode review] <task> | status | enable | disable | policy template|validate|install|update|renew'},
     async handler(invocation:any){
-      const root=dailyRoot();
-      const result=await handleDailyCommand({ctx,agent:invocation.agent,line:invocation.rawInput,signal:invocation.signal,root});
+      const root=configuredRoot??dailyRoot();
+      const result=await handleDailyCommand({ctx,agent:invocation.agent,line:invocation.rawInput,signal:invocation.signal,root,deps});
       return result.kind==='success'?{kind:'success' as const,text:result.text}:{kind:'error' as const,text:result.text};
     },
   });

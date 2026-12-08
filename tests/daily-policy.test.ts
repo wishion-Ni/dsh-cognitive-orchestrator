@@ -13,6 +13,8 @@ test('daily policy v2 retains old response observation and requires stable evide
     assert.match(v.policyDigest,/^[a-f0-9]{64}$/);
     assert.ok(now-p.responseCompatibility.observedAt>86400000);
     assert.throws(()=>validateDailyPolicy({...p,implementationDigest:'0'.repeat(64)},now));
+    assert.throws(()=>validateDailyPolicy({...p,implementationReviewDigest:'0'.repeat(64)},now));
+    assert.throws(()=>validateDailyPolicy({...p,implementationReview:{...p.implementationReview,referenceDigest:'0'.repeat(64)}},now));
     assert.throws(()=>validateDailyPolicy({...p,responseCompatibility:{...p.responseCompatibility,verified:false}},now));
     assert.throws(()=>validateDailyPolicy({...p,recipientScope:'other'},now));
     assert.throws(()=>validateDailyPolicy({...p,scopes:['read']},now));
@@ -52,6 +54,10 @@ test('daily bundle rejects wrong session, route, expired approval and absent evi
     wrong.expected={...wrong.expected,selection:wrong.selection};wrong.config=canonical(wrong.expected);
     assert.throws(()=>validateDailyBundle(b,p,wrong,now));
     assert.throws(()=>validateDailyBundle(b,p,ctx,now+70000));
+    const changedActual=structuredClone(b);changedActual.approval.inputDigest='0'.repeat(64);
+    assert.throws(()=>validateDailyBundle(changedActual,p,ctx,now));
+    const changedReview=structuredClone(b);changedReview.approval.implementationReviewDigest='0'.repeat(64);
+    assert.throws(()=>validateDailyBundle(changedReview,p,ctx,now));
     assert.throws(()=>buildDailyBundle(p,{task:'Review retry handling.',mode:'review'},ctx,{...e,responseObserved:false},now));
     assert.throws(()=>buildDailyBundle(p,{task:'Review retry handling.',mode:'review'},ctx,{...e,noTools:false},now));
     assert.throws(()=>buildDailyBundle(p,{task:'Review retry handling.',mode:'review'},ctx,{...e,currentApplicable:false},now));
