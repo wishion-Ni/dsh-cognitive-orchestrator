@@ -8,28 +8,29 @@ import {ManualAttemptRecord} from './manual-record.ts';
 const sha=(v:string|Buffer)=>createHash('sha256').update(v).digest('hex');
 
 export type DailyProcessPlan={
-  root:string;approval:any;approvalJson:string;
+  root:string;ledgerRoot:string;approval:any;approvalJson:string;
   executable:string;argv:readonly string[];cwd:string;env:NodeJS.ProcessEnv;
   stdoutLimit:number;stderrLimit:number;deadlineMs:number;cleanupMs:number;
   lastFailure:string|null;
 };
 
-// A Daily attempt uses the existing ManualAttemptRecord with purpose 'manual':
-// the schema is unchanged and the exact request/authorization identity is
-// retained. It never creates a second ledger or rewrites a prior attempt.
+// A Daily attempt uses the ONE canonical ManualAttemptRecord in consult-private,
+// opened read/write but never created, copied, migrated or reset. Purpose stays
+// 'manual' so the existing schema and cross-mode conflict rules apply unchanged.
 export async function runDailyProcess(plan:DailyProcessPlan,input:string,signal:AbortSignal|undefined,attemptId:string,revalidate:()=>void){
   if(!plan||typeof input!=='string'||!input.isWellFormed()||Buffer.byteLength(input,'utf8')>32768||
     typeof attemptId!=='string'||!/^[a-f0-9-]{36}$/.test(attemptId)||typeof revalidate!=='function')throw Error('daily process denied');
   if(sha(input)!==plan.approval.inputDigest)throw Error('daily input denied');
   plan.lastFailure=null;
-  const file=join(plan.root,'manual-execution.sqlite');
+  const file=join(plan.ledgerRoot,'manual-execution.sqlite');
+  if(!existsSync(file)){plan.lastFailure='ledger_unavailable';throw Error('daily ledger unavailable');}
   let record:ManualAttemptRecord|undefined,captured:any,started=false;
   const binding={taskDigest:plan.approval.inputDigest,resourceDigest:plan.approval.resourceDigest,
     grantDigest:plan.approval.grantDigest,authorizationDigest:sha(plan.approvalJson),
     allocationDigest:plan.approval.allocationDigest,purpose:'manual' as const,
     executableDigest:plan.approval.executableDigest,attemptId};
   try{
-    record=new ManualAttemptRecord(plan.root,existsSync(file)?'open':'create');
+    record=new ManualAttemptRecord(plan.ledgerRoot,'open');
     record.begin(binding);revalidate();
     started=true;
     captured=await launchClaude({executable:plan.executable,argv:plan.argv,cwd:plan.cwd,env:plan.env,

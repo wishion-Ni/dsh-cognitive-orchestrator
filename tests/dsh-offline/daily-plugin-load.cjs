@@ -10,7 +10,7 @@ const {Context}=mod('cordis');
   try{
     for(const name of ['dsh-session-projection','dsh-system-prompt','dsh-tools','dsh-commands'])await root.plugin(mod(name).default,{});
     const daily=await import('../../src/dsh/daily-plugin.ts');
-    daily.apply(root,{root:process.env.DSH_HOME+'/daily'});
+    daily.apply(root);
     const agent={id:'session-daily-load'};
     const found=root.commands.find(agent,'dco');
     assert.equal(found?.name,'dco');

@@ -2,7 +2,7 @@ import {createOfficialBackend} from './manual-backend.ts';
 import {runDailyProcess} from '../consult/daily-process.ts';
 
 export type DailyBackendPlan={
-  root:string;approval:any;approvalJson:string;executable:string;argv:readonly string[];cwd:string;env:NodeJS.ProcessEnv;
+  root:string;ledgerRoot:string;approval:any;approvalJson:string;executable:string;argv:readonly string[];cwd:string;env:NodeJS.ProcessEnv;
   stdoutLimit:number;stderrLimit:number;deadlineMs:number;cleanupMs:number;lastFailure:string|null;revalidate:()=>void;
 };
 

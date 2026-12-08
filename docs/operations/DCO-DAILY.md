@@ -13,11 +13,15 @@ state at load time. Daily is off until a validated policy and a current
 enablement exist under the private Daily root.
 
 The command builds one `Daily` approval from a stable policy plus the exact
-task/input text, computes every grant/input/session/config/argv digest, runs one
-fixed no-tools Claude process, and publishes the parsed candidate once through
-the existing one-shot release authority into the caller's Session. It does not
-start a second DSH coordinator process, seed a separate Session, or ask a model
-to select a model, executable, root or allocation.
+task text, computes every grant/input/session/config/argv digest, runs one
+fixed no-tools Claude process in the fixed private work/temp environment, and
+publishes the parsed candidate once through the existing one-shot release
+authority into the caller's Session. It does not start a second DSH coordinator
+process, seed a separate Session, or ask a model to select a model, executable,
+root or allocation. This first release accepts public-safe text only;
+`--input` and `--read` are deferred. The attempt record is the existing
+canonical `consult-private/manual-execution.sqlite`; Daily never creates a
+second ledger.
 
 ## Prerequisites
 
@@ -43,13 +47,14 @@ to select a model, executable, root or allocation.
 /dco policy install <private-policy.json>
 /dco enable
 /dco disable
-/dco consult --dry-run [--mode review] [--read] [--input <file>] <task>
-/dco consult [--mode review] [--read] [--input <file>] <task>
+/dco consult --dry-run [--mode review] <task>
+/dco consult [--mode review] <task>
+/dco policy update <private-policy.json>
 ```
 
-`--input` is limited to text files inside the caller's working directory
-(8192 bytes per file, 32768 bytes total). `--dry-run` builds and validates the
-exact request but performs no persistence or process creation.
+`--dry-run` builds and validates the exact request but performs no persistence
+or process creation. File inputs and `--read` are not accepted in this first
+release.
 
 ## Install and first-run (later, separately authorized)
 
@@ -60,31 +65,41 @@ exact request but performs no persistence or process creation.
    current evidence; run `/dco policy validate`; then `/dco policy install`.
 4. Run `/dco enable`; this reuses the stable policy and creates a bounded
    current enablement (at most one hour).
-5. Run `/dco consult --dry-run ...`; inspect the task, mode, inputs, model,
-   deadline and request identity. Then run the same command without
-   `--dry-run`.
-6. On completion, failure, cancellation or any ambiguity, run `/dco disable`.
-   Do not retry an unknown result; the retained record fences the same task.
+5. Run `/dco consult --dry-run ...`; inspect the task, mode, model, deadline
+   and request identity. Then run the same command without `--dry-run`.
+6. To renew, run `/dco policy update <new-policy.json>`; this retains the prior
+   policy archive, response observation, economic evidence and attestations,
+   updates current configuration/implementation evidence, and removes
+   `daily.enabled` so `/dco enable` is explicit again.
+7. On completion, failure, cancellation or any ambiguity, run `/dco disable`.
+   Do not retry an unknown result; the retained canonical record fences the
+   same task and cross-mode conflicts.
 
 ## Result and evidence boundaries
 
 The receipt contains the attempt id and SHA-256 of the exact published JSON.
 `usage`, `billing`, remote activity and effects remain `unknown`; local process
-exit does not prove remote quiescence. The Daily attempt is recorded with the
-existing `ManualAttemptRecord` (purpose `manual`, same schema). No new ledger
-is created. An unresolved local closure blocks further dispatch; a prior
-unknown result for the same task blocks that task. A timeout, cancellation,
-nonzero exit or invalid response is retained and is not retried automatically.
+exit does not prove remote quiescence. The Daily attempt is recorded in the
+existing canonical `consult-private/manual-execution.sqlite` with
+`purpose=manual` and the same schema. Daily does not create, copy, migrate or
+reset a ledger. An unresolved local closure blocks further dispatch and fences
+Manual, and a Manual unresolved attempt fences Daily. A prior unknown result
+for the same task blocks that task. A timeout, cancellation, nonzero exit or
+invalid response is retained and is not retried automatically.
+
+The command output is a result for the human session. It is not an automatic
+coordinator continuation, and it does not grant a second expert dispatch.
 
 ## Known limits
 
-- A full installed-profile execution was not run in this increment. The native
-  DSH load fixture only checks that the bundle activates, registers `/dco`, and
-  exposes no model tool with Daily off.
+- A full installed-profile execution was not run in this increment. Native DSH
+  fixtures check bundle activation/registration and an inert human command
+  invocation; they do not prove a real provider call.
 - The Daily root provisioning/ACL setup is deliberately not automated.
-- The Daily policy is a one-hour bounded enablement bundle; stable attestations
-  are reused, but current economic/configuration applicability must be
-  re-established when it expires.
+- The Daily policy is a one-hour bounded bundle for current
+  economic/configuration applicability; retained response compatibility is not
+  re-observed merely because time elapsed. `/dco policy update` retains the
+  prior policy and observations while renewing current facts.
 - This branch's shared launch/backend seam changes `implementationDigest()`.
   The frozen `e4bf60f` Manual worktree remains the Manual reference; do not
   reuse a Manual approval bundle prepared against the old digest on this

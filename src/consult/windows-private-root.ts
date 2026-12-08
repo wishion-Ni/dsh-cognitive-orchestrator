@@ -42,7 +42,7 @@ Write-Output 'DCO_PRIVATE_ROOT_OK'
 `;
 function checkWindowsPrivateRoot(root:string,boundary:string,requiredFiles:readonly string[],bootstrapFiles=false){
   if(process.platform!=='win32'||typeof root!=='string'||typeof boundary!=='string'||!isAbsolute(root)||!isAbsolute(boundary)||
-    !Array.isArray(requiredFiles)||requiredFiles.some(x=>typeof x!=='string'||!(['approval.json','configuration.json','consult.initialized','consult.sqlite','writer.sqlite','manual-approval.json','manual-configuration.json','manual-evidence.json','manual-execution.sqlite','dsh-setup.json','package.json','cordis.patch.yml','index.cjs'].includes(x)||
+    !Array.isArray(requiredFiles)||requiredFiles.some(x=>typeof x!=='string'||!(['approval.json','configuration.json','consult.initialized','consult.sqlite','writer.sqlite','manual-approval.json','manual-configuration.json','manual-evidence.json','manual-execution.sqlite','dsh-setup.json','package.json','cordis.patch.yml','index.cjs','policy.json','daily.enabled','daily.disabled'].includes(x)||
       bootstrapFiles&&(['bootstrap-approval.json','bootstrap-configuration.json','bootstrap-association.json'].includes(x)||/^[^\\/:*?"<>|\x00-\x1f]{1,128}\.md$/i.test(x)))))throw Error('private root denied');
   const actualRoot=resolve(root),actualBoundary=resolve(boundary),inside=relative(actualBoundary,actualRoot);
   if(!inside||inside==='..'||inside.startsWith('..'+sep)||isAbsolute(inside))throw Error('private root denied');
@@ -76,6 +76,18 @@ export function verifyWindowsPrivateRoot(root:string,boundary:string,requiredFil
   try{return checkWindowsPrivateRoot(root,boundary,requiredFiles);}catch(e){
     if(e instanceof Error&&/^private root denied \(ACL check (?:\d+|unavailable)(?:, ancestor \d+, rights \d+)?\)$/.test(e.message))throw e;
     throw Error('private root denied');
+  }
+}
+
+const dailyStorageFiles=new Set(['policy.json','daily.enabled','daily.disabled']);
+// Daily has its own narrow file whitelist. It reuses the same canonical path,
+// ownership, ACL and file-integrity checks; it cannot request Manual or setup
+// records, and it cannot select an arbitrary storage root.
+export function verifyDailyPrivateRoot(root:string,boundary:string,requiredFiles:readonly string[]){
+  if(!Array.isArray(requiredFiles)||requiredFiles.some(x=>!dailyStorageFiles.has(x)))throw Error('daily private root denied');
+  try{return checkWindowsPrivateRoot(root,boundary,requiredFiles);}catch(e){
+    if(e instanceof Error&&/^private root denied \(ACL check (?:\d+|unavailable)(?:, ancestor \d+, rights \d+)?\)$/.test(e.message))throw e;
+    throw Error('daily private root denied');
   }
 }
 

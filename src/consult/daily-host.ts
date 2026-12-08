@@ -1,21 +1,35 @@
-import {closeSync,existsSync,fsyncSync,lstatSync,mkdirSync,openSync,readFileSync,realpathSync,unlinkSync,writeFileSync} from 'node:fs';
-import {isAbsolute,join,parse,relative,resolve,sep} from 'node:path';
+import {closeSync,existsSync,fsyncSync,lstatSync,mkdirSync,openSync,readFileSync,unlinkSync,writeFileSync} from 'node:fs';
+import {isAbsolute,join,parse,resolve} from 'node:path';
+import {canonical} from '../contracts.ts';
 import {OfflineController} from '../run.ts';
 import {createDcoProvider} from '../dsh/provider.ts';
 import {SyntheticReleaseAuthority} from '../dsh/release.ts';
 import {createDailyBackend} from '../providers/daily-backend.ts';
 import {implementationDigest} from './code-integrity.ts';
 import {buildDailyBundle,dailyContext,dailyPolicyTemplate,validateDailyBundle,validateDailyPolicy} from './daily-policy.ts';
-import {resolveWindowsHostFolders,verifyWindowsPrivateRoot} from './windows-private-root.ts';
+import {manualExecutionEnvironment,manualEnvironmentDigest,verifyConfigurationEvidence} from './config-evidence.ts';
+import {ManualAttemptRecord} from './manual-record.ts';
 import {manualArgv} from './manual-manifest.ts';
+import {verifyExecutable as verifyManualExecutable} from './manual-host.ts';
+import {resolveWindowsHostFolders,verifyDailyPrivateRoot,verifyWindowsPrivateRoot} from './windows-private-root.ts';
 
 const exact=(v:any,keys:string[])=>!!v&&typeof v==='object'&&!Array.isArray(v)&&Object.keys(v).sort().join(',')===[...keys].sort().join(',');
 
-export type DailyDeps={verifyRoot?:boolean;now?:()=>number;argv?:readonly string[];env?:NodeJS.ProcessEnv;deadlineMs?:number;backend?:(plan:any)=>any};
+export type DailyOptions={
+  verifyRoot?:boolean;
+  folders?:any;
+  ledgerRoot?:string;
+  verifyExecutable?:()=>void;
+  verifyConfiguration?:()=>void;
+  now?:number;
+};
+export type DailyDeps=DailyOptions&{argv?:readonly string[];env?:NodeJS.ProcessEnv;cwd?:string;deadlineMs?:number;backend?:(plan:any)=>any};
 
+export function canonicalConsultRoot(folders=resolveWindowsHostFolders()){
+  return join(folders.localAppData,'DCO','consult-private');
+}
 export function dailyRoot(){
-  const folders=resolveWindowsHostFolders();
-  return join(folders.localAppData,'DCO','consult-private','daily');
+  return join(canonicalConsultRoot(),'daily');
 }
 
 function readBounded(path:string,max:number){
@@ -26,18 +40,26 @@ function writeNew(path:string,text:string){
   const fd=openSync(path,'wx');try{writeFileSync(fd,text,'utf8');fsyncSync(fd);}finally{closeSync(fd);}
 }
 
-export type DailyState={root:string;configured:boolean;policy?:any;policyDigest?:string;enabled:boolean;enabledState?:any;disabled:boolean};
+export type DailyState={
+  root:string;ledgerRoot:string;folders:any;cwd:string;temp:string;env:NodeJS.ProcessEnv;
+  configured:boolean;policy?:any;policyDigest?:string;policyRaw?:string;enabled:boolean;enabledState?:any;disabled:boolean;
+};
 
-export function loadDailyState(root:string,verifyRoot=true,now=Date.now()):DailyState{
+function foldersFor(options:DailyOptions){return options.folders??resolveWindowsHostFolders();}
+
+export function loadDailyState(root:string,options:DailyOptions={}):DailyState{
   if(typeof root!=='string'||!isAbsolute(root)||resolve(root)!==root)throw Error('daily root denied');
-  if(!existsSync(root))return Object.freeze({root,configured:false,enabled:false,disabled:true});
-  const disabled=existsSync(join(root,'daily.disabled'));
-  const policyPath=join(root,'policy.json');
-  if(!existsSync(policyPath))return Object.freeze({root,configured:false,enabled:false,disabled});
-  if(verifyRoot)verifyWindowsPrivateRoot(root,parse(root).root,['policy.json']);
+  const folders=foldersFor(options),ledgerRoot=options.ledgerRoot??canonicalConsultRoot(folders);
+  const {cwd,temp,env}=manualExecutionEnvironment(folders);
+  if(!existsSync(root))return Object.freeze({root,ledgerRoot,folders,cwd,temp,env,configured:false,enabled:false,disabled:true});
+  const disabled=existsSync(join(root,'daily.disabled')),policyPath=join(root,'policy.json');
+  if(!existsSync(policyPath))return Object.freeze({root,ledgerRoot,folders,cwd,temp,env,configured:false,enabled:false,disabled});
+  const required=['policy.json'];if(existsSync(join(root,'daily.enabled')))required.push('daily.enabled');if(disabled)required.push('daily.disabled');
+  if(options.verifyRoot!==false)verifyDailyPrivateRoot(root,parse(root).root,required);
   const raw=readBounded(policyPath,65536);
   let value:any;try{value=JSON.parse(raw);}catch{throw Error('daily policy denied');}
-  const v=validateDailyPolicy(value,now);
+  const now=options.now??Date.now(),v=validateDailyPolicy(value,now);
+  if(v.policy.environmentDigest!==manualEnvironmentDigest(cwd,env))throw Error('daily environment denied');
   let enabled=false,enabledState:any=undefined;
   const enabledPath=join(root,'daily.enabled');
   if(existsSync(enabledPath)){
@@ -45,18 +67,50 @@ export function loadDailyState(root:string,verifyRoot=true,now=Date.now()):Daily
     try{enabledState=JSON.parse(er);}catch{enabledState=undefined;}
     if(exact(enabledState,['version','policyDigest','enabledAt','expiresAt'])&&enabledState.version===1&&
       enabledState.policyDigest===v.policyDigest&&Number.isSafeInteger(enabledState.enabledAt)&&Number.isSafeInteger(enabledState.expiresAt)&&
-      enabledState.enabledAt<=now&&now<enabledState.expiresAt)enabled=true;
+      enabledState.enabledAt<=now&&now<enabledState.expiresAt&&enabledState.expiresAt<=v.policy.expiresAt)enabled=true;
   }
-  return Object.freeze({root,configured:true,policy:v.policy,policyDigest:v.policyDigest,enabled,enabledState,disabled});
+  return Object.freeze({root,ledgerRoot,folders,cwd,temp,env,configured:true,policy:v.policy,policyDigest:v.policyDigest,
+    policyRaw:raw,enabled,enabledState,disabled});
 }
 
-function contextFor(ctx:any,agent:any){return dailyContext(ctx,agent);}
+function verifyHostPolicy(state:DailyState,options:DailyOptions={}){
+  const policy=state.policy,now=options.now??Date.now();
+  if(!policy)throw Error('daily policy missing');
+  if(manualEnvironmentDigest(state.cwd,state.env)!==policy.environmentDigest)throw Error('daily environment denied');
+  if(options.verifyRoot!==false){verifyWindowsPrivateRoot(state.cwd,state.ledgerRoot,[]);verifyWindowsPrivateRoot(state.temp,state.ledgerRoot,[]);}
+  try{
+    if(options.verifyExecutable)options.verifyExecutable();
+    else verifyManualExecutable(policy.executable);
+  }catch{throw Error('daily executable denied');}
+  try{
+    if(options.verifyConfiguration)options.verifyConfiguration();
+    else verifyConfigurationEvidence(policy.configuration,
+      [state.folders.profile,state.folders.appData,state.folders.localAppData,state.folders.programData,canonicalConsultRoot(state.folders)],
+      policy.configurationDigest,{model:policy.model,argvDigest:policy.argvDigest,coverageDigest:policy.coverageDigest,
+        managedRoot:join(state.folders.programFiles,'ClaudeCode'),programFilesRoot:state.folders.programFiles,
+        now,approvalIssuedAt:policy.issuedAt,requireExternalSources:true,approval:policy});
+  }catch{throw Error('daily configuration denied');}
+  const ledgerFile=join(state.ledgerRoot,'manual-execution.sqlite');
+  if(!existsSync(ledgerFile))throw Error('daily ledger unavailable');
+  let db:ManualAttemptRecord;
+  try{db=new ManualAttemptRecord(state.ledgerRoot,'open');}catch{throw Error('daily ledger unavailable');}
+  try{
+    const rows=db.snapshot();
+    if(rows.some(r=>r.resource_digest!==policy.resourceDigest))throw Error('daily ledger mismatch');
+    if(!db.hasObservedFraming(policy.resourceDigest,policy.executableDigest,policy.responseCompatibility.resultDigest))
+      throw Error('daily response unavailable');
+    return Object.freeze({responseObserved:true,recordConflict:rows.some(r=>r.local_closure==='unknown'),rows});
+  }finally{db.close();}
+}
 
-function dailyEnvironment(){
-  const allow=['SystemRoot','WINDIR','PATH','USERPROFILE','HOME','APPDATA','LOCALAPPDATA','TEMP','TMP','ProgramFiles','ProgramData'];
-  const env:NodeJS.ProcessEnv={};
-  for(const key of allow)if(typeof process.env[key]==='string')env[key]=process.env[key];
-  return env;
+function hostFailure(error:unknown){
+  const message=String((error as Error)?.message??'');
+  if(message.includes('executable'))return 'executable_denied';
+  if(message.includes('configuration'))return 'configuration_denied';
+  if(message.includes('environment'))return 'environment_denied';
+  if(message.includes('ledger'))return 'ledger_unavailable';
+  if(message.includes('response'))return 'response_unavailable';
+  return 'policy_stale';
 }
 
 function parseArgs(line:string){
@@ -72,35 +126,36 @@ function parseArgs(line:string){
   return tokens;
 }
 
-function readInputs(cwd:string,paths:string[]){
-  const inputs:Record<string,string>={},realCwd=realpathSync(cwd);
-  for(const item of paths){
-    if(typeof item!=='string'||!item)throw Error('input denied');
-    const abs=resolve(cwd,item),rel=relative(cwd,abs);
-    if(!rel||rel==='..'||rel.startsWith('..'+sep)||isAbsolute(rel))throw Error('input denied');
-    const ref=rel.split(sep).join('/');
-    if(Object.hasOwn(inputs,ref))continue;
-    const st=lstatSync(abs);
-    if(st.isSymbolicLink()||!st.isFile()||st.size<1||st.size>8192)throw Error('input denied');
-    const real=realpathSync(abs),realRel=relative(realCwd,real);
-    if(!realRel||realRel==='..'||realRel.startsWith('..'+sep)||isAbsolute(realRel))throw Error('input denied');
-    const text=readFileSync(real,'utf8');
-    if(!text.isWellFormed()||/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(text))throw Error('input denied');
-    inputs[ref]=text;
+function parseConsult(tokens:string[]){
+  let mode='consult',dryRun=false,taskParts:string[]=[];
+  for(let i=0;i<tokens.length;i++){
+    const token=tokens[i];
+    if(token==='--mode'){mode=tokens[++i]??'';continue;}
+    if(token==='--dry-run'){dryRun=true;continue;}
+    if(token==='--input'||token==='--read')throw Error('mode denied');
+    if(token.startsWith('--'))throw Error('mode denied');
+    taskParts.push(token);
   }
-  return inputs;
+  if(!['consult','review','solve','critique','investigate'].includes(mode))throw Error('mode denied');
+  const task=taskParts.join(' ').trim();
+  if(!task)throw Error('task denied');
+  return {mode:mode as any,task,dryRun};
 }
 
 function outcomeText(code:string){
   const messages:Record<string,string>={
     disabled:'DCO daily is disabled. Install a current policy, then run /dco enable.',
     policy_missing:'No daily policy is installed. Use /dco policy validate <file> and /dco policy install <file>.',
-    policy_stale:'The daily policy or its current enablement has expired. Revalidate it and run /dco enable again.',
+    policy_stale:'The daily policy is expired or invalid. Renew it with /dco policy update and run /dco enable again.',
     task_denied:'The task text is empty, too large, or not valid public-safe text.',
-    input_denied:'An input file is missing, too large, non-text, or outside the working directory.',
-    mode_denied:'Mode or tool scope is not supported by this Daily build.',
+    mode_denied:'Only public-safe text consultations are enabled. File inputs, --read and unsupported modes are deferred.',
     session_mismatch:'The caller Agent/Session or current route no longer matches the approved scope.',
-    record_conflict:'A prior unresolved or conflicting Daily attempt fences this request. Inspect status; do not retry automatically.',
+    environment_denied:'The fixed private execution environment no longer matches the policy.',
+    executable_denied:'The fixed Claude executable identity/signature/version/hash check failed.',
+    configuration_denied:'The effective configuration or official client observation is missing, stale or contradictory.',
+    ledger_unavailable:'The canonical consult-private/manual-execution.sqlite is unavailable. Daily does not create a ledger.',
+    response_unavailable:'Retained response-compatibility evidence is unavailable for this resource/executable.',
+    record_conflict:'The shared canonical ledger contains an unresolved or conflicting attempt. No automatic retry.',
     timeout:'The Claude process timed out. The attempt is retained as unknown; no automatic retry.',
     cancelled:'The consultation was cancelled. The attempt is retained as unknown; no automatic retry.',
     nonzero_exit:'The Claude process exited unsuccessfully. The attempt is retained as unknown; no automatic retry.',
@@ -108,29 +163,10 @@ function outcomeText(code:string){
     local_stop_unknown:'Local process closure was not observed. The attempt remains unresolved and blocks dispatch.',
     release_denied:'The result could not be published to the exact caller Session. The attempt is retained; no retry.',
     process_error:'The consultation failed before a verified result. The attempt is retained; no automatic retry.',
+    authority_denied:'The current evidence did not authorize this exact human command.',
     not_configured:'No Daily policy or enablement is present. Daily is off.',
   };
   return 'DCO_DAILY_'+code.toUpperCase()+': '+(messages[code]??'The Daily operation did not complete.');
-}
-
-function parseConsult(tokens:string[],cwd:string){
-  let mode='consult',toolScope='none',dryRun=false,taskParts:string[]=[],facts:string[]=[],accept:string[]=[],paths:string[]=[];
-  for(let i=0;i<tokens.length;i++){
-    const token=tokens[i];
-    if(token==='--mode'){mode=tokens[++i]??'';continue;}
-    if(token==='--read'){toolScope='read';continue;}
-    if(token==='--dry-run'){dryRun=true;continue;}
-    if(token==='--input'){const value=tokens[++i];if(!value)throw Error('mode denied');paths.push(value);continue;}
-    if(token==='--fact'){const value=tokens[++i];if(!value)throw Error('task denied');facts.push(value);continue;}
-    if(token==='--accept'){const value=tokens[++i];if(!value)throw Error('task denied');accept.push(value);continue;}
-    if(token.startsWith('--'))throw Error('mode denied');
-    taskParts.push(token);
-  }
-  if(!['consult','review','solve','critique','investigate'].includes(mode))throw Error('mode denied');
-  if(paths.length)toolScope='read';
-  const task=taskParts.join(' ').trim();
-  if(!task)throw Error('task denied');
-  return {mode:mode as any,toolScope:toolScope as 'none'|'read',task,facts,acceptanceCriteria:accept,inputs:readInputs(cwd,paths),dryRun};
 }
 
 function persistRequest(root:string,bundle:any){
@@ -141,11 +177,11 @@ function persistRequest(root:string,bundle:any){
   writeNew(path,JSON.stringify(bundle));return path;
 }
 
-function buildPlan(policy:any,bundle:any,context:any,deps:DailyDeps,revalidate:()=>void){
-  return {root:context.root,approval:bundle.approval,approvalJson:JSON.stringify(bundle.approval),
-    executable:policy.executable,argv:deps.argv??manualArgv(policy.model),cwd:context.cwd,
-    env:deps.env??dailyEnvironment(),stdoutLimit:65536,stderrLimit:16384,
-    deadlineMs:deps.deadlineMs??Math.min(policy.maxDeadlineMs,60000),cleanupMs:1000,lastFailure:null,revalidate};
+function buildPlan(state:DailyState,bundle:any,deps:DailyDeps,revalidate:()=>void){
+  return {root:state.root,ledgerRoot:state.ledgerRoot,approval:bundle.approval,approvalJson:JSON.stringify(bundle.approval),
+    executable:state.policy.executable,argv:deps.argv??manualArgv(state.policy.model),cwd:deps.cwd??state.cwd,
+    env:deps.env??state.env,stdoutLimit:65536,stderrLimit:16384,
+    deadlineMs:deps.deadlineMs??60000,cleanupMs:1000,lastFailure:null,revalidate};
 }
 
 async function execute(ctx:any,agent:any,state:DailyState,bundle:any,context:any,deps:DailyDeps,signal:AbortSignal){
@@ -154,13 +190,15 @@ async function execute(ctx:any,agent:any,state:DailyState,bundle:any,context:any
     const now=(deps.now??Date.now)();
     if(now>=bundle.approval.expiresAt)throw Error('approval expired');
     if(implementationDigest()!==bundle.approval.implementationDigest)throw Error('implementation changed');
-    const current=loadDailyState(state.root,deps.verifyRoot!==false,now);
+    const current=loadDailyState(state.root,{...deps,now});
     if(!current.configured||current.policyDigest!==bundle.approval.policyDigest||!current.enabled||current.disabled)throw Error('policy changed');
+    const host=verifyHostPolicy(current,{...deps,now});
+    if(host.recordConflict)throw Error('record conflict');
     const expected=contextFor(ctx,agent).config;
     if(expected!==context.config)throw Error('session context changed');
   };
   try{revalidate();}catch{return {status:'unknown',code:'session_mismatch'};}
-  const plan=buildPlan(policy,bundle,{...context,root:state.root},deps,revalidate);
+  const plan=buildPlan(state,bundle,deps,revalidate);
   const backend=deps.backend?deps.backend(plan):createDailyBackend(plan);
   const token=Symbol('daily-consult');
   const authority=new SyntheticReleaseAuthority({
@@ -194,7 +232,7 @@ async function execute(ctx:any,agent:any,state:DailyState,bundle:any,context:any
     const publication=authority.publish({agent,session:agent.session,token});
     const parsed=JSON.parse(publication.json);
     return {status:'completed',text:parsed.text,receipt:{attemptId:publication.receipt.attemptId,sha256:publication.receipt.sha256,bytes:publication.receipt.bytes}};
-  }catch(error){
+  }catch{
     if(signal.aborted)return {status:'unknown',code:'cancelled'};
     return {status:'unknown',code:plan.lastFailure??'release_denied'};
   }finally{
@@ -202,14 +240,28 @@ async function execute(ctx:any,agent:any,state:DailyState,bundle:any,context:any
   }
 }
 
-export async function handleDailyCommand({ctx,agent,line,signal,root=dailyRoot(),deps={}}:{ctx:any;agent:any;line:string;signal:AbortSignal;root?:string;deps?:DailyDeps}){
+function stateForPolicy(root:string,policy:any,options:DailyOptions={}):DailyState{
+  const folders=foldersFor(options),ledgerRoot=options.ledgerRoot??canonicalConsultRoot(folders);
+  const {cwd,temp,env}=manualExecutionEnvironment(folders);
+  return {root,ledgerRoot,folders,cwd,temp,env,configured:true,policy,policyDigest:undefined,policyRaw:undefined,enabled:true,disabled:false};
+}
+
+function readPolicyFile(path:string,now:number){
+  let value:any;try{value=JSON.parse(readBounded(path,65536));}catch{throw Error('daily policy denied');}
+  return validateDailyPolicy(value,now);
+}
+
+export async function handleDailyCommand({ctx,agent,line,signal,root:rootInput,deps={}}:{ctx:any;agent:any;line:string;signal:AbortSignal;root?:string;deps?:DailyDeps}){
   if(!ctx||!agent?.session||typeof line!=='string'||!signal)throw Error('daily command denied');
-  const tokens=parseArgs(line);
-  const sub=tokens[0]??'status';
-  const now=(deps.now??Date.now)();
+  const testGuard=!!(globalThis as any).__DCO_OFFLINE_GUARD__?.r7SyntheticChild;
+  let root:string;
+  if(rootInput===undefined)root=dailyRoot();
+  else{if(!testGuard&&rootInput!==dailyRoot())throw Error('daily test options denied');root=rootInput;}
+  if(Object.keys(deps).length&&!testGuard)throw Error('daily test options denied');
+  const tokens=parseArgs(line),sub=tokens[0]??'status',now=(deps.now??Date.now)();
   try{
     if(sub==='status'){
-      let state:DailyState;try{state=loadDailyState(root,deps.verifyRoot!==false,now);}catch{return {kind:'error' as const,text:outcomeText('policy_stale')};}
+      let state:DailyState;try{state=loadDailyState(root,{...deps,now});}catch{return {kind:'error' as const,text:outcomeText('policy_stale')};}
       if(!state.configured)return {kind:'success' as const,text:'DCO daily: off (no policy).'};
       return {kind:'success' as const,text:'DCO daily: '+(state.disabled?'disabled marker present':state.enabled?'enabled until '+new Date(state.enabledState.expiresAt).toISOString():'off; run /dco enable')+'\npolicy: '+state.policyDigest};
     }
@@ -219,8 +271,10 @@ export async function handleDailyCommand({ctx,agent,line,signal,root=dailyRoot()
       return {kind:'success' as const,text:'DCO daily disabled. Future /dco consult calls are fenced.'};
     }
     if(sub==='enable'){
-      const state=loadDailyState(root,deps.verifyRoot!==false,now);
+      const state=loadDailyState(root,{...deps,now});
       if(!state.configured||!state.policy)return {kind:'error' as const,text:outcomeText('policy_missing')};
+      try{const host=verifyHostPolicy(state,{...deps,now});if(host.recordConflict)return {kind:'error' as const,text:outcomeText('record_conflict')};}
+      catch(error){return {kind:'error' as const,text:outcomeText(hostFailure(error))};}
       const expiresAt=Math.min(state.policy.expiresAt,now+3600000);
       if(now>=expiresAt)return {kind:'error' as const,text:outcomeText('policy_stale')};
       writeFileSync(join(root,'daily.enabled'),JSON.stringify({version:1,policyDigest:state.policyDigest,enabledAt:now,expiresAt}),'utf8');
@@ -230,38 +284,62 @@ export async function handleDailyCommand({ctx,agent,line,signal,root=dailyRoot()
     if(sub==='policy'){
       const action=tokens[1]??'template';
       if(action==='template')return {kind:'success' as const,text:JSON.stringify(dailyPolicyTemplate(now),null,2)};
-      if(!['validate','install'].includes(action)||!tokens[2])return {kind:'error' as const,text:'usage: /dco policy template | validate <file> | install <file>'};
-      const path=resolve(tokens[2]);const raw=readBounded(path,65536);let value:any;
-      try{value=JSON.parse(raw);}catch{return {kind:'error' as const,text:outcomeText('policy_stale')};}
-      const v=validateDailyPolicy(value,now);
+      if(!['validate','install','update'].includes(action)||!tokens[2])return {kind:'error' as const,text:'usage: /dco policy template | validate <file> | install <file> | update <file>'};
+      const path=resolve(tokens[2]),v=readPolicyFile(path,now);
       if(action==='validate')return {kind:'success' as const,text:'DCO policy valid. digest='+v.policyDigest};
       if(!existsSync(root))return {kind:'error' as const,text:outcomeText('policy_missing')};
-      if(deps.verifyRoot!==false)verifyWindowsPrivateRoot(root,parse(root).root,[]);
-      if(existsSync(join(root,'policy.json')))return {kind:'error' as const,text:'DCO policy already installed; refuse to overwrite.'};
-      writeNew(join(root,'policy.json'),JSON.stringify(v.policy));return {kind:'success' as const,text:'DCO policy installed. digest='+v.policyDigest};
+      if(deps.verifyRoot!==false)verifyDailyPrivateRoot(root,parse(root).root,[]);
+      if(action==='install'&&existsSync(join(root,'policy.json')))return {kind:'error' as const,text:'DCO policy already installed; use update.'};
+      try{const host=verifyHostPolicy(stateForPolicy(root,v.policy,deps),{...deps,now});if(host.recordConflict)return {kind:'error' as const,text:outcomeText('record_conflict')};}
+      catch(error){return {kind:'error' as const,text:outcomeText(hostFailure(error))};}
+      if(action==='update'){
+        const current=loadDailyState(root,{...deps,now});
+        if(!current.configured||!current.policy)return {kind:'error' as const,text:outcomeText('policy_missing')};
+        const stable=['resourceDigest','executable','executableDigest','model','recipientScope','toolScope','fileInputs','inputDigest','sessionDigest','dshConfigDigest'];
+        if(stable.some(k=>canonical(v.policy[k])!==canonical(current.policy[k]))||
+          canonical(v.policy.responseCompatibility)!==canonical(current.policy.responseCompatibility)||
+          canonical(v.policy.economicEvidence)!==canonical(current.policy.economicEvidence)||
+          canonical(v.policy.attestations)!==canonical(current.policy.attestations))throw Error('daily policy renewal denied');
+        const archiveDir=join(root,'policies');
+        if(existsSync(archiveDir)){const st=lstatSync(archiveDir);if(st.isSymbolicLink()||!st.isDirectory())throw Error('daily archive denied');}
+        else mkdirSync(archiveDir);
+        const archive=join(archiveDir,current.policyDigest+'.json');
+        if(existsSync(archive)){if(readFileSync(archive,'utf8')!==current.policyRaw)throw Error('daily archive conflict');}
+        else writeNew(archive,current.policyRaw!);
+        writeFileSync(join(root,'policy.json'),JSON.stringify(v.policy),'utf8');
+        const enabled=join(root,'daily.enabled');if(existsSync(enabled))unlinkSync(enabled);
+        return {kind:'success' as const,text:'DCO policy updated. digest='+v.policyDigest+'; prior policy retained; run /dco enable.'};
+      }
+      writeNew(join(root,'policy.json'),JSON.stringify(v.policy));
+      return {kind:'success' as const,text:'DCO policy installed. digest='+v.policyDigest};
     }
-    if(sub!=='consult')return {kind:'error' as const,text:'usage: /dco consult [--mode review] [--read] [--input <file>] <task> | status | enable | disable | policy ...'};
+    if(sub!=='consult')return {kind:'error' as const,text:'usage: /dco consult [--dry-run] [--mode review] <task> | status | enable | disable | policy ...'};
     let state:DailyState;
-    try{state=loadDailyState(root,deps.verifyRoot!==false,now);}catch{return {kind:'error' as const,text:outcomeText('policy_stale')};}
+    try{state=loadDailyState(root,{...deps,now});}catch{return {kind:'error' as const,text:outcomeText('policy_stale')};}
     if(!state.configured)return {kind:'error' as const,text:outcomeText('policy_missing')};
     if(state.disabled||!state.enabled)return {kind:'error' as const,text:outcomeText(state.disabled?'disabled':'not_configured')};
+    let host:any;
+    try{host=verifyHostPolicy(state,{...deps,now});}catch(error){return {kind:'error' as const,text:outcomeText(hostFailure(error))};}
+    if(host.recordConflict)return {kind:'error' as const,text:outcomeText('record_conflict')};
     let parsed:any;
-    try{parsed=parseConsult(tokens.slice(1),ctx.workingDirectory.get(agent.session));}
-    catch(error){const message=String((error as Error)?.message??'');return {kind:'error' as const,text:outcomeText(message.includes('input')?'input_denied':message.includes('mode')?'mode_denied':'task_denied')};}
+    try{parsed=parseConsult(tokens.slice(1));}catch{return {kind:'error' as const,text:outcomeText('mode_denied')};}
     let context:any;
     try{context=dailyContext(ctx,agent);}catch{return {kind:'error' as const,text:outcomeText('session_mismatch')};}
-    if(context.selection.provider!==state.policy.coordinatorProvider||context.selection.model!==state.policy.coordinatorModel)
-      return {kind:'error' as const,text:outcomeText('session_mismatch')};
-    let built:any;try{built=buildDailyBundle(state.policy,parsed,context,now);}catch{return {kind:'error' as const,text:outcomeText('task_denied')};}
+    const routeMatched=context.selection.provider===state.policy.coordinatorProvider&&context.selection.model===state.policy.coordinatorModel;
+    if(!routeMatched)return {kind:'error' as const,text:outcomeText('session_mismatch')};
+    const argv=manualArgv(state.policy.model);
+    const noTools=argv.includes('--tools')&&argv[argv.indexOf('--tools')+1]===''&&argv.includes('--disallowedTools')&&
+      state.policy.toolScope==='none'&&state.policy.fileInputs===false;
+    const evidence={humanAuthorized:true,currentApplicable:state.enabled,responseObserved:host.responseObserved,
+      routeMatched,implementationReviewed:state.policy.implementationDigest===implementationDigest(),noTools};
+    let built:any;try{built=buildDailyBundle(state.policy,parsed,context,evidence,now);}catch{return {kind:'error' as const,text:outcomeText('authority_denied')};}
     const bundle=built.bundle;
     try{validateDailyBundle(bundle,state.policy,context,now);}catch{return {kind:'error' as const,text:outcomeText('session_mismatch')};}
     if(parsed.dryRun){
       return {kind:'success' as const,text:['DCO consult preview (no dispatch).','task: '+parsed.task,
-        'mode: '+parsed.mode+' | tools: '+parsed.toolScope+' | model: '+state.policy.model,
-        'inputs: '+(Object.keys(parsed.inputs).join(', ')||'none'),
+        'mode: '+parsed.mode+' | tools: none | model: '+state.policy.model,'inputs: none',
         'deadline: '+new Date(bundle.approval.expiresAt).toISOString(),
-        'policy: '+bundle.approval.policyDigest.slice(0,12)+'...',
-        'request: '+bundle.requestId].join('\n')};
+        'policy: '+bundle.approval.policyDigest.slice(0,12)+'...','request: '+bundle.requestId].join('\n')};
     }
     persistRequest(root,bundle);
     const result=await execute(ctx,agent,state,bundle,context,deps,signal);
@@ -272,3 +350,5 @@ export async function handleDailyCommand({ctx,agent,line,signal,root=dailyRoot()
     return {kind:'error' as const,text:outcomeText('process_error')};
   }
 }
+
+function contextFor(ctx:any,agent:any){return dailyContext(ctx,agent);}

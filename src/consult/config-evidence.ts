@@ -67,7 +67,7 @@ export function validateConfigurationSources(sources:any,a:any,now:number){
   }
   if(source.kind!=='server-managed'||source.assertion!=='official_client_observed'||
    !exact(source,['kind','assertion','evidenceDigest','observedAt','applicableAt','resourceDigest','route','executableDigest','executableVersion','environmentDigest','diagnostic','remoteStatus','organizationPolicy','reportDigest','provenanceDigest','observationDigest','limitations','hookCoverage','destinationCoverage','scope','state','changeStatus','compatibility','inputDigest','recipientSessionDigest','recipientContextDigest','implementationDigest','argvDigest'])||
-   a.mode!=='manual'||!hex(a.environmentDigest)||source.environmentDigest!==a.environmentDigest||
+   !['manual','daily'].includes(a.mode)||!hex(a.environmentDigest)||source.environmentDigest!==a.environmentDigest||
    source.resourceDigest!==a.resourceDigest||source.route!=='native_team_subscription'||a.economicEvidence?.route!==source.route||
    source.executableDigest!==a.executableDigest||source.executableVersion!==a.executableVersion||a.executableVersion!=='2.1.334'||
    source.inputDigest!==a.inputDigest||source.recipientSessionDigest!==a.sessionDigest||source.recipientContextDigest!==a.dshConfigDigest||

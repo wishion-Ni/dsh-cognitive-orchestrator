@@ -25,7 +25,7 @@ const script=String.raw`
  if((Get-Item -LiteralPath $p).VersionInfo.FileVersion -notlike '2.1.334*'){exit 2}
  Write-Output 'DCO_OFFICIAL_IDENTITY_OK'
 `;
-function verifyExecutable(path:string){
+export function verifyExecutable(path:string){
  if(process.platform!=='win32'||!isAbsolute(path))throw Error('official identity denied');
  const before=lstatSync(path);
  if(before.isSymbolicLink()||!before.isFile()||realpathSync(path).toLowerCase()!==path.toLowerCase()||sha(readFileSync(path))!==pinnedExecutable)throw Error('official identity denied');

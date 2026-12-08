@@ -4,9 +4,9 @@ const fs=require('node:fs'),os=require('node:os'),path=require('node:path');
 const workspace=path.resolve(__dirname,'../..');
 const exe=process.env.DSH_EXECUTABLE??'D:\\DeepSeek Harness\\DeepSeek Harness.exe';
 const guard=path.join(workspace,'tests','dsh-offline','network-guard.cjs');
-const host=path.join(workspace,'tests','dsh-offline','daily-plugin-load.cjs');
+const host=process.env.DCO_HOST?path.resolve(process.env.DCO_HOST):path.join(workspace,'tests','dsh-offline','daily-plugin-load.cjs');
 const state=fs.mkdtempSync(path.join(os.tmpdir(),'dco-daily-load-'));
-const env={SystemRoot:'C:\\Windows',WINDIR:'C:\\Windows',ELECTRON_RUN_AS_NODE:'1',DSH_TELEMETRY_DISABLED:'1',
+const env={SystemRoot:'C:\\Windows',WINDIR:'C:\\Windows',ELECTRON_RUN_AS_NODE:'1',DSH_TELEMETRY_DISABLED:'1',DCO_R7_SYNTHETIC_CHILD:'1',
   DSH_HOME:state,HOME:state,USERPROFILE:state,APPDATA:state,LOCALAPPDATA:state,TEMP:state,TMP:state,
   DCO_ASAR_ROOT:path.join(path.dirname(exe),'resources','app.asar','dsh')};
 try{

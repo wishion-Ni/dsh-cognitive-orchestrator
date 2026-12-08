@@ -1,29 +1,23 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtempSync,readFileSync,readdirSync,rmSync,writeFileSync} from 'node:fs';
-import {tmpdir} from 'node:os';
-import {join} from 'node:path';
+import {existsSync,mkdirSync,readFileSync,readdirSync,writeFileSync} from 'node:fs';
+import {join,parse} from 'node:path';
+import {canonical} from '../src/contracts.ts';
+import {manualExecutionEnvironment} from '../src/consult/config-evidence.ts';
 import {buildDailyBundle,validateDailyPolicy} from '../src/consult/daily-policy.ts';
-import {handleDailyCommand} from '../src/consult/daily-host.ts';
+import {handleDailyCommand,loadDailyState} from '../src/consult/daily-host.ts';
+import {verifyDailyPrivateRoot} from '../src/consult/windows-private-root.ts';
 import {ManualAttemptRecord} from '../src/consult/manual-record.ts';
 import {createDailyBackend} from '../src/providers/daily-backend.ts';
 import {SyntheticReleaseAuthority} from '../src/dsh/release.ts';
-import {dailyContext,dailyPolicy,fixturePath,sha} from './fixtures/daily.ts';
+import {
+  canonicalLedger,dailyContext,dailyPolicy,depsFor,fixturePath,installPolicy,observeResponse,sha,
+  unresolvedManualAttempt,workspace,
+} from './fixtures/daily.ts';
 
-function workspace(){
-  const root=mkdtempSync(join(tmpdir(),'dco-daily-root-')),cwd=mkdtempSync(join(tmpdir(),'dco-daily-cwd-'));
-  return {root,cwd,cleanup(){try{rmSync(root,{recursive:true,force:true,maxRetries:10,retryDelay:50});}catch{}try{rmSync(cwd,{recursive:true,force:true,maxRetries:10,retryDelay:50});}catch{}}};
-}
-function install(root:string,policy:any,now:number,enabled=true){
-  const v=validateDailyPolicy(policy,now);
-  writeFileSync(join(root,'policy.json'),JSON.stringify(v.policy),'utf8');
-  if(enabled)writeFileSync(join(root,'daily.enabled'),JSON.stringify({version:1,policyDigest:v.policyDigest,enabledAt:now-1000,expiresAt:now+3600000}),'utf8');
-  return v;
-}
 function harness(cwd:string,sessionId='session-daily-command-1'){
   const session={id:sessionId,snapshotEvents:()=>[]};
-  let calls=0;
-  const model={current:()=>{calls++;return calls===1?{provider:'deepseek-account',model:'deepseek-flash'}:{provider:'deepseek-account',model:'deepseek-flash'};}};
+  const model={current:()=>({provider:'deepseek-account',model:'deepseek-flash'})};
   const agent={session,model};
   const tools=[{name:'read',description:'Read a file',parameters:{type:'object'}},{name:'glob',description:'Find files',parameters:{}}];
   const providers=[{id:'deepseek-account'}];
@@ -35,129 +29,224 @@ function harness(cwd:string,sessionId='session-daily-command-1'){
   return {ctx,agent,commands,setRoute(mut:()=>any){model.current=mut;}};
 }
 
-test('daily command is default-off and creates no dispatch',async()=>{
-  const w=workspace();try{
-    const h=harness(w.cwd);let backends=0;
+test('daily is default-off without a policy or backend',async()=>{
+  const ws=workspace();try{
+    const h=harness(process.cwd());let backends=0;
     const r=await handleDailyCommand({ctx:h.ctx,agent:h.agent,line:'consult review this',signal:new AbortController().signal,
-      root:w.root,deps:{verifyRoot:false,backend:()=>{backends++;throw Error('must not construct');}}});
+      root:ws.daily,deps:{...depsFor(ws,ws.consult),backend:()=>{backends++;throw Error('must not construct');}}});
     assert.equal(r.kind,'error');assert.match(r.text,/POLICY_MISSING/);assert.equal(backends,0);
-  }finally{w.cleanup();}
+  }finally{ws.cleanup();}
 });
 
-test('daily command builds one exact request, one dispatch and one publication',async()=>{
-  const w=workspace();try{
-    const now=Date.now(),policy=dailyPolicy(now);install(w.root,policy,now);
-    writeFileSync(join(w.cwd,'fixture.txt'),'export const retry = 1;\n','utf8');
-    const h=harness(w.cwd);const backends:any[]=[];
-    const preview=await handleDailyCommand({ctx:h.ctx,agent:h.agent,signal:new AbortController().signal,root:w.root,
-      line:'consult --dry-run --mode review --input fixture.txt Review retry handling for the public test fixture.',deps:{verifyRoot:false}});
+test('missing canonical ledger is denied and never created',async()=>{
+  const ws=workspace();try{
+    const now=Date.now(),policy=dailyPolicy(ws.folders,now);installPolicy(ws.daily,policy,now);
+    const h=harness(process.cwd());
+    const r=await handleDailyCommand({ctx:h.ctx,agent:h.agent,line:'consult Review retry handling.',signal:new AbortController().signal,root:ws.daily,
+      deps:{...depsFor(ws,ws.consult),verifyExecutable:()=>{},verifyConfiguration:()=>{}}});
+    assert.equal(r.kind,'error');assert.match(r.text,/LEDGER_UNAVAILABLE/);
+    assert.equal(existsSync(join(ws.consult,'manual-execution.sqlite')),false);
+  }finally{ws.cleanup();}
+});
+
+test('daily storage whitelist accepts policy.json and rejects Manual records',()=>{
+  assert.throws(()=>verifyDailyPrivateRoot('C:\\missing','C:\\',['manual-approval.json']),/daily private root denied/);
+  const ws=workspace();try{
+    const now=Date.now(),policy=dailyPolicy(ws.folders,now);installPolicy(ws.daily,policy,now);
+    let error:any;
+    try{verifyDailyPrivateRoot(ws.daily,parse(ws.daily).root,['policy.json']);}catch(e){error=e;}
+    if(error)assert.match(error.message,/private root denied \(ACL check/);
+  }finally{ws.cleanup();}
+});
+
+test('daily builds one exact empty-input request, one dispatch and one canonical-ledger publication',async()=>{
+  const ws=workspace();try{
+    const now=Date.now(),policy=dailyPolicy(ws.folders,now);installPolicy(ws.daily,policy,now);observeResponse(ws.folders,policy);
+    const h=harness(process.cwd());const backends:any[]=[];
+    const deps={...depsFor(ws,canonicalLedger(ws.folders)),backend:(plan:any)=>{const b=createDailyBackend(plan);backends.push(b);return b;}};
+    const preview=await handleDailyCommand({ctx:h.ctx,agent:h.agent,signal:new AbortController().signal,root:ws.daily,
+      line:'consult --dry-run --mode review Review retry handling for the public test fixture.',deps});
     assert.equal(preview.kind,'success');assert.match(preview.text,/preview \(no dispatch\)/);assert.equal(backends.length,0);
-    const r=await handleDailyCommand({ctx:h.ctx,agent:h.agent,signal:new AbortController().signal,root:w.root,
-      line:'consult --mode review --input fixture.txt Review retry handling for the public test fixture.',
-      deps:{verifyRoot:false,argv:[fixturePath,'normal'],env:{SystemRoot:'C:\\Windows',WINDIR:'C:\\Windows',ELECTRON_RUN_AS_NODE:'1'},
-        backend:(plan)=>{const b=createDailyBackend(plan);backends.push(b);return b;}}});
-    assert.equal(r.kind,'success',r.text);assert.match(r.text,/"mode":"review"/);assert.match(r.text,/DCO receipt/);
+    const r=await handleDailyCommand({ctx:h.ctx,agent:h.agent,signal:new AbortController().signal,root:ws.daily,
+      line:'consult --mode review Review retry handling for the public test fixture.',deps});
+    assert.equal(r.kind,'success',r.text);assert.match(r.text,/DCO receipt/);
     assert.equal(backends.length,1);assert.equal(backends[0].invocations,1);
-    const db=new ManualAttemptRecord(w.root,'open');const rows=db.snapshot();db.close();
-    assert.equal(rows.length,1);assert.equal(rows[0].state,'observed');assert.notEqual(rows[0].result_digest,null);
-    const requestFiles=readdirSync(join(w.root,'requests'));
-    assert.equal(requestFiles.length,1);
-    const request=JSON.parse(readFileSync(join(w.root,'requests',requestFiles[0]),'utf8'));
-    assert.equal(request.approval.mode,'daily');
-  }finally{w.cleanup();}
+    const db=new ManualAttemptRecord(ws.consult,'open');const rows=db.snapshot();db.close();
+    assert.equal(rows.filter(x=>x.purpose==='observation').length,1);
+    assert.equal(rows.filter(x=>x.purpose==='manual'&&x.state==='observed').length,1);
+    const requestFiles=readdirSync(join(ws.daily,'requests'));assert.equal(requestFiles.length,1);
+    const request=JSON.parse(readFileSync(join(ws.daily,'requests',requestFiles[0]),'utf8'));
+    assert.deepEqual(request.plannedRequest.inputRefs,[]);assert.equal(request.controllerOptions.grant.scopes.length,0);
+  }finally{ws.cleanup();}
 });
 
-test('daily policy install and enable are create-only human operations',async()=>{
-  const w=workspace();try{
-    const now=Date.now(),policy=dailyPolicy(now),path=join(w.cwd,'policy.json');
-    writeFileSync(path,JSON.stringify(policy),'utf8');
-    const h=harness(w.cwd);
-    const validate=await handleDailyCommand({ctx:h.ctx,agent:h.agent,line:'policy validate '+path,signal:new AbortController().signal,root:w.root,deps:{verifyRoot:false}});
-    assert.equal(validate.kind,'success');assert.match(validate.text,/digest=/);
-    const install=await handleDailyCommand({ctx:h.ctx,agent:h.agent,line:'policy install '+path,signal:new AbortController().signal,root:w.root,deps:{verifyRoot:false}});
-    assert.equal(install.kind,'success');
-    const again=await handleDailyCommand({ctx:h.ctx,agent:h.agent,line:'policy install '+path,signal:new AbortController().signal,root:w.root,deps:{verifyRoot:false}});
-    assert.equal(again.kind,'error');assert.match(again.text,/already installed/i);
-    const enable=await handleDailyCommand({ctx:h.ctx,agent:h.agent,line:'enable',signal:new AbortController().signal,root:w.root,deps:{verifyRoot:false}});
-    assert.equal(enable.kind,'success');assert.match(enable.text,/enabled until/);
-    const status=await handleDailyCommand({ctx:h.ctx,agent:h.agent,line:'status',signal:new AbortController().signal,root:w.root,deps:{verifyRoot:false}});
-    assert.equal(status.kind,'success');assert.match(status.text,/enabled until/);
-  }finally{w.cleanup();}
+test('shared canonical ledger fences unresolved Manual and Daily attempts bidirectionally',async()=>{
+  const ws=workspace();try{
+    const now=Date.now(),policy=dailyPolicy(ws.folders,now);installPolicy(ws.daily,policy,now);observeResponse(ws.folders,policy);
+    unresolvedManualAttempt(ws.folders,policy);
+    const h=harness(process.cwd());let backends=0;
+    const deps={...depsFor(ws,canonicalLedger(ws.folders)),backend:()=>{backends++;throw Error('must not construct');}};
+    const r=await handleDailyCommand({ctx:h.ctx,agent:h.agent,line:'consult Review retry handling.',signal:new AbortController().signal,root:ws.daily,deps});
+    assert.equal(r.kind,'error');assert.match(r.text,/RECORD_CONFLICT/);assert.equal(backends,0);
+    const db=new ManualAttemptRecord(ws.consult,'open');
+    assert.throws(()=>db.begin({taskDigest:sha('new-manual'),resourceDigest:policy.resourceDigest,grantDigest:sha('g'),
+      authorizationDigest:sha('a'),allocationDigest:sha('l'),purpose:'manual',executableDigest:policy.executableDigest,
+      attemptId:'11111111-1111-4111-8111-111111111111'}));
+    db.close();
+  }finally{ws.cleanup();}
 });
 
-test('daily command refuses a route change before dispatch',async()=>{
-  const w=workspace();try{
-    const now=Date.now(),policy=dailyPolicy(now);install(w.root,policy,now);
-    writeFileSync(join(w.cwd,'fixture.txt'),'public text\n','utf8');
-    const h=harness(w.cwd);let backends=0;
-    h.setRoute(()=>({provider:'deepseek-account',model:'other-model'}));
-    const r=await handleDailyCommand({ctx:h.ctx,agent:h.agent,signal:new AbortController().signal,root:w.root,
-      line:'consult --mode review --input fixture.txt Review retry handling.',
-      deps:{verifyRoot:false,argv:[fixturePath,'normal'],env:{SystemRoot:'C:\\Windows',WINDIR:'C:\\Windows',ELECTRON_RUN_AS_NODE:'1'},
-        backend:()=>{backends++;throw Error('must not construct');}}});
+test('shared canonical unresolved intent fences a later distinct mode attempt',()=>{
+  const ws=workspace();try{
+    const now=Date.now(),policy=dailyPolicy(ws.folders,now);installPolicy(ws.daily,policy,now);observeResponse(ws.folders,policy);
+    const db=new ManualAttemptRecord(ws.consult,'open');
+    const pending={taskDigest:sha('daily-pending-task'),resourceDigest:policy.resourceDigest,grantDigest:sha('daily-pending-grant'),
+      authorizationDigest:sha('daily-pending-auth'),allocationDigest:sha('daily-pending-allocation'),purpose:'manual' as const,
+      executableDigest:policy.executableDigest,attemptId:'33333333-3333-4333-8333-333333333333'};
+    db.begin(pending);
+    assert.throws(()=>db.begin({...pending,taskDigest:sha('manual-distinct'),authorizationDigest:sha('manual-auth'),
+      allocationDigest:sha('manual-allocation'),attemptId:'44444444-4444-4444-8444-444444444444'}));
+    db.close();
+  }finally{ws.cleanup();}
+});
+
+test('daily rejects wrong session/route before any process',async()=>{
+  const ws=workspace();try{
+    const now=Date.now(),policy=dailyPolicy(ws.folders,now);installPolicy(ws.daily,policy,now);observeResponse(ws.folders,policy);
+    const h=harness(process.cwd());h.setRoute(()=>({provider:'deepseek-account',model:'other-model'}));let backends=0;
+    const r=await handleDailyCommand({ctx:h.ctx,agent:h.agent,line:'consult Review retry handling.',signal:new AbortController().signal,root:ws.daily,
+      deps:{...depsFor(ws,canonicalLedger(ws.folders)),backend:()=>{backends++;throw Error('must not construct');}}});
     assert.equal(r.kind,'error');assert.match(r.text,/SESSION_MISMATCH/);assert.equal(backends,0);
-  }finally{w.cleanup();}
+  }finally{ws.cleanup();}
 });
 
-test('daily timeout retains an unresolved attempt and denies automatic redispatch',async()=>{
-  const w=workspace();try{
-    const now=Date.now(),policy=dailyPolicy(now);install(w.root,policy,now);
-    writeFileSync(join(w.cwd,'fixture.txt'),'public text\n','utf8');
-    const h=harness(w.cwd);const backends:any[]=[];
-    const deps={verifyRoot:false,argv:[fixturePath,'hang'],env:{SystemRoot:'C:\\Windows',WINDIR:'C:\\Windows',ELECTRON_RUN_AS_NODE:'1'},
-      deadlineMs:200,backend:(plan:any)=>{const b=createDailyBackend(plan);backends.push(b);return b;}};
-    const r=await handleDailyCommand({ctx:h.ctx,agent:h.agent,signal:new AbortController().signal,root:w.root,
-      line:'consult --mode review --input fixture.txt Review retry handling.',deps});
+test('daily runs Claude in the fixed private cwd, not the DSH project cwd',async()=>{
+  const ws=workspace();try{
+    const now=Date.now(),policy=dailyPolicy(ws.folders,now);installPolicy(ws.daily,policy,now);observeResponse(ws.folders,policy);
+    const h=harness(process.cwd()),deps=depsFor(ws,canonicalLedger(ws.folders),[fixturePath,'boundary']);
+    const r=await handleDailyCommand({ctx:h.ctx,agent:h.agent,line:'consult Review retry handling.',signal:new AbortController().signal,root:ws.daily,deps});
+    assert.equal(r.kind,'success',r.text);
+    const candidate=JSON.parse(r.text.split('\n\n--- DCO receipt')[0]);
+    const expected=manualExecutionEnvironment(ws.folders).cwd;
+    assert.equal(candidate.cwd,expected);assert.notEqual(candidate.cwd,process.cwd());
+  }finally{ws.cleanup();}
+});
+
+test('daily denies executable, configuration and environment mismatches',async()=>{
+  const ws=workspace();try{
+    const now=Date.now(),policy=dailyPolicy(ws.folders,now);installPolicy(ws.daily,policy,now);observeResponse(ws.folders,policy);
+    const h=harness(process.cwd()),base=depsFor(ws,canonicalLedger(ws.folders));
+    let r=await handleDailyCommand({ctx:h.ctx,agent:h.agent,line:'consult Review retry handling.',signal:new AbortController().signal,root:ws.daily,
+      deps:{...base,verifyExecutable:()=>{throw Error('mismatch');}}});
+    assert.match(r.text,/EXECUTABLE_DENIED/);
+    r=await handleDailyCommand({ctx:h.ctx,agent:h.agent,line:'consult Review retry handling.',signal:new AbortController().signal,root:ws.daily,
+      deps:{...base,verifyConfiguration:()=>{throw Error('mismatch');}}});
+    assert.match(r.text,/CONFIGURATION_DENIED/);
+    r=await handleDailyCommand({ctx:h.ctx,agent:h.agent,line:'consult Review retry handling.',signal:new AbortController().signal,root:ws.daily,
+      deps:{...base,verifyExecutable:undefined,verifyConfiguration:()=>{}}});
+    assert.match(r.text,/EXECUTABLE_DENIED/);
+    r=await handleDailyCommand({ctx:h.ctx,agent:h.agent,line:'consult Review retry handling.',signal:new AbortController().signal,root:ws.daily,
+      deps:{...base,verifyExecutable:()=>{},verifyConfiguration:undefined}});
+    assert.match(r.text,/CONFIGURATION_DENIED/);
+    const bad=dailyPolicy(ws.folders,now,{environmentDigest:'0'.repeat(64)});
+    const badDaily=join(ws.base,'bad-daily');mkdirSync(badDaily);
+    writeFileSync(join(badDaily,'policy.json'),JSON.stringify(bad),'utf8');
+    assert.throws(()=>loadDailyState(badDaily,{...base,now}),/environment/);
+  }finally{ws.cleanup();}
+});
+
+test('retained response predicate is required and reused without re-observation',async()=>{
+  const ws=workspace();try{
+    const now=Date.now(),policy=dailyPolicy(ws.folders,now);installPolicy(ws.daily,policy,now);canonicalLedger(ws.folders);
+    const h=harness(process.cwd()),deps=depsFor(ws,canonicalLedger(ws.folders));
+    let r=await handleDailyCommand({ctx:h.ctx,agent:h.agent,line:'consult Review retry handling.',signal:new AbortController().signal,root:ws.daily,deps});
+    assert.equal(r.kind,'error');assert.match(r.text,/RESPONSE_UNAVAILABLE/);
+    observeResponse(ws.folders,policy);
+    r=await handleDailyCommand({ctx:h.ctx,agent:h.agent,line:'consult Review retry handling.',signal:new AbortController().signal,root:ws.daily,deps});
+    assert.equal(r.kind,'success',r.text);
+  }finally{ws.cleanup();}
+});
+
+test('first Daily release rejects file inputs and --read',async()=>{
+  const ws=workspace();try{
+    const now=Date.now(),policy=dailyPolicy(ws.folders,now);installPolicy(ws.daily,policy,now);observeResponse(ws.folders,policy);
+    const h=harness(process.cwd()),deps=depsFor(ws,canonicalLedger(ws.folders));
+    for(const line of ['consult --input fixture.txt Review retry handling.','consult --read Review retry handling.']){
+      const r=await handleDailyCommand({ctx:h.ctx,agent:h.agent,line,signal:new AbortController().signal,root:ws.daily,deps});
+      assert.equal(r.kind,'error');assert.match(r.text,/MODE_DENIED/);
+    }
+  }finally{ws.cleanup();}
+});
+
+test('policy install and update retain prior observations and archive policy',async()=>{
+  const ws=workspace();try{
+    const now=Date.now(),policy=dailyPolicy(ws.folders,now);observeResponse(ws.folders,policy);
+    const h=harness(process.cwd()),base=depsFor(ws,canonicalLedger(ws.folders)),path=join(ws.base,'policy.json');
+    writeFileSync(path,JSON.stringify(policy),'utf8');
+    let r=await handleDailyCommand({ctx:h.ctx,agent:h.agent,line:'policy install '+path,signal:new AbortController().signal,root:ws.daily,deps:base});
+    assert.equal(r.kind,'success',r.text);
+    const old=validateDailyPolicy(policy,now);
+    const renewed=dailyPolicy(ws.folders,now,{issuedAt:now,expiresAt:now+3590000,
+      configuration:{...policy.configuration,entries:[{path:join(ws.folders.appData,'Claude','settings.json'),exists:false,size:null,mtimeMs:null,ctimeMs:null}]}});
+    // Keep the exact external evidence digest bound to the original coverage.
+    renewed.configuration.externalSources[0].evidenceDigest=renewed.coverageDigest;
+    renewed.configuration.externalSources[1].evidenceDigest=renewed.coverageDigest;
+    renewed.configurationDigest=sha(canonical(renewed.configuration));
+    const renewedPath=join(ws.base,'policy-renewed.json');writeFileSync(renewedPath,JSON.stringify(renewed),'utf8');
+    r=await handleDailyCommand({ctx:h.ctx,agent:h.agent,line:'policy update '+renewedPath,signal:new AbortController().signal,root:ws.daily,deps:base});
+    assert.equal(r.kind,'success',r.text);
+    assert.ok(readFileSync(join(ws.daily,'policies',old.policyDigest+'.json'),'utf8').length>0);
+    assert.equal(readFileSync(join(ws.daily,'policy.json'),'utf8'),JSON.stringify(renewed));
+    assert.equal(readdirSync(ws.daily).includes('daily.enabled'),false);
+  }finally{ws.cleanup();}
+});
+
+test('timeout and cancellation retain one canonical unknown attempt and do not retry',async()=>{
+  const ws=workspace();try{
+    const now=Date.now(),policy=dailyPolicy(ws.folders,now);installPolicy(ws.daily,policy,now);observeResponse(ws.folders,policy);
+    const h=harness(process.cwd()),base=depsFor(ws,canonicalLedger(ws.folders));
+    let r=await handleDailyCommand({ctx:h.ctx,agent:h.agent,line:'consult Review retry handling.',signal:new AbortController().signal,root:ws.daily,
+      deps:{...base,argv:[fixturePath,'hang'],deadlineMs:200}});
     assert.equal(r.kind,'error');assert.match(r.text,/TIMEOUT/);
-    const after=await handleDailyCommand({ctx:h.ctx,agent:h.agent,signal:new AbortController().signal,root:w.root,
-      line:'consult --mode review --input fixture.txt Review retry handling.',deps});
-    assert.equal(after.kind,'error');assert.match(after.text,/RECORD_CONFLICT/);
-    const db=new ManualAttemptRecord(w.root,'open');const rows=db.snapshot();db.close();
-    assert.equal(rows.length,1);assert.equal(rows[0].local_closure,'observed');assert.equal(rows[0].result_digest,null);
-  }finally{w.cleanup();}
+    r=await handleDailyCommand({ctx:h.ctx,agent:h.agent,line:'consult Review retry handling.',signal:new AbortController().signal,root:ws.daily,
+      deps:{...base,argv:[fixturePath,'normal']}});
+    assert.equal(r.kind,'error');assert.match(r.text,/RECORD_CONFLICT/);
+    const db=new ManualAttemptRecord(ws.consult,'open');const rows=db.snapshot();db.close();
+    assert.equal(rows.filter(x=>x.purpose==='manual').length,1);
+    const c=new AbortController();setTimeout(()=>c.abort(),50);
+    const ws2=workspace();try{
+      const p2=dailyPolicy(ws2.folders,now);installPolicy(ws2.daily,p2,now);observeResponse(ws2.folders,p2);
+      const h2=harness(process.cwd());
+      const r2=await handleDailyCommand({ctx:h2.ctx,agent:h2.agent,line:'consult Review retry handling.',signal:c.signal,root:ws2.daily,
+        deps:{...depsFor(ws2,canonicalLedger(ws2.folders)),argv:[fixturePath,'hang']}});
+      assert.equal(r2.kind,'error');assert.match(r2.text,/CANCELLED/);
+    }finally{ws2.cleanup();}
+  }finally{ws.cleanup();}
 });
 
-test('daily release authority binds the exact agent, session and task',async()=>{
-  const w=workspace();try{
-    const now=Date.now(),policy=dailyPolicy(now),ctx=dailyContext(w.cwd);
-    const built=buildDailyBundle(policy,{task:'Review retry handling.',mode:'review',toolScope:'read',inputs:{'fixture.txt':'public text\n'}},ctx,now);
-    const session={id:ctx.sessionId,snapshotEvents:()=>[]},agent={session};
-    const otherSession={id:'session-daily-other',snapshotEvents:()=>[]},otherAgent={session:otherSession};
-    const plan={root:w.root,approval:built.bundle.approval,approvalJson:JSON.stringify(built.bundle.approval),
-      executable:process.execPath,argv:[fixturePath,'normal'],cwd:w.cwd,env:{SystemRoot:'C:\\Windows',WINDIR:'C:\\Windows'},
+test('daily release authority binds exact agent, session and task',async()=>{
+  const ws=workspace();try{
+    const now=Date.now(),policy=dailyPolicy(ws.folders,now),ctx=dailyContext(process.cwd());
+    const b=buildDailyBundle(policy,{task:'Review retry handling.',mode:'review'},ctx,
+      {humanAuthorized:true,currentApplicable:true,responseObserved:true,routeMatched:true,implementationReviewed:true,noTools:true},now).bundle;
+    const session={id:ctx.sessionId,snapshotEvents:()=>[]},agent={session},otherSession={id:'session-other',snapshotEvents:()=>[]},otherAgent={session:otherSession};
+    const plan={root:ws.daily,ledgerRoot:ws.consult,approval:b.approval,approvalJson:JSON.stringify(b.approval),executable:policy.executable,
+      argv:[fixturePath,'normal'],cwd:manualExecutionEnvironment(ws.folders).cwd,env:manualExecutionEnvironment(ws.folders).env,
       stdoutLimit:65536,stderrLimit:16384,deadlineMs:1000,cleanupMs:1000,lastFailure:null,revalidate:()=>{}};
     const backend=createDailyBackend(plan);
-    const authority=new SyntheticReleaseAuthority({agent,session,task:built.bundle.approval.taskId,
-      route:{provider:policy.coordinatorProvider,model:policy.coordinatorModel},cwd:w.cwd,config:ctx.config,
-      readCwd:()=>w.cwd,readConfig:()=>ctx.config,now:()=>Date.now(),releaseExpires:built.bundle.approval.expiresAt,
-      executionExpires:built.bundle.approval.expiresAt,classification:'public-safe',
-      expectedBinding:{taskId:built.bundle.controllerOptions.host.taskId,resourceId:built.bundle.controllerOptions.host.resourceId,
-        provider:built.bundle.controllerOptions.host.provider,adapterVersion:built.bundle.controllerOptions.host.adapterVersion,
-        purpose:built.bundle.controllerOptions.host.purpose,audience:built.bundle.controllerOptions.host.audience,
-        classification:built.bundle.controllerOptions.host.classification,grantId:built.bundle.controllerOptions.grant.id,
-        baseline:built.bundle.controllerOptions.host.baseline,inputHashes:built.bundle.controllerOptions.grant.inputHashes,generation:0},
+    const authority=new SyntheticReleaseAuthority({agent,session,task:b.approval.taskId,
+      route:{provider:policy.coordinatorProvider,model:policy.coordinatorModel},cwd:plan.cwd,config:ctx.config,
+      readCwd:()=>plan.cwd,readConfig:()=>ctx.config,now:()=>Date.now(),releaseExpires:b.approval.expiresAt,
+      executionExpires:b.approval.expiresAt,classification:'public-safe',
+      expectedBinding:{taskId:b.controllerOptions.host.taskId,resourceId:b.controllerOptions.host.resourceId,
+        provider:b.controllerOptions.host.provider,adapterVersion:b.controllerOptions.host.adapterVersion,
+        purpose:b.controllerOptions.host.purpose,audience:b.controllerOptions.host.audience,
+        classification:b.controllerOptions.host.classification,grantId:b.controllerOptions.grant.id,
+        baseline:b.controllerOptions.host.baseline,inputHashes:b.controllerOptions.grant.inputHashes,generation:0},
       allowedTargets:['session-history','result-observer','coordinator'],pendingTtlMs:75000,trustedBackend:backend});
     const signal=new AbortController().signal;
-    assert.throws(()=>authority.admit({agent:otherAgent,session:otherSession,token:Symbol('other'),task:built.bundle.approval.taskId,signal}),/host identity denied/);
-    assert.throws(()=>authority.admit({agent,session,token:Symbol('wrong-task'),task:'wrong-task',signal}),/invalid release intent/);
+    assert.throws(()=>authority.admit({agent:otherAgent,session:otherSession,token:Symbol('other'),task:b.approval.taskId,signal}),/host identity denied/);
+    assert.throws(()=>authority.admit({agent,session,token:Symbol('wrong'),task:'wrong-task',signal}),/invalid release intent/);
     authority.dispose();
-  }finally{w.cleanup();}
-});
-
-test('daily cancellation is classified without retry and disable fences future calls',async()=>{
-  const w=workspace();try{
-    const now=Date.now(),policy=dailyPolicy(now);install(w.root,policy,now);
-    writeFileSync(join(w.cwd,'fixture.txt'),'public text\n','utf8');
-    const h=harness(w.cwd);const c=new AbortController();
-    setTimeout(()=>c.abort(),50);
-    const r=await handleDailyCommand({ctx:h.ctx,agent:h.agent,signal:c.signal,root:w.root,
-      line:'consult --mode review --input fixture.txt Review retry handling.',
-      deps:{verifyRoot:false,argv:[fixturePath,'hang'],env:{SystemRoot:'C:\\Windows',WINDIR:'C:\\Windows',ELECTRON_RUN_AS_NODE:'1'}}});
-    assert.equal(r.kind,'error');assert.match(r.text,/CANCELLED/);
-    const d=await handleDailyCommand({ctx:h.ctx,agent:h.agent,line:'disable',signal:new AbortController().signal,root:w.root,deps:{verifyRoot:false}});
-    assert.equal(d.kind,'success');assert.match(d.text,/disabled/i);
-    const after=await handleDailyCommand({ctx:h.ctx,agent:h.agent,signal:new AbortController().signal,root:w.root,
-      line:'consult --mode review --input fixture.txt Review retry handling.',deps:{verifyRoot:false}});
-    assert.equal(after.kind,'error');assert.match(after.text,/DISABLED/);
-  }finally{w.cleanup();}
+  }finally{ws.cleanup();}
 });

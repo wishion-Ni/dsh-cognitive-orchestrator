@@ -5,15 +5,14 @@ import {dailyRoot,handleDailyCommand} from '../consult/daily-host.ts';
 // off unless a validated policy and current enablement exist.
 export const inject=['commands'];
 
-export function apply(ctx:any,config?:{root?:string}){
+export function apply(ctx:any){
   if(!ctx||typeof ctx.commands?.register!=='function')throw Error('daily command host unavailable');
-  const configuredRoot=typeof config?.root==='string'?config.root:undefined;
   const dispose=ctx.commands.register({
     name:'dco',
     description:'DCO bounded Claude consultation (human-initiated; Daily is default-off).',
-    input:{hint:'consult [--dry-run] [--mode review] [--read] [--input <file>] <task> | status | enable | disable | policy template|validate|install'},
+    input:{hint:'consult [--dry-run] [--mode review] <task> | status | enable | disable | policy template|validate|install|update'},
     async handler(invocation:any){
-      const root=configuredRoot??dailyRoot();
+      const root=dailyRoot();
       const result=await handleDailyCommand({ctx,agent:invocation.agent,line:invocation.rawInput,signal:invocation.signal,root});
       return result.kind==='success'?{kind:'success' as const,text:result.text}:{kind:'error' as const,text:result.text};
     },
