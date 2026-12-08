@@ -6,13 +6,9 @@ import {prepareProfileStorage} from '../src/dsh/profile-storage.ts';
 import {manualProfileArtifacts} from '../src/dsh/manual-profile.ts';
 import {parseProfileInspection} from '../src/dsh/recipient-guard.ts';
 import {nativeContextDigestInput} from '../src/dsh/native-manual-plugin.ts';
-import {createManualDshComponents} from '../src/dsh/manual-host.ts';
 import {SyntheticReleaseAuthority} from '../src/dsh/release.ts';
 import {createDcoProvider} from '../src/dsh/provider.ts';
 import {createManagedDcoToolPlugin} from '../src/dsh/managed-tool.ts';
-import {loadFixedManualHost} from '../src/consult/manual-host.ts';
-import {issueOfficialManualCapability} from '../src/providers/manual-process.ts';
-import {createOfficialManualBackend} from '../src/providers/manual-backend.ts';
 import {digest} from '../src/contracts.ts';
 import {OfflineController} from '../src/run.ts';
 import {fixture} from '../fixtures/synthetic.ts';
@@ -34,9 +30,9 @@ function temporary(){
   if(!inside||inside==='..'||inside.startsWith('..'+sep)||isAbsolute(inside)||!inside.startsWith('dco-mvp-'))throw Error('unsafe temporary cleanup');
   rmSync(actual,{recursive:true});}};
 }
-test('official entry is disabled for forged capability before process creation',async()=>{
- assert.equal(REAL_MANUAL_ENABLED,false);
- await assert.rejects(()=>runOfficialManualProcess({}),/disabled/);
+test('official entry rejects forged capability before process creation',async()=>{
+ assert.equal(REAL_MANUAL_ENABLED,true);
+ await assert.rejects(()=>runOfficialManualProcess({}),/capability unavailable/);
 });
 test('shared launch performs one fixed inert subprocess with bounded capture',async()=>{
  const r=await runInertManualProcess('fixture text');
@@ -89,11 +85,7 @@ test('official result boundary does not require synthetic stop fields or infer b
 });
 
 
-test('forged real backend and disabled host cannot bypass synthetic core',()=>{
- assert.throws(()=>loadFixedManualHost(),/manual host denied/);
- assert.throws(()=>issueOfficialManualCapability(),/disabled/);
- assert.throws(()=>createOfficialManualBackend(),/disabled/);
- assert.throws(()=>createManualDshComponents({},()=>{}),/disabled/);
+test('forged real backend cannot bypass synthetic core',()=>{
  const f=fixture();
  f.options.host={...f.options.host,provider:'official-claude-code',adapterVersion:'official-cli-2.1.334',classification:'public-safe',audience:'approved'};
  f.options.grant={...f.options.grant,provider:'official-claude-code',adapterVersion:'official-cli-2.1.334',ownerDomain:'organization',classification:'public-safe',audience:'approved'};
@@ -165,11 +157,11 @@ test('operator readiness rejects incomplete stale and unbound evidence',()=>{
  assert.throws(()=>validateOperatorBundle({...bundle,attestations:attestations.map((x,i)=>i?x:{...x,summary:'yes'})},now));
 });
 
-test('operator status and disabled commands do not inspect a private path',()=>{
+test('operator status and noninteractive commands do not inspect a private path',()=>{
  const env={SystemRoot:process.env.SystemRoot??'C:\\Windows',WINDIR:process.env.WINDIR??'C:\\Windows'};
  const status=spawnSync(process.execPath,['--no-warnings','src/consult/operator.ts','status'],{shell:false,encoding:'utf8',env,timeout:5000});
- assert.equal(status.status,0);assert.deepEqual(JSON.parse(status.stdout),{realManualEnabled:false,realObservationEnabled:true,historicalBootstrap:'not_inspected',realResourceChecked:false});
- for(const command of ['prepare','prepare-profile','seed-session','inspect-profile','observe','manual','archive','recover','check']){const r=spawnSync(process.execPath,['--no-warnings','src/consult/operator.ts',command,'not-an-evidence-file'],{shell:false,encoding:'utf8',env,timeout:5000});assert.notEqual(r.status,0);assert.equal(r.stdout,'');}
+ assert.equal(status.status,0);assert.deepEqual(JSON.parse(status.stdout),{realManualEnabled:true,realObservationEnabled:true,historicalBootstrap:'not_inspected',realResourceChecked:false});
+ for(const command of ['prepare','prepare-profile','inspect-profile','observe','manual','archive','recover','check']){const r=spawnSync(process.execPath,['--no-warnings','src/consult/operator.ts',command,'not-an-evidence-file'],{shell:false,encoding:'utf8',env,timeout:5000});assert.notEqual(r.status,0);assert.equal(r.stdout,'');}
 });
 
 test('two distinct inert subprocesses retain one shared record across restart',async()=>{

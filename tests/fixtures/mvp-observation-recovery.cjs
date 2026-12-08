@@ -3,7 +3,7 @@ const {mock}=require('node:test');
 const {join}=require('node:path');
 const {pathToFileURL}=require('node:url');
 const {createHash}=require('node:crypto');
-const scenario=process.argv[2],root=join('C:\\INERT-DCO','DCO','consult-private');
+const scenario=process.argv[2],root=join('C:\\INERT-DCO','DCO','consult-private'),manualEnabled=scenario.endsWith('-both');
 const mode=scenario.includes('manual')?'manual':scenario.includes('unknown-mode')?'unknown':'observation';
 const bundle={approval:{mode,implementationDigest:'a'.repeat(64)},configuration:{synthetic:true}};
 const raw=JSON.stringify(bundle);
@@ -30,7 +30,7 @@ mock.module('node:process',{namedExports:{stdin:{isTTY:true},stdout:{isTTY:true,
 mock.module('node:readline/promises',{namedExports:{createInterface:()=>({question:async prompt=>{confirmed=true;return prompt.includes('ARCHIVE')?'ARCHIVE PREPARATION':'RECOVER MANUAL';},close(){}})}});
 const mod=(p,namedExports)=>mock.module(pathToFileURL(join(process.cwd(),p)).href,{namedExports});
 mod('src/providers/manual-response.ts',{scan(){}});
-mod('src/providers/manual-process.ts',{REAL_MANUAL_ENABLED:false,REAL_OBSERVATION_ENABLED:true,realModeEnabled:m=>m==='observation',issueOfficialObservationCapability:fail,runOfficialObservation:fail});
+mod('src/providers/manual-process.ts',{REAL_MANUAL_ENABLED:manualEnabled,REAL_OBSERVATION_ENABLED:true,realModeEnabled:m=>m==='observation'||manualEnabled&&m==='manual',issueOfficialObservationCapability:fail,runOfficialObservation:fail});
 mod('src/consult/windows-private-root.ts',{resolveWindowsHostFolders:()=>({localAppData:'C:\\INERT-DCO'}),verifyWindowsPrivateRoot(){}});
 mod('src/consult/manual-host.ts',{loadFixedManualHost:fail});
 mod('src/consult/code-integrity.ts',{implementationDigest:()=>{digestChecks++;return scenario==='recover-old-implementation'||scenario==='recover-implementation-race'&&confirmed?'b'.repeat(64):'a'.repeat(64);}});

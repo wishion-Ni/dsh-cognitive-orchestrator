@@ -12,7 +12,8 @@ import {parseOfficialManualResponse,inspectResponseFraming,supportsObservedFrami
 
 // This is a code-level interlock, not a configuration switch. Changing it
 // requires separate reviewed implementation and explicit live authorization.
-export const REAL_MANUAL_ENABLED=false;
+// Manual-only activation candidate; the retained disable fence and all host gates remain mandatory.
+export const REAL_MANUAL_ENABLED=true;
 // Review-required observation-only candidate; current evidence and explicit operator authorization remain mandatory.
 export const REAL_OBSERVATION_ENABLED=true;
 export function realModeEnabled(mode:unknown){return mode==='observation'?REAL_OBSERVATION_ENABLED:mode==='manual'?REAL_MANUAL_ENABLED:false;}

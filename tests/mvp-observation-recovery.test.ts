@@ -10,6 +10,12 @@ function run(scenario:string){
 test('observation archive preserves the evidence before removing preparation',()=>{
  const r=run('archive-observation');assert.equal(r.ok,true);assert.equal(r.archived,true);assert.equal(r.active,false);assert.equal(r.marker,true);assert.equal(r.writes,1);assert.equal(r.unlinks,3);assert.equal(r.launches,0);
 });
+test('observation archive remains available when Manual is enabled',()=>{
+ const r=run('archive-observation-both');assert.equal(r.ok,true);assert.equal(r.archived,true);assert.equal(r.active,false);assert.equal(r.marker,true);assert.equal(r.launches,0);
+});
+test('Manual recovery is available only when Manual is enabled',()=>{
+ const r=run('recover-manual-both');assert.equal(r.ok,true);assert.equal(r.checks,2);assert.equal(r.marker,false);assert.equal(r.launches,0);
+});
 test('disabled Manual evidence cannot be archived or recovered',()=>{
  const a=run('archive-manual');assert.equal(a.ok,false);assert.equal(a.active,true);assert.equal(a.marker,true);assert.equal(a.writes,0);assert.equal(a.unlinks,0);
  for(const mode of ['manual','unknown-mode']){const r=run('recover-'+mode);assert.equal(r.ok,false);assert.equal(r.marker,true);assert.equal(r.unlinks,0);assert.equal(r.launches,0);}

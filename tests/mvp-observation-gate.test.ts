@@ -10,7 +10,7 @@ const approval={inputDigest:createHash('sha256').update(input).digest('hex'),res
 const host={record:approval,recordDigest:'e'.repeat(64),configurationDigest:'f'.repeat(64),
  root:'INERT_ROOT',argv:[],cwd:'INERT_ROOT',env:{}};
 mock.module('../src/consult/manual-host.ts',{namedExports:{loadFixedManualHost:(mode:string)=>{
- assert.equal(mode,'observation');if(!hostAuthorized)throw Error('host denied');return host;
+ assert.ok(['manual','observation'].includes(mode));if(!hostAuthorized)throw Error('host denied');return host;
 }}});
 mock.module('../src/consult/manual-record.ts',{namedExports:{ManualAttemptRecord:class{
  begin(binding:any){records.push({binding});if(revokedOnBegin)hostAuthorized=false;}
@@ -26,20 +26,22 @@ mock.module('../src/consult/capture.ts',{namedExports:{captureConsultProcess:asy
 }}});
 const api=await import('../src/providers/manual-process.ts');
 
-test('observation gate keeps manual closed and demands fixed-host authorization',async()=>{
- assert.equal(api.REAL_MANUAL_ENABLED,false);assert.equal(api.REAL_OBSERVATION_ENABLED,true);
- assert.equal(api.realModeEnabled('observation'),true);assert.equal(api.realModeEnabled('manual'),false);
+test('manual and observation gates demand fixed-host authorization',async()=>{
+ assert.equal(api.REAL_MANUAL_ENABLED,true);assert.equal(api.REAL_OBSERVATION_ENABLED,true);
+ assert.equal(api.realModeEnabled('observation'),true);assert.equal(api.realModeEnabled('manual'),true);
  assert.equal(api.realModeEnabled('auto'),false);assert.equal(api.realModeEnabled(undefined),false);
  hostAuthorized=false;assert.throws(()=>api.issueOfficialObservationCapability(),/host denied/);
- assert.throws(()=>api.issueOfficialManualCapability(),/disabled/);
+ assert.throws(()=>api.issueOfficialManualCapability(),/host denied/);
  await assert.rejects(()=>api.runOfficialObservation({},input,undefined,randomUUID()),/capability unavailable/);
  assert.equal(launches,0);hostAuthorized=true;
 });
 
-test('observation capability cannot issue or run Manual and yields only structural evidence',async()=>{
+test('observation and Manual capabilities cannot be interchanged and observation yields only structural evidence',async()=>{
  const cap=api.issueOfficialObservationCapability();
- assert.throws(()=>api.officialManualBinding(cap),/disabled/);
- await assert.rejects(()=>api.runOfficialManualProcess(cap,input,undefined,randomUUID(),()=>{}),/disabled/);
+ assert.throws(()=>api.officialManualBinding(cap),/capability unavailable/);
+ await assert.rejects(()=>api.runOfficialManualProcess(cap,input,undefined,randomUUID(),()=>{}),/capability unavailable/);
+ const manualCap=api.issueOfficialManualCapability();
+ await assert.rejects(()=>api.runOfficialObservation(manualCap,input,undefined,randomUUID()),/capability unavailable/);
  const before=launches,result=await api.runOfficialObservation(cap,input,undefined,randomUUID());
  assert.equal(launches,before+1);assert.equal(result.status,'observed');assert.equal('candidate' in result,false);
  assert.ok(!JSON.stringify(result).includes('INERT_PRIVATE_VALUE'));
