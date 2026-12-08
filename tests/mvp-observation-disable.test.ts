@@ -9,7 +9,7 @@ mock.module('../src/consult/windows-private-root.ts',{namedExports:{
  verifyWindowsPrivateRoot:()=>{}
 }});
 mock.module('../src/consult/config-evidence.ts',{namedExports:{verifyConfigurationEvidence:()=>{}}});
-mock.module('../src/consult/file-integrity.ts',{namedExports:{digestStableFile:()=>''}});
+mock.module('../src/consult/file-integrity.ts',{namedExports:{digestStableFile:()=>'',digestDshArchive:()=>''}});
 mock.module('../src/consult/code-integrity.ts',{namedExports:{implementationDigest:()=>''}});
 mock.module('../src/consult/manual-record.ts',{namedExports:{ManualAttemptRecord:class{}}});
 mock.module('../src/consult/manual-manifest.ts',{namedExports:{manualArgv:()=>[]}});

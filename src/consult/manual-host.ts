@@ -5,7 +5,7 @@ import {isAbsolute,join,parse,dirname} from 'node:path';
 import {resolveWindowsHostFolders,verifyWindowsPrivateRoot} from './windows-private-root.ts';
 import {verifyConfigurationEvidence} from './config-evidence.ts';
 import {validateOperatorBundle} from './operator-evidence.ts';
-import {digestStableFile} from './file-integrity.ts';
+import {digestStableFile,digestDshArchive} from './file-integrity.ts';
 import {implementationDigest} from './code-integrity.ts';
 import {ManualAttemptRecord} from './manual-record.ts';
 import {manualArgv} from './manual-manifest.ts';
@@ -64,7 +64,7 @@ export function loadFixedManualHost(mode:'manual'|'observation'='manual'){
   !Number.isSafeInteger(a.issuedAt)||!Number.isSafeInteger(a.expiresAt)||a.issuedAt>Date.now()||Date.now()>=a.expiresAt||
   a.expiresAt-a.issuedAt>3600000)throw Error('manual host denied');
  if(mode==='manual'&&(digestStableFile(a.dshExecutable)!==a.dshExecutableDigest||
-  digestStableFile(join(dirname(a.dshExecutable),'resources','app.asar'))!==a.dshAsarDigest))throw Error('DSH identity denied');
+  digestDshArchive(a.dshExecutable)!==a.dshAsarDigest))throw Error('DSH identity denied');
  const argv=manualArgv(a.model);
  if(sha(JSON.stringify(argv))!==a.argvDigest)throw Error('manual host denied');
  const configFile=join(root,'manual-configuration.json'),configBefore=lstatSync(configFile);

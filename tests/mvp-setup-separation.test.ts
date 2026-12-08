@@ -60,3 +60,16 @@ test('inspection rejects unexpected process diagnostics or inconsistent status',
  for(const [code,stderr] of [[1,'dsh: DCO_PROFILE_INSPECTION_COMPLETE\nunrelated failure'],[0,'error'],[7,'dsh: DCO_PROFILE_INSPECTION_COMPLETE'],[1,'']])
   assert.equal(validSetupInspectionExit(code,stderr),false);
 });
+
+test('operator returns only bounded session failure categories',()=>{
+ for(const [scenario,category] of [
+  ['session-timeout','timeout'],['session-output','output_limit'],['session-start','child_start_failure'],
+  ['session-auth','authorization_or_identity'],['session-partial','session_or_cleanup'],
+  ['session-bad-output','unexpected_output'],['session-nonzero','nonzero_exit']
+ ] as const){
+  const child=spawnSync(process.execPath,['--no-warnings','--experimental-test-module-mocks','tests/fixtures/mvp-setup-operator.cjs',scenario],{encoding:'utf8',shell:false,timeout:5000});
+  assert.equal(child.status,0);const r=JSON.parse(child.stdout);
+  assert.equal(r.ok,false);assert.equal(r.launches,1);assert.equal(r.manualHost,0);assert.equal(r.out,'');
+  assert.equal(r.err.trim(),'DCO_SESSION_FAILURE:'+category);
+ }
+});

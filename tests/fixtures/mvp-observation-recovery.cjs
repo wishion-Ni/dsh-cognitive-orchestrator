@@ -34,7 +34,7 @@ mod('src/providers/manual-process.ts',{REAL_MANUAL_ENABLED:manualEnabled,REAL_OB
 mod('src/consult/windows-private-root.ts',{resolveWindowsHostFolders:()=>({localAppData:'C:\\INERT-DCO'}),verifyWindowsPrivateRoot(){}});
 mod('src/consult/manual-host.ts',{loadFixedManualHost:fail});
 mod('src/consult/code-integrity.ts',{implementationDigest:()=>{digestChecks++;return scenario==='recover-old-implementation'||scenario==='recover-implementation-race'&&confirmed?'b'.repeat(64):'a'.repeat(64);}});
-mod('src/consult/file-integrity.ts',{digestStableFile:fail});
+mod('src/consult/file-integrity.ts',{digestStableFile:fail,digestDshArchive:fail});
 mod('src/consult/capture.ts',{captureConsultProcess:fail});
 mod('src/dsh/setup-authority.ts',{loadSetupAuthority:fail,validSetupInspectionExit:fail});
 mod('src/dsh/recipient-guard.ts',{parseProfileInspection:fail});

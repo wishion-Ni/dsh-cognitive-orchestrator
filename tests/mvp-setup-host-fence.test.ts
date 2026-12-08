@@ -6,7 +6,7 @@ mock.module('../src/consult/windows-private-root.ts',{namedExports:{
  resolveWindowsHostFolders:()=>({localAppData:'C:\\INERT-SETUP'}),
  verifyWindowsPrivateRoot:()=>{checks++;}
 }});
-mock.module('../src/consult/file-integrity.ts',{namedExports:{digestStableFile:()=>''}});
+mock.module('../src/consult/file-integrity.ts',{namedExports:{digestStableFile:()=>'',digestDshArchive:()=>''}});
 mock.module('../src/consult/code-integrity.ts',{namedExports:{implementationDigest:()=>''}});
 mock.module('../src/dsh/manual-profile.ts',{namedExports:{manualProfileArtifacts:()=>({})}});
 mock.module('node:fs',{namedExports:{

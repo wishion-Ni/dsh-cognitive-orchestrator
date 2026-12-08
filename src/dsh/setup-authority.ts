@@ -4,7 +4,7 @@ import {dirname,isAbsolute,join,parse,resolve} from 'node:path';
 import {spawnSync} from 'node:child_process';
 import {resolveWindowsHostFolders,verifyWindowsPrivateRoot} from '../consult/windows-private-root.ts';
 import {implementationDigest} from '../consult/code-integrity.ts';
-import {digestStableFile} from '../consult/file-integrity.ts';
+import {digestStableFile,digestDshArchive} from '../consult/file-integrity.ts';
 import {manualProfileArtifacts} from './manual-profile.ts';
 
 const sha=(x:string)=>createHash('sha256').update(x,'utf8').digest('hex');
@@ -24,11 +24,11 @@ export function validateSetupAuthority(value:any,now=Date.now()){
 }
 function verifyDsh(path:string,digest:string,asarDigest:string){
  const st=lstatSync(path);if(!st.isFile()||st.isSymbolicLink()||realpathSync(path).toLowerCase()!==path.toLowerCase()||digestStableFile(path)!==digest)throw Error('DSH setup identity denied');
- const asar=join(dirname(path),'resources','app.asar');if(digestStableFile(asar)!==asarDigest)throw Error('DSH setup identity denied');
+ if(digestDshArchive(path)!==asarDigest)throw Error('DSH setup identity denied');
  const ps='C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe';
  const cmd="$p=[Console]::In.ReadToEnd();if((Get-Item -LiteralPath $p).VersionInfo.FileVersion -ne '0.2.2-rc.5'){exit 1};Write-Output DCO_DSH_VERSION_OK";
  const r=spawnSync(ps,['-NoProfile','-NonInteractive','-Command',cmd],{input:path,encoding:'utf8',shell:false,windowsHide:true,timeout:5000,maxBuffer:1024,env:{SystemRoot:'C:\\Windows',WINDIR:'C:\\Windows'}});
- if(r.error||r.status!==0||r.stdout.trim()!=='DCO_DSH_VERSION_OK'||digestStableFile(path)!==digest||digestStableFile(asar)!==asarDigest)throw Error('DSH setup identity denied');
+ if(r.error||r.status!==0||r.stdout.trim()!=='DCO_DSH_VERSION_OK'||digestStableFile(path)!==digest||digestDshArchive(path)!==asarDigest)throw Error('DSH setup identity denied');
 }
 export function validSetupInspectionExit(code:unknown,stderr:unknown){
  if(typeof stderr!=='string')return false;

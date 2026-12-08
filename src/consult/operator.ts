@@ -18,7 +18,8 @@ import {manualArgv} from './manual-manifest.ts';
 import {manualInputDigest,operatorScopeDigest,validateOperatorBundle,validateRecovery} from './operator-evidence.ts';
 import {ManualAttemptRecord} from './manual-record.ts';
 import {loadSetupAuthority,validSetupInspectionExit} from '../dsh/setup-authority.ts';
-import {digestStableFile} from './file-integrity.ts';
+import {digestStableFile,digestDshArchive} from './file-integrity.ts';
+import {sessionProcessFailure} from '../dsh/session-seed.ts';
 import {captureConsultProcess} from './capture.ts';
 
 function readDraft(path:string){
@@ -116,7 +117,7 @@ async function main(){
  if(command==='setup-template'){
   if(typeof arg!=='string'||!isAbsolute(arg)||typeof second!=='string')throw Error('DSH setup template denied');
   const now=Date.now(),art=manualProfileArtifacts({provider:'deepseek-account',model:second});
-  const a={version:1,dshExecutable:arg,dshExecutableDigest:digestStableFile(arg),dshAsarDigest:digestStableFile(join(dirname(arg),'resources','app.asar')),implementationDigest:implementationDigest(),coordinatorProvider:'deepseek-account',coordinatorModel:second,profileDigest:art.digest,sessionId:'session-'+randomUUID(),issuedAt:now,expiresAt:now+3600000};
+  const a={version:1,dshExecutable:arg,dshExecutableDigest:digestStableFile(arg),dshAsarDigest:digestDshArchive(arg),implementationDigest:implementationDigest(),coordinatorProvider:'deepseek-account',coordinatorModel:second,profileDigest:art.digest,sessionId:'session-'+randomUUID(),issuedAt:now,expiresAt:now+3600000};
   stdout.write(JSON.stringify(a)+'\n');return;
  }
  if(command==='template'){
@@ -187,9 +188,9 @@ async function main(){
   const prior=loadSetupAuthority(true);await confirm('Type CREATE SETUP SESSION to create one empty isolated session: ','CREATE SETUP SESSION');
   const current=loadSetupAuthority(true);if(current.scopeDigest!==prior.scopeDigest)throw Error('DSH setup changed');
   const a=current.record,entry=fileURLToPath(new URL('../dsh/setup-session-entry.cjs',import.meta.url));
-  const result=spawnSync(a.dshExecutable,['--expose-internals',entry],{shell:false,windowsHide:true,cwd:current.cwd,encoding:'utf8',timeout:10000,maxBuffer:2048,
+  const result=spawnSync(a.dshExecutable,['--expose-internals',entry],{shell:false,windowsHide:true,cwd:current.cwd,encoding:'utf8',timeout:30000,maxBuffer:2048,
    env:{SystemRoot:'C:\\Windows',WINDIR:'C:\\Windows',PATH:'C:\\Windows\\System32',HOME:current.home,USERPROFILE:current.home,APPDATA:current.home,LOCALAPPDATA:current.home,TEMP:current.temp,TMP:current.temp,DSH_HOME:current.home,ELECTRON_RUN_AS_NODE:'1',DSH_TELEMETRY_DISABLED:'1'}});
-  if(result.error||result.status!==0||result.stdout.trim()!=='{"status":"empty_setup_session_prepared","modelCalls":0}')throw Error('DSH setup session unavailable');
+  const failure=sessionProcessFailure(result,'{"status":"empty_setup_session_prepared","modelCalls":0}');if(failure)throw Error('DCO_SESSION_FAILURE:'+failure);
   const after=loadSetupAuthority(true);if(after.scopeDigest!==prior.scopeDigest)throw Error('DSH setup changed');
   stdout.write('{"status":"empty_setup_session_prepared","executionAuthorized":false}\n');return;
  }
@@ -266,9 +267,9 @@ async function main(){
   const current=loadFixedManualHost('manual');if(current.recordDigest!==host.recordDigest||current.configurationDigest!==host.configurationDigest)throw Error('manual scope changed');
   verifyDshExecutable(a.dshExecutable,a.dshExecutableDigest);
   const entry=fileURLToPath(new URL('../dsh/session-seed-entry.cjs',import.meta.url));
-  const result=spawnSync(a.dshExecutable,['--expose-internals',entry],{shell:false,windowsHide:true,cwd:host.cwd,encoding:'utf8',timeout:10000,maxBuffer:2048,
+  const result=spawnSync(a.dshExecutable,['--expose-internals',entry],{shell:false,windowsHide:true,cwd:host.cwd,encoding:'utf8',timeout:30000,maxBuffer:2048,
    env:{SystemRoot:'C:\\Windows',WINDIR:'C:\\Windows',PATH:'C:\\Windows\\System32',HOME:join(host.root,'dsh-home'),USERPROFILE:join(host.root,'dsh-home'),APPDATA:join(host.root,'dsh-home'),LOCALAPPDATA:join(host.root,'dsh-home'),TEMP:host.temp,TMP:host.temp,DSH_HOME:join(host.root,'dsh-home'),ELECTRON_RUN_AS_NODE:'1',DSH_TELEMETRY_DISABLED:'1'}});
-  if(result.error||result.status!==0||result.stdout.trim()!=='{"status":"empty_session_prepared","modelCalls":0}')throw Error('session seed unavailable');
+  const failure=sessionProcessFailure(result,'{"status":"empty_session_prepared","modelCalls":0}');if(failure)throw Error('DCO_SESSION_FAILURE:'+failure);
   stdout.write('{"status":"empty_session_prepared","modelCalls":0}\n');return;
  }
  if(command==='observe'){await observation();return;}
@@ -296,4 +297,6 @@ async function main(){
  }
  throw Error('unsupported operator command');
 }
-main().catch(()=>{process.stderr.write('DCO operator action denied or incomplete.\n');process.exitCode=1;});
+main().catch(e=>{const m=typeof e?.message==='string'?e.message:'';
+ const allowed=/^DCO_SESSION_FAILURE:(child_start_failure|authorization_or_identity|timeout|output_limit|nonzero_exit|unexpected_output|module_loading|session_or_cleanup)$/;
+ process.stderr.write(allowed.test(m)?m+'\n':'DCO operator action denied or incomplete.\n');process.exitCode=1;});

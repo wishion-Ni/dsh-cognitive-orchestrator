@@ -16,7 +16,7 @@ const watchdog=setTimeout(()=>{console.error('native setup entry did not complet
  let officialBackendRequests=0;const manualModule=require.resolve('../../src/dsh/manual-host.ts');
  require.cache[manualModule]={id:manualModule,filename:manualModule,loaded:true,exports:{createManualDshComponents(){officialBackendRequests++;throw Error('official backend forbidden during inspection');}}};
  const setupModule=require.resolve('../../src/dsh/setup-authority.ts');
- require.cache[setupModule]={id:setupModule,filename:setupModule,loaded:true,exports:{loadSetupAuthority:()=>({record:{sessionId:id,dshExecutable:process.execPath,dshExecutableDigest:digestStableFile(process.execPath)}})}};
+ require.cache[setupModule]={id:setupModule,filename:setupModule,loaded:true,exports:{loadSetupAuthority:()=>{if(process.env.DCO_INERT_ASAR_SHA)assert.equal(require('../../src/consult/file-integrity.ts').digestDshArchive(process.execPath),process.env.DCO_INERT_ASAR_SHA);return {record:{sessionId:id,dshExecutable:process.execPath,dshExecutableDigest:digestStableFile(process.execPath)}};}}};
  process.env.DCO_SETUP_INSPECTION='1';process.chdir(home);
  require('../../src/dsh/setup-inspection-entry.cjs');await completion;
  const audit=new Context();try{await audit.plugin(persistence,{root:path.join(home,'sessions')});const handle=await audit.sessionPersistence.open(id,'read');try{const state=await handle.read();assert.deepEqual(state.events.map(e=>e.type??e.kind??'unknown'),['session/end-seed','model/selection','permission/preset','sandbox/mode','approval/policy']);}finally{await handle.close();}}finally{await audit.fiber.dispose();}
