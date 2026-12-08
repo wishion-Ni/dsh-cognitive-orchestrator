@@ -7,7 +7,7 @@ const exact=(v:any,keys:string[])=>!!v&&typeof v==='object'&&!Array.isArray(v)&&
 const hex=(v:unknown)=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v);
 // Economic evidence is operator-attested, not independently authenticated.
 // A known change or revocation must be reflected before issuance/revalidation.
-function validateEconomicEvidence(e:any,a:any,now:number){
+export function validateEconomicEvidence(e:any,a:any,now:number){
  if(!exact(e,['kind','resourceDigest','route','assertion','source','sourceDigest','confirmedAt','observedAt','scope','limitations','state'])||
   !['official_control_verified','owner_attested_quota_stop'].includes(e.kind)||e.resourceDigest!==a.resourceDigest||
   e.route!=='native_team_subscription'||e.scope!=='ordinary_public_safe_p0'||e.state!=='current'||!hex(e.sourceDigest)||

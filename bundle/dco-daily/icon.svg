@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="DCO daily consultation">
+  <rect width="64" height="64" rx="14" fill="#1f2937"/>
+  <path d="M18 18h14a14 14 0 0 1 0 28H18z" fill="#e5e7eb"/>
+  <path d="M27 25h6a7 7 0 0 1 0 14h-6z" fill="#1f2937"/>
+  <circle cx="46" cy="21" r="5" fill="#22c55e"/>
+  <path d="M43 44h9M47.5 39.5v9" stroke="#22c55e" stroke-width="3" stroke-linecap="round"/>
+</svg>

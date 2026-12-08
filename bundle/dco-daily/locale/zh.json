@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "DCO 日常咨询",
+    "description": "增加人工触发的 /dco consult 命令，用于一次有界 Claude 咨询。只有存在有效策略和当前启用状态时，Daily 才会开启。"
+  }
+}

@@ -1,0 +1,4 @@
+- insert:
+    - id: dco-daily
+      name: '@dco/dsh-daily'
+      config: {}

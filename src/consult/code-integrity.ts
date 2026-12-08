@@ -7,6 +7,9 @@ const files=['src/contracts.ts','src/evidence.ts','src/run.ts','src/providers/mo
  'src/providers/manual-process.ts','src/providers/manual-response.ts','src/providers/manual-inert.ts','src/consult/capture.ts',
  'src/consult/cancellation.ts','src/consult/file-integrity.ts','src/consult/code-integrity.ts','src/consult/operator.ts','src/consult/config-evidence.ts','src/consult/manual-host.ts','src/consult/manual-manifest.ts',
  'src/consult/manual-record.ts','src/consult/operator-evidence.ts','src/consult/windows-private-root.ts',
+ 'src/providers/claude-launch.ts','src/providers/daily-backend.ts','src/consult/daily-policy.ts','src/consult/daily-process.ts',
+ 'src/consult/daily-host.ts','src/dsh/daily-plugin.ts','bundle/dco-daily/package.json','bundle/dco-daily/cordis.patch.yml',
+ 'bundle/dco-daily/index.js',
  'src/dsh/provider.ts','src/dsh/managed-tool.ts','src/dsh/release.ts','src/dsh/manual-host.ts',
  'src/dsh/native-manual-plugin.ts','src/dsh/recipient-guard.ts','src/dsh/manual-profile.ts','src/dsh/profile-storage.ts',
  'src/dsh/setup-authority.ts','src/dsh/setup-inference-guard.cjs','src/dsh/setup-session-entry.cjs','src/dsh/setup-inspection-entry.cjs','skills/dco/SKILL.md','skills/dco-manual/dco/SKILL.md','src/dsh/session-seed.ts','src/dsh/session-seed-entry.cjs'];

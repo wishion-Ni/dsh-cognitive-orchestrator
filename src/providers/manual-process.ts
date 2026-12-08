@@ -1,11 +1,8 @@
-import {spawn} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import {readFileSync,lstatSync,realpathSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 import {basename} from 'node:path';
-import {performance} from 'node:perf_hooks';
-import {captureConsultProcess} from '../consult/capture.ts';
-import {cancelFirst} from '../consult/cancellation.ts';
+import {launchClaude} from './claude-launch.ts';
 import {loadFixedManualHost} from '../consult/manual-host.ts';
 import {ManualAttemptRecord} from '../consult/manual-record.ts';
 import {parseOfficialManualResponse,inspectResponseFraming,supportsObservedFraming} from './manual-response.ts';
@@ -24,27 +21,6 @@ export const MANUAL_PUBLICATION_TTL_MS=300000;
 const fixture=fileURLToPath(new URL('../../tests/fixtures/claude-synthetic.cjs',import.meta.url));
 const fixtureHash='9c0eee0d9097f72f1074301dc597b3f3f15281bbac82facaa085a0d32988355b';
 const officialPlans=new WeakMap<object,any>();
-type Plan={executable:string;argv:readonly string[];cwd:string;env:NodeJS.ProcessEnv;input:Buffer;
- stdoutLimit:number;stderrLimit:number;deadlineMs:number;cleanupMs:number;signal?:AbortSignal};
-
-// Adapted from the reviewed PR #7 shared launch primitive. The plan is never
-// supplied by dco_delegate or by model text; launch itself is module-private.
-async function launch(plan:Plan){
- const child=spawn(plan.executable,[...plan.argv],{shell:false,cwd:plan.cwd,env:plan.env,windowsHide:true,stdio:['pipe','pipe','pipe']});
- const started=performance.now(),stop=new AbortController(),cancel=()=>stop.abort(plan.signal?.reason);
- let pending:ReturnType<typeof captureConsultProcess>;
- plan.signal?.addEventListener('abort',cancel,{once:true});if(plan.signal?.aborted)cancel();
- try{
-  try{pending=captureConsultProcess(child,{stdoutLimit:plan.stdoutLimit,stderrLimit:plan.stderrLimit,
-   deadlineMs:plan.deadlineMs,cleanupMs:plan.cleanupMs,signal:stop.signal,authorize:()=>true});}
-  catch{
-   child.on('error',()=>{});try{child.kill();}catch{}child.stdin?.destroy();child.stdout?.destroy();child.stderr?.destroy();
-   throw Error('capture unavailable');
-  }
-  try{child.stdin!.end(plan.input);}catch{cancelFirst(stop,'stdin_failure',started,'unknown','unknown','process');}
-  return await pending;
- }finally{plan.signal?.removeEventListener('abort',cancel);}
-}
 
 // Trusted host issuance uses a fixed known-folder root and exact approved
 // manifest. Each disabled mode is rejected before host paths or evidence are inspected.
@@ -97,7 +73,7 @@ async function runOfficialExecution(mode:'manual'|'observation',capability:objec
   if(expiryAbort.signal.aborted||Date.now()>=p.approval.expiresAt)throw Error('manual launch denied');
   p.revalidate();revalidateCore();
   started=true;
-  captured=await launch({executable:p.approval.executable,argv:p.initial.argv,cwd:p.initial.cwd,env:p.initial.env,
+  captured=await launchClaude({executable:p.approval.executable,argv:p.initial.argv,cwd:p.initial.cwd,env:p.initial.env,
    input:inputBytes,stdoutLimit:65536,stderrLimit:16384,deadlineMs:MANUAL_PROCESS_DEADLINE_MS,cleanupMs:MANUAL_PROCESS_CLEANUP_MS,signal:expiryAbort.signal});
   if(captured.evidence.executionExit!=='successful'){
    observationAttempted=true;record.observe(binding,null,captured.evidence.localClosure);captured.discard();
@@ -155,7 +131,7 @@ export async function runInertManualProcess(input:string,mode:'normal'|'hang'|'e
   throw Error('inert fixture denied');
  realpathSync(process.execPath);
  const cwd=realpathSync(fileURLToPath(new URL('../..',import.meta.url)));
- return launch({executable:process.execPath,argv:[fixture,mode],cwd,
+ return launchClaude({executable:process.execPath,argv:[fixture,mode],cwd,
   env:{SystemRoot:process.env.SystemRoot??'C:\\Windows',WINDIR:process.env.WINDIR??'C:\\Windows',...(guarded?{ELECTRON_RUN_AS_NODE:'1'}:{})},
   input:Buffer.from(input,'utf8'),stdoutLimit:65536,stderrLimit:16384,deadlineMs,cleanupMs:1000,signal});
 }

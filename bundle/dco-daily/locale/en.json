@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "DCO daily consultation",
+    "description": "Adds the human-initiated /dco consult command for one bounded Claude consultation. Daily remains off until a validated policy and current enablement exist."
+  }
+}
