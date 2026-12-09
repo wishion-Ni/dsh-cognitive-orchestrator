@@ -8,7 +8,7 @@ export function captureConsultProcess(child:ChildProcess,options:{stdoutLimit:nu
   const valid=(x:number,max:number)=>Number.isSafeInteger(x)&&x>0&&x<=max;
   if(!child?.stdout||!child.stderr||typeof child.kill!=='function'||typeof child.on!=='function'||typeof child.once!=='function'||
     typeof child.stdout.on!=='function'||typeof child.stderr.on!=='function'||!options||typeof options.authorize!=='function'||
-    !valid(options.stdoutLimit,65536)||!valid(options.stderrLimit,16384)||!valid(options.deadlineMs,90000)||!valid(options.cleanupMs,1000)||
+    !valid(options.stdoutLimit,65536)||!valid(options.stderrLimit,16384)||!valid(options.deadlineMs,300000)||!valid(options.cleanupMs,1000)||
     (options.signal!==undefined&&(typeof options.signal.aborted!=='boolean'||typeof options.signal.addEventListener!=='function'||typeof options.signal.removeEventListener!=='function')))throw Error('invalid capture boundary');
   const stdout=child.stdout,stderr=child.stderr;
   return new Promise<any>(resolve=>{

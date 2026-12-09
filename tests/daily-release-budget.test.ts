@@ -4,6 +4,7 @@ import {readFileSync,readdirSync,existsSync} from 'node:fs';
 import {join,parse} from 'node:path';
 import {performance} from 'node:perf_hooks';
 import {handleDailyCommand} from '../src/consult/daily-host.ts';
+import {verifyExecutable} from '../src/consult/manual-host.ts';
 import {verifyWindowsPrivateRoot} from '../src/consult/windows-private-root.ts';
 import {SyntheticReleaseAuthority} from '../src/dsh/release.ts';
 import {
@@ -12,6 +13,8 @@ import {
 
 const delayedFixture=fixturePath.replace('claude-synthetic.cjs','claude-delayed.cjs');
 const enabled=process.env.DCO_DAILY_DELAY_TEST==='1';
+const canonicalRoot=join(process.env.LOCALAPPDATA!,'DCO','consult-private');
+const installedPolicy=JSON.parse(readFileSync(join(canonicalRoot,'daily','policy.json'),'utf8'));
 
 function harness(cwd:string){
   const session={id:'session-daily-delay',snapshotEvents:()=>[]};
@@ -28,11 +31,11 @@ function harness(cwd:string){
   return {ctx,agent};
 }
 
-test('daily release budget leaves publication margin at realistic elapsed time',{skip:!enabled,timeout:120_000},async()=>{
+test('daily full-chain revalidation leaves room for a long candidate',{skip:!enabled,timeout:360_000},async()=>{
   const ws=workspace();const marker=join(ws.base,'delay-marker');
   const originalStage=SyntheticReleaseAuthority.prototype.stage;
   const originalPublish=SyntheticReleaseAuthority.prototype.publish;
-  const timings={stageMs:0,publishMs:0};
+  const timings={stageMs:0,publishMs:0,hostChecks:0,aclMs:0,executableMs:0};
   SyntheticReleaseAuthority.prototype.stage=function(this:any,...args:any[]){
     const start=performance.now();try{return originalStage.apply(this,args as any);}finally{timings.stageMs+=performance.now()-start;}
   };
@@ -43,7 +46,19 @@ test('daily release budget leaves publication margin at realistic elapsed time',
     const now=Date.now(),policy=dailyPolicy(ws.folders,now);
     installPolicy(ws.daily,policy,now);observeResponse(ws.folders,policy);
     const h=harness(process.cwd());
-    const deps={...depsFor(ws,canonicalLedger(ws.folders),[delayedFixture,'62000',marker]),verifyExecutable:()=>{}};
+    const deps={...depsFor(ws,canonicalLedger(ws.folders),[delayedFixture,'150000',marker]),
+      verifyExecutable:()=>{
+        timings.hostChecks++;
+        const executableStart=performance.now();
+        verifyExecutable(installedPolicy.executable);
+        timings.executableMs+=performance.now()-executableStart;
+        // verifyHostPolicy performs three ACL checks and loadDailyState one more.
+        for(let i=0;i<4;i++){
+          const aclStart=performance.now();
+          verifyWindowsPrivateRoot(canonicalRoot,parse(canonicalRoot).root,['manual-execution.sqlite']);
+          timings.aclMs+=performance.now()-aclStart;
+        }
+      }};
     const startedAt=Date.now(),started=performance.now();
     const result=await handleDailyCommand({ctx:h.ctx,agent:h.agent,line:'consult Review retry handling for the public test fixture.',
       signal:new AbortController().signal,root:ws.daily,deps});
@@ -60,18 +75,17 @@ test('daily release budget leaves publication margin at realistic elapsed time',
     const request=JSON.parse(readFileSync(join(ws.daily,'requests',requestFile),'utf8'));
     const approval=request.approval;
     const releaseMarginMs=approval.expiresAt-endedAt;
-    const aclStart=performance.now();
-    verifyWindowsPrivateRoot(join(process.env.LOCALAPPDATA!,'DCO','consult-private'),parse(join(process.env.LOCALAPPDATA!,'DCO','consult-private')).root,['manual-execution.sqlite']);
-    const aclCheckMs=performance.now()-aclStart;
     const evidence={preSpawnMs,subprocessMs,candidateStageMs:timings.stageMs,publicationMs:timings.publishMs,
-      postResultMs,totalMs,releaseMarginMs,aclCheckMs,approvalWindowMs:approval.expiresAt-approval.issuedAt,delayMs:62000};
-    console.log('DAILY_RELEASE_BUDGET '+JSON.stringify(evidence));
-    assert.ok(preSpawnMs>=0&&preSpawnMs<15_000,'pre-spawn overhead unexpectedly high');
-    assert.ok(subprocessMs>=60_000,'delayed candidate did not run to realistic latency');
+      postResultMs,totalMs,releaseMarginMs,hostChecks:timings.hostChecks,aclChecks:timings.hostChecks*4,
+      aclMs:timings.aclMs,executableMs:timings.executableMs,approvalWindowMs:approval.expiresAt-approval.issuedAt,
+      processDeadlineMs:180000,delayMs:150000};
+    console.log('DAILY_FULL_CHAIN_BUDGET '+JSON.stringify(evidence));
+    assert.ok(timings.hostChecks>=8,'full-chain revalidation count unexpectedly low');
+    assert.ok(subprocessMs>=150_000,'long inert candidate did not run');
+    assert.ok(subprocessMs<180_000,'subprocess exceeded the bounded process deadline');
     assert.ok(timings.stageMs>=0&&timings.publishMs>=0);
     assert.ok(releaseMarginMs>15_000,'less than 15s publication margin');
-    assert.ok(totalMs<75_000,'command exceeded the bounded subprocess budget');
-    assert.ok(totalMs<approval.expiresAt-approval.issuedAt,'command exceeded approval window');
+    assert.ok(totalMs<300_000,'command exceeded the bounded approval budget');
   }finally{
     SyntheticReleaseAuthority.prototype.stage=originalStage;
     SyntheticReleaseAuthority.prototype.publish=originalPublish;

@@ -16,10 +16,10 @@ export const DAILY_ATTESTATION_KINDS=Object.freeze([
 ]);
 
 export const DAILY_RECIPIENT_SCOPE='caller-session-public-safe-text';
-// A real Claude response can approach the old 60s process deadline; leave a
-// bounded publication margin so the release check is not raced by teardown.
-export const DAILY_APPROVAL_WINDOW_MS=90_000;
-export const DAILY_PROCESS_DEADLINE_MS=75_000;
+// Complex consultations need a bounded multi-minute window. The 300s approval
+// covers repeated real host checks plus a 180s subprocess and publication margin.
+export const DAILY_APPROVAL_WINDOW_MS=300_000;
+export const DAILY_PROCESS_DEADLINE_MS=180_000;
 
 export type DailyPolicy={
   version:2;mode:'daily';resourceDigest:string;nativeRoute:'native_team_subscription';provider:'official-claude-code';
