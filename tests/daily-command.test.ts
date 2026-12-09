@@ -25,7 +25,7 @@ function harness(cwd:string,sessionId='session-daily-command-1'){
   const agent={session,model};
   const tools=[{name:'read',description:'Read a file',parameters:{type:'object'}},{name:'glob',description:'Find files',parameters:{}}];
   const providers=[{id:'deepseek-account'}];
-  const retention={sessionPersistence:true,sessionQuery:true,sessionProjections:true,storage:true,attachment:false};
+  const retention={sessionPersistence:true,sessionQuery:true,sessionProjections:true,storage:true,attachments:false};
   const commands:any[]=[];
   const ctx={commands:{register:(d:any)=>{commands.push(d);return()=>{};}},tools:{schemas:()=>tools},llm:{listProviders:()=>providers},
     workingDirectory:{get:()=>cwd},get:(name:string)=>retention[name as keyof typeof retention]??false,

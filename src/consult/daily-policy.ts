@@ -126,7 +126,7 @@ export function dailyContext(ctx:any,agent:any){
   if(!Array.isArray(tools)||tools.some((t:any)=>!t||typeof t.name!=='string'))throw Error('daily tools denied');
   const providers=ctx.llm.listProviders();
   if(!Array.isArray(providers))throw Error('daily providers denied');
-  const retention=['sessionPersistence','sessionQuery','sessionProjections','storage','attachment'].map(name=>[name,!!ctx.get(name)]);
+  const retention=['sessionPersistence','sessionQuery','sessionProjections','storage','attachments'].map(name=>[name,!!ctx.get(name)]);
   const expected=structuredClone({selection,tools,providers,retention});
   return Object.freeze({sessionId:agent.session.id,cwd,selection,tools,providers,retention,expected,config:canonical(expected)});
 }
