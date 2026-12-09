@@ -37,6 +37,26 @@ test('telemetry storage failure does not change consultation authorization or re
   }finally{setTelemetryStore(undefined);ws.cleanup();rmSync(root,{recursive:true,force:true});}
 });
 
+test('host exception preserves unknown dispatch and does not disclose raw exception',async()=>{
+  const ws=workspace(),root=mkdtempSync(join(tmpdir(),'dco-coop-telemetry-exception-'));
+  try{
+    const store=new TelemetryStore(root);setTelemetryStore(store);
+    const now=Date.now(),policy=dailyPolicy(ws.folders,now);installPolicy(ws.daily,policy,now);observeResponse(ws.folders,policy);
+    writeFileSync(join(ws.daily,'requests'),'x');
+    const approve=harness(ws.daily,depsFor(ws,canonicalLedger(ws.folders)),()=>({answers:[{id:'dco-consult-approval',selected:['Approve']}]}));
+    const result=await approve.tool.execute({task:'Review a public-safe exception-isolation tradeoff.'},
+      {agent:approve.agent,callId:'telemetry-exception',signal:new AbortController().signal});
+    assert.equal(result.status,'unknown');
+    assert.doesNotMatch(result.reason,/request root denied|review a public-safe/i);
+    const text=store.stats('last','session-telemetry-coop').text;
+    assert.match(text,/unknown dispatch attempts: 1/);
+    assert.match(text,/dispatchStarted=unknown/);
+    const record=readdirSync(root).filter(name=>name.endsWith('.jsonl')).map(name=>readFileSync(join(root,name),'utf8')).join('\n');
+    assert.match(record,/"dispatchStarted":null/);
+    assert.doesNotMatch(record,/request root denied|exception-isolation/i);
+  }finally{setTelemetryStore(undefined);ws.cleanup();rmSync(root,{recursive:true,force:true});}
+});
+
 test('cooperative completed, declined and unknown outcomes are observed without candidate text',async()=>{
   const ws=workspace(),root=mkdtempSync(join(tmpdir(),'dco-coop-telemetry-'));
   try{

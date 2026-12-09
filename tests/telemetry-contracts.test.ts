@@ -84,6 +84,7 @@ test('duplicate or replayed settlements never become a complete exact total',()=
     {type:'step/end',data:{turn:1,step:1}},{type:'turn/end',data:{turn:1,reason:{kind:'completed'}}},
   ]);
   assert.equal(duplicate.coverage,'partial');assert.equal(duplicate.usage.totalTokens,null);
+  assert.equal(duplicate.known.inputTokens,null);assert.equal(duplicate.known.totalTokens,null);
 });
 
 test('multiple provider/model routes are retained as mixed attribution',()=>{

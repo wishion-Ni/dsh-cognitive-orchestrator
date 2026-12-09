@@ -68,7 +68,8 @@ export function apply(ctx:any,testOptions?:{root?:string;deps?:any;proposalTtlMs
       let decisionWall:number|null=null,decisionMono:number|null=null;
       const observe=(status:'completed'|'unavailable'|'declined'|'expired'|'cancelled'|'unknown',extra:any={})=>{
         observeConsultation({mode:'cooperative',sessionId:String(originalSession.id),proposalId,status,
-          dispatchStarted:extra.dispatchStarted===true,proposedAt:startedWall,decisionAt:decisionWall,completedAt:Date.now(),
+          dispatchStarted:extra.dispatchStarted===true?true:extra.dispatchStarted===false?false:null,
+          proposedAt:startedWall,decisionAt:decisionWall,completedAt:Date.now(),
           proposalToDecisionMs:decisionMono===null?null:Math.max(0,decisionMono-startedMono),
           decisionToResultMs:decisionMono===null?null:Math.max(0,performance.now()-decisionMono),
           totalMs:Math.max(0,performance.now()-startedMono),taskBytes:Buffer.byteLength(task,'utf8'),

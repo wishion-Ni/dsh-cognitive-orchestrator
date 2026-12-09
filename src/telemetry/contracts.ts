@@ -172,14 +172,22 @@ function exactTurn(events:readonly any[]):ExactTurn|undefined{
   return {attempts,routes:[...unique.values()]};
 }
 
-function collectSamples(events:readonly any[]):UsageValues[]{
-  const samples:UsageValues[]=[];
+function collectSamples(events:readonly any[]):{samples:UsageValues[];ambiguous:boolean}{
+  const samples:UsageValues[]=[],seen=new Set<string>();
+  let ambiguous=false;
   for(const event of events){
     if(event?.type!=='assistant/attempt'&&event?.type!=='assistant/message')continue;
     const sample=usageOfEvent(event);
-    if(sample)samples.push(sample);
+    if(!sample)continue;
+    let key:string|null=null;
+    if(Number.isSafeInteger(event.seq))key='seq:'+event.seq;
+    else if(Number.isSafeInteger(event.data?.turn)&&Number.isSafeInteger(event.data?.step))
+      key='attempt:'+event.data.turn+':'+event.data.step+':'+event.type;
+    if(key===null){ambiguous=true;continue;}
+    if(seen.has(key)){ambiguous=true;continue;}
+    seen.add(key);samples.push(sample);
   }
-  return samples;
+  return {samples,ambiguous};
 }
 function knownUsage(samples:readonly UsageValues[]):{known:UsageValues;fieldCoverage:Record<keyof UsageValues,FieldCoverage>}{
   const known=emptyUsage(),coverage=emptyFieldCoverage();
@@ -208,9 +216,10 @@ export function foldTurnUsage(events:readonly any[]):TurnUsage{
       sampled:exact.attempts.length,invalid:0,retries,routes:exact.routes,
       attribution:!allRouted?'unknown':exact.routes.length>1?'mixed':'single'};
   }
-  const samples=collectSamples(events);
+  const {samples,ambiguous}=collectSamples(events);
   const slots=events.filter(event=>event?.type==='step/start'||event?.type==='llm/retry-started').length;
-  const {known,fieldCoverage}=knownUsage(samples);
+  const knownFields=ambiguous?{known:emptyUsage(),fieldCoverage:emptyFieldCoverage()}:knownUsage(samples);
+  const {known,fieldCoverage}=knownFields;
   const routes=new Map<string,{provider:string;model:string}>();
   for(const event of events){
     const source=event?.data?.message?.source??event?.data;

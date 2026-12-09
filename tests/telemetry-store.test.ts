@@ -132,6 +132,16 @@ test('stats reports corrupt records and bounded read coverage',()=>{
   }finally{cleanup();}
 });
 
+test('cross-turn token aggregation rejects overflow',()=>{
+  const {store,cleanup}=tempStore();try{
+    for(let turn=1;turn<=2;turn++)store.recordTurn({sessionKey:store.sessionKey('session-a'),turn,at:Date.now(),
+      usage:{inputTokens:Number.MAX_SAFE_INTEGER,outputTokens:0,cacheReadTokens:0,cacheWriteTokens:0,reasoningTokens:0,totalTokens:0},
+      coverage:'complete',attempts:1,sampled:1,invalidSamples:0,retries:0,outcome:'completed'});
+    const stats=store.stats('last','session-a').text;
+    assert.match(stats,/tokens \(complete turns only\): input=unknown/);
+  }finally{cleanup();}
+});
+
 test('unrated is distinct from a zero rating',()=>{
   const {store,cleanup}=tempStore();try{
     const now=Date.now();

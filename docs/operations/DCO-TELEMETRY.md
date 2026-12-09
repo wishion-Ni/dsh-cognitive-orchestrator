@@ -54,9 +54,11 @@ GUI semantics:
   then one folded record is appended.
 - Store: append-only JSONL in `%LOCALAPPDATA%\DCO\telemetry\events.jsonl`.
   The root is fixed and trusted; if it cannot be established, telemetry stays
-  unavailable and never falls back to the project working directory. Symlinked
-  or reparse-point roots/targets are refused. Write failures are caught; stats
-  reports unavailable instead of throwing.
+  unavailable and never falls back to the project working directory. Symlinked,
+  dangling-link or reparse-point roots/targets are refused; production roots are
+  also checked with the existing private-root ACL/file-identity verifier. A root
+  that fails that check remains unavailable until host provisioning fixes it.
+  Write failures are caught; stats reports unavailable instead of throwing.
 - Rotation: 4 MiB per active file, at most 8 files, 14-day retention. `stats
   clear` removes only `events*.jsonl`; the canonical ledger is never touched.
   Stats reports files read, truncated reads and corrupt records.
@@ -122,10 +124,10 @@ Minimal record kinds:
 Stats work when Daily is disabled or its policy is expired; they do not enable,
 renew, or dispatch anything. `/dco stats last` includes the latest consultation
 detail with its full `proposalId` and status so it can be bound to `/dco
-feedback`. The output reports observed turns, covered model requests, usage
-coverage, known token buckets from complete turns, known subtotals from partial
-turns, consultation statuses, possible dispatch attempts
-(`dispatchStarted=true`), latency medians, and human-rated benefit. It explicitly
+Feedback`. The output reports observed turns, covered model requests, usage
+coverage, per-field coverage, known token buckets from complete turns, known
+subtotals from partial turns, consultation statuses, possible and unknown
+dispatch attempts, latency medians, and human-rated benefit. It explicitly
 states that turn count is not an independent research-task count and does not
 report a Fast Path ratio without complete coverage.
 
@@ -156,6 +158,11 @@ The SELF-006 deployment unit is **three linked bundles plus the reviewed Skill**
 - `skills/dco-cooperative/SKILL.md` from the same SELF-006 checkout (content digest
   compared with the reviewed file before installation)
 
+The existing user Skill junction currently targets SELF-005. Switching it is an
+explicit, verified junction-retarget operation after the new snapshot and digest
+review; never use an unqualified force overwrite. The new snapshot records the
+junction target so rollback can restore it.
+
 Do not mix a SELF-006 telemetry bundle with SELF-005 Daily/Coop. The integration
 test loads all three actual bundle entry points under the native DSH runtime and
 exercises skill loading, approval/rejection, candidate continuation, consultation
@@ -165,8 +172,10 @@ composes all three layers with no skipped bundle.
 Because implementationDigest changes, deployment must rebind the policy through
 the supported `policy update` path. Prepare a new timestamped
 SELF-005-to-SELF-006 rollback snapshot covering the current desktop Profile
-manifests, all three SELF-005/SELF-006 bundle links, Daily policy/enabled/disabled
-state and any existing user Skill; never copy the canonical ledger.
+manifests, **the two deployed SELF-005 DCO bundle links (`dsh-daily`, `dsh-coop`)
+and the existing SELF-005 Skill junction**, Daily policy/enabled/disabled state;
+never copy the canonical ledger. The currently deployed SELF-005 has no third
+DCO telemetry bundle.
 
 Rollback: `/dco disable`; remove the SELF-006 telemetry bundle and restore the
 previous Daily/Coop link targets; optionally delete `%LOCALAPPDATA%\DCO\telemetry`;

@@ -1,9 +1,18 @@
 import {createHash,randomBytes} from 'node:crypto';
 import {appendFileSync,existsSync,lstatSync,mkdirSync,readFileSync,readdirSync,realpathSync,renameSync,rmSync,statSync,unlinkSync,writeFileSync} from 'node:fs';
-import {dirname,isAbsolute,join,resolve} from 'node:path';
+import {dirname,isAbsolute,join,parse,resolve} from 'node:path';
+import {verifyWindowsPrivateRoot} from '../consult/windows-private-root.ts';
 
-export type TelemetryStoreOptions={maxBytes?:number;maxFiles?:number;maxAgeMs?:number};
+export type TelemetryStoreOptions={maxBytes?:number;maxFiles?:number;maxAgeMs?:number;verifyAcl?:boolean};
 const sha=(v:string)=>createHash('sha256').update(v).digest('hex');
+const ID=/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
+const TEXT=/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/;
+const safeId=(value:unknown):string|null=>typeof value==='string'&&ID.test(value)?value:null;
+const safeText=(value:unknown):string|null=>typeof value==='string'&&TEXT.test(value)?value:null;
+const safeStatus=(value:unknown):string=>{
+  const status=typeof value==='string'?value.toLowerCase():'';
+  return ['completed','unknown','declined','expired','cancelled','unavailable','failed','error','timeout','aborted'].includes(status)?status:'unknown';
+};
 const MAX_RECORD_BYTES=4096;
 const DEFAULT_MAX_BYTES=4*1024*1024;
 const DEFAULT_MAX_FILES=8;
@@ -41,6 +50,7 @@ export class TelemetryStore{
   private readonly maxAgeMs:number;
   private salt='';
   private readonly seen=new Set<string>();
+  private droppedWrites=0;
 
   constructor(root:string,options:TelemetryStoreOptions={}){
     this.root=typeof root==='string'&&isAbsolute(root)?resolve(root):'';
@@ -56,6 +66,7 @@ export class TelemetryStore{
       mkdirSync(this.root,{recursive:true});
       this.assertSafePath(this.root);
       if(!statSync(this.root).isDirectory())throw Error('not a directory');
+      if(options.verifyAcl)verifyWindowsPrivateRoot(this.root,parse(this.root).root,[]);
       const saltPath=join(this.root,'salt');
       if(existsSync(saltPath)){
         this.assertSafePath(saltPath);
@@ -67,6 +78,7 @@ export class TelemetryStore{
         writeFileSync(saltPath,this.salt,{encoding:'utf8',flag:'wx'});
       }
       this.available=true;this.error=null;
+      this.maintain();
     }catch(error){
       this.available=false;this.error=String((error as Error)?.message??'telemetry unavailable');
     }
@@ -75,10 +87,12 @@ export class TelemetryStore{
   private assertSafePath(path:string):void{
     let current=resolve(path);
     while(true){
-      if(existsSync(current)){
+      try{
         const stat=lstatSync(current);
         if(stat.isSymbolicLink())throw Error('telemetry path is a link');
         if(realpathSync(current).toLowerCase()!==current.toLowerCase())throw Error('telemetry path is a reparse point');
+      }catch(error:any){
+        if(error?.code!=='ENOENT')throw error;
       }
       const parent=dirname(current);
       if(parent===current)break;
@@ -92,60 +106,62 @@ export class TelemetryStore{
 
   recordTurn(input:RecordValue):void{
     if(!this.available)return;
-    const sessionKey=typeof input.sessionKey==='string'?input.sessionKey:null;
+    const sessionKey=safeId(input.sessionKey);
     const turn=count(input.turn);
     if(!sessionKey||turn===null)return;
     const at=numberOrNull(input.at);
     if(at===null)return;
+    const coverage=this.coverage(input.coverage),usage=this.usage(input.usage),fieldCoverage=this.fieldCoverage(input.fieldCoverage);
+    if(coverage==='complete')for(const key of Object.keys(usage) as Array<keyof typeof usage>)
+      if(usage[key]!==null)fieldCoverage[key]='complete';
     this.append({v:1,kind:'turn',eventKey:`turn|${sessionKey}|${turn}|${at}`,at,sessionKey,turn,
       startedAt:numberOrNull(input.startedAt),endedAt:at,durationMs:numberOrNull(input.durationMs),
-      wallDurationMs:numberOrNull(input.wallDurationMs),provider:typeof input.provider==='string'?input.provider.slice(0,128):null,
-      model:typeof input.model==='string'?input.model.slice(0,128):null,usage:this.usage(input.usage),coverage:this.coverage(input.coverage),
+      wallDurationMs:numberOrNull(input.wallDurationMs),provider:safeText(input.provider),model:safeText(input.model),usage,coverage,
       attempts:count(input.attempts)??0,sampled:count(input.sampled)??0,invalidSamples:count(input.invalidSamples)??0,
-      retries:count(input.retries)??0,toolCalls:count(input.toolCalls)??0,outcome:typeof input.outcome==='string'?input.outcome.slice(0,64):'unknown',
-      errorCode:typeof input.errorCode==='string'?input.errorCode.slice(0,64):null,context:this.context(input.context),
+      retries:count(input.retries)??0,toolCalls:count(input.toolCalls)??0,outcome:safeStatus(input.outcome),
+      errorCode:safeId(input.errorCode),context:this.context(input.context),
       sessionUsage:this.usage(input.sessionUsage),knownUsage:this.usage(input.knownUsage),
-      fieldCoverage:this.fieldCoverage(input.fieldCoverage),
+      fieldCoverage,
       routes:Array.isArray(input.routes)?input.routes.slice(0,8).map((route:any)=>({
-        provider:typeof route?.provider==='string'?route.provider.slice(0,128):'unknown',
-        model:typeof route?.model==='string'?route.model.slice(0,128):'unknown'})).slice(0,8):[],
+        provider:safeText(route?.provider)??'unknown',model:safeText(route?.model)??'unknown'})).slice(0,8):[],
       attribution:input.attribution==='single'||input.attribution==='mixed'||input.attribution==='unknown'?input.attribution:'unknown',
       cost:{apiListPriceEquivalent:null,actualIncremental:null,subscriptionQuotaConsumption:null}});
   }
 
   recordTool(input:RecordValue):void{
     if(!this.available)return;
-    const sessionKey=typeof input.sessionKey==='string'?input.sessionKey:null;
-    const callId=typeof input.callId==='string'?input.callId:null;
+    const sessionKey=safeId(input.sessionKey);
+    const callId=safeId(input.callId);
     if(!sessionKey||!callId)return;
     const at=numberOrNull(input.at);
     if(at===null)return;
     const callIdHash=sha(this.salt+'\0'+callId).slice(0,16);
     this.append({v:1,kind:'tool',eventKey:`tool|${sessionKey}|${callIdHash}|${at}`,at,sessionKey,
-      turn:count(input.turn),name:typeof input.name==='string'?input.name.slice(0,128):'unknown',
+      turn:count(input.turn),name:safeText(input.name)??'unknown',
       callIdHash,wallDurationMs:numberOrNull(input.wallDurationMs),observedDurationMs:numberOrNull(input.observedDurationMs),
-      outcome:typeof input.outcome==='string'?input.outcome:'unknown',errorCode:typeof input.errorCode==='string'?input.errorCode:null});
+      outcome:safeStatus(input.outcome),errorCode:safeId(input.errorCode)});
   }
 
   recordConsultation(input:RecordValue):void{
     if(!this.available)return;
-    const proposalId=typeof input.proposalId==='string'?input.proposalId:null;
+    const proposalId=safeId(input.proposalId);
     const sessionId=typeof input.sessionId==='string'?input.sessionId:null;
     if(!proposalId||!sessionId)return;
+    const mode=input.mode==='cooperative'||input.mode==='daily'?input.mode:'unknown';
     this.append({v:1,kind:'consultation',eventKey:`consult|${proposalId}`,at:numberOrNull(input.completedAt)??Date.now(),
-      sessionKey:this.sessionKey(sessionId),proposalId:proposalId.slice(0,128),mode:typeof input.mode==='string'?input.mode.slice(0,32):'unknown',
-      status:typeof input.status==='string'?input.status:'unknown',
+      sessionKey:this.sessionKey(sessionId),proposalId,mode,
+      status:safeStatus(input.status),
       dispatchStarted:input.dispatchStarted===true?true:input.dispatchStarted===false?false:null,
       proposedAt:numberOrNull(input.proposedAt),decisionAt:numberOrNull(input.decisionAt),completedAt:numberOrNull(input.completedAt),
       proposalToDecisionMs:numberOrNull(input.proposalToDecisionMs),decisionToResultMs:numberOrNull(input.decisionToResultMs),
-      totalMs:numberOrNull(input.totalMs),attemptId:typeof input.attemptId==='string'?input.attemptId.slice(0,64):null,
-      receiptSha256:typeof input.receiptSha256==='string'?input.receiptSha256.slice(0,64):null,
-      code:typeof input.code==='string'?input.code.slice(0,64):null,taskBytes:count(input.taskBytes),usage:null,
+      totalMs:numberOrNull(input.totalMs),attemptId:safeId(input.attemptId),
+      receiptSha256:typeof input.receiptSha256==='string'&&/^[a-f0-9]{64}$/.test(input.receiptSha256)?input.receiptSha256:null,
+      code:safeId(input.code),taskBytes:count(input.taskBytes),usage:null,
       cost:{apiListPriceEquivalent:null,actualIncremental:null,subscriptionQuotaConsumption:null}});
   }
 
   recordFeedback(proposalId:string,rating:number):boolean{
-    if(!this.available||typeof proposalId!=='string'||!proposalId)return false;
+    if(!this.available||safeId(proposalId)===null)return false;
     if(!Number.isSafeInteger(rating)||rating<0||rating>4)return false;
     const {records}=this.readRecords();
     if(!records.some(record=>record.kind==='consultation'&&record.proposalId===proposalId))return false;
@@ -195,15 +211,21 @@ export class TelemetryStore{
     const proposalIds=new Set(consultations.map(record=>record.proposalId));
     const feedback=records.filter(record=>record.kind==='feedback'&&record.at>=cutoff&&proposalIds.has(record.proposalId));
     const tokenTurns=turns.filter(record=>record.coverage==='complete');
+    const safeIntegerSum=(values:number[]):number|null=>{
+      let total=0;for(const value of values){total+=value;if(!Number.isSafeInteger(total))return null;}return values.length?total:null;
+    };
     const sum=(key:'inputTokens'|'outputTokens'|'cacheReadTokens'|'cacheWriteTokens'|'reasoningTokens'|'totalTokens'):number|null=>{
       const values=tokenTurns.map(record=>record.usage?.[key]).filter((value:unknown):value is number=>typeof value==='number');
-      return values.length===0?null:values.reduce((a,b)=>a+b,0);
+      return safeIntegerSum(values);
     };
     const partialSum=(key:'inputTokens'|'outputTokens'|'cacheReadTokens'|'cacheWriteTokens'|'reasoningTokens'|'totalTokens'):number|null=>{
       const values=turns.filter(record=>record.coverage==='partial').map(record=>record.knownUsage?.[key])
         .filter((value:unknown):value is number=>typeof value==='number');
-      return values.length===0?null:values.reduce((a,b)=>a+b,0);
+      return safeIntegerSum(values);
     };
+    const totalAttempts=safeIntegerSum(turns.map(record=>record.attempts??0))??null;
+    const totalSampled=safeIntegerSum(turns.map(record=>record.sampled??0))??null;
+    const totalInvalid=safeIntegerSum(turns.map(record=>record.invalidSamples??0))??null;
     const statusCounts:Record<string,number>={};
     for(const record of consultations)statusCounts[record.status]=(statusCounts[record.status]??0)+1;
     const coverage={complete:0,partial:0,missing:0};
@@ -217,13 +239,16 @@ export class TelemetryStore{
       latestFeedback.set(record.proposalId,record);
     const latestRatings=[...latestFeedback.values()].map(record=>record.rating).filter((value):value is number=>Number.isSafeInteger(value));
     const recent=turns.slice(-1);
+    const fieldNames=['inputTokens','outputTokens','cacheReadTokens','cacheWriteTokens','reasoningTokens','totalTokens'] as const;
+    const fieldCoverage=fieldNames.map(field=>field+':'+['complete','known_subtotal','missing'].map(state=>
+      turns.filter(record=>record.fieldCoverage?.[field]===state).length+' '+state).join('/')).join(' ');
     const lines=[
       'DCO telemetry ('+scope+')',
       'observed turns: '+turns.length+' (last turn at '+(recent[0]?new Date(recent[0].at).toISOString():'unknown')+')',
-      'covered model requests: '+turns.reduce((sum,record)=>sum+(record.attempts??0),0)+' (sampled '+
-        turns.reduce((sum,record)=>sum+(record.sampled??0),0)+', invalid '+
-        turns.reduce((sum,record)=>sum+(record.invalidSamples??0),0)+')',
+      'covered model requests: '+(totalAttempts??'unknown')+' (sampled '+(totalSampled??'unknown')+
+        ', invalid '+(totalInvalid??'unknown')+')',
       'usage coverage: complete='+coverage.complete+' partial='+coverage.partial+' missing='+coverage.missing,
+      'field coverage: '+fieldCoverage,
       'tokens (complete turns only): input='+token(sum('inputTokens'))+' cacheRead='+token(sum('cacheReadTokens'))+
         ' cacheWrite='+token(sum('cacheWriteTokens'))+' output='+token(sum('outputTokens'))+
         ' reasoning='+token(sum('reasoningTokens'))+' total='+token(sum('totalTokens')),
@@ -231,13 +256,15 @@ export class TelemetryStore{
         token(partialSum('inputTokens'))+' output='+token(partialSum('outputTokens'))+
         ' cacheRead='+token(partialSum('cacheReadTokens'))+' cacheWrite='+token(partialSum('cacheWriteTokens')),
       'routes: mixed-attribution turns='+turns.filter(record=>record.attribution==='mixed').length+
-        ' unknown-attribution turns='+turns.filter(record=>record.attribution==='unknown').length,
+        ' unknown-attribution turns='+turns.filter(record=>record.attribution==='unknown').length+
+        ' (mixed/unknown usage is not assigned to a last-known model)',
       'observed consultation proposals: '+consultations.length+' outcomes: '+
         (Object.keys(statusCounts).length?Object.entries(statusCounts).map(([key,value])=>key+'='+value).join(' '):'none'),
       'approval outcomes: declined='+(statusCounts.declined??0)+' expired='+(statusCounts.expired??0)+
         ' cancelled='+(statusCounts.cancelled??0),
       'completed results: '+(statusCounts.completed??0),
-      'possible dispatch attempts: '+consultations.filter(record=>record.dispatchStarted===true).length,
+      'possible dispatch attempts: '+consultations.filter(record=>record.dispatchStarted===true).length+
+        ' unknown dispatch attempts: '+consultations.filter(record=>record.dispatchStarted!==true&&record.dispatchStarted!==false).length,
       'latency: turn p50='+ms(median(turnLatency))+' p95='+ms(p95(turnLatency))+
         ' tool p50='+ms(median(toolLatency))+' consultation p50='+ms(median(consultLatency))+
         ' proposal->decision p50='+ms(median(proposalLatency)),
@@ -245,7 +272,7 @@ export class TelemetryStore{
         [0,1,2,3,4].map(level=>level+':'+latestRatings.filter(value=>value===level).length).join(' ')):'unrated')+
         ' (revisions='+feedback.length+', unrated='+(consultations.length-latestRatings.length)+')',
       'cost: apiListPriceEquivalent=unknown actualIncremental=unknown subscriptionQuotaConsumption=unknown',
-      'read coverage: files='+filesRead+' truncated='+truncated+' corrupt='+corrupt,
+      'read coverage: files='+filesRead+' truncated='+truncated+' corrupt='+corrupt+' droppedWrites='+this.droppedWrites,
       'coverage note: turn count is not an independent research-task count; Fast Path ratio is not reported without complete turn coverage.',
     ];
     if(scope==='last'&&consultations.length){
@@ -294,14 +321,14 @@ export class TelemetryStore{
       if(this.seen.has(record.eventKey))return false;
       if(this.seen.size>4096){for(const key of this.seen){this.seen.delete(key);if(this.seen.size<=2048)break;}}
       const line=JSON.stringify(record);
-      if(line.length>MAX_RECORD_BYTES)return false;
+      if(line.length>MAX_RECORD_BYTES){this.droppedWrites++;return false;}
       const target=join(this.root,'events.jsonl');
-      if(existsSync(target))this.assertSafePath(target);
+      this.assertSafePath(target);
       this.seen.add(record.eventKey);
       appendFileSync(target,line+'\n',{encoding:'utf8'});
       this.maintain();
       return true;
-    }catch{return false;}
+    }catch{this.droppedWrites++;return false;}
   }
 
   private files():string[]{
@@ -311,21 +338,23 @@ export class TelemetryStore{
 
   private maintain():void{
     try{
-      const current=join(this.root,'events.jsonl');
-      if(!existsSync(current))return;
-      const files=this.files(),now=Date.now();
-      for(const file of files.slice(0,-this.maxFiles))rmSync(file,{force:true});
-      for(const file of files){
-        if(file===current)continue;
-        if(now-statSync(file).mtimeMs>this.maxAgeMs)rmSync(file,{force:true});
-      }
-      if(statSync(current).size>this.maxBytes){
+      const current=join(this.root,'events.jsonl'),now=Date.now();
+      const prune=()=>{
+        const files=this.files();
+        for(const file of files.slice(0,-this.maxFiles))rmSync(file,{force:true});
+        for(const file of this.files()){
+          try{if(now-statSync(file).mtimeMs>this.maxAgeMs)rmSync(file,{force:true});}catch{}
+        }
+      };
+      prune();
+      if(existsSync(current)&&statSync(current).size>this.maxBytes)
         renameSync(current,join(this.root,'events-'+(new Date().toISOString().replace(/[:.]/g,'-'))+'.jsonl'));
-      }
+      prune();
     }catch{}
   }
 
   private readRecords():{records:RecordValue[];filesRead:number;truncated:boolean;corrupt:number}{
+    this.maintain();
     const all=new Map<string,RecordValue>();
     let remaining=MAX_READ_BYTES,truncated=false,corrupt=0,filesRead=0;
     const files=this.files().reverse();

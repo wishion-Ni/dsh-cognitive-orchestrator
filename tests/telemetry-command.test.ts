@@ -30,6 +30,7 @@ test('stats and feedback are human commands available without Daily policy state
     const stats=await ws.command.handler({rawInput:'stats',agent:{session:{id:'session-a'}},signal:new AbortController().signal});
     assert.equal(stats.kind,'success',stats.text);
     assert.match(stats.text,/observed turns: 1/);
+    assert.match(stats.text,/field coverage: inputTokens:1 complete/);
     assert.match(stats.text,/observed consultation proposals: 1/);
     assert.match(stats.text,/latest consultation: proposal=proposal-command/);
     assert.match(stats.text,/dispatchStarted=true/);

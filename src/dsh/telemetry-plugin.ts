@@ -25,8 +25,35 @@ function trustedRoot(requested:unknown){
 type ToolState={name:string;wall:number;mono:number};
 type TurnState={
   sessionKey:string;turn:number;startWall:number;startMono:number;events:any[];
-  tools:Map<string,ToolState>;provider:string|null;model:string|null;
+  tools:Map<string,ToolState>;provider:string|null;model:string|null;toolCalls:number;overflow:boolean;
 };
+const MAX_TURN_EVENTS=512;
+
+function projectedUsageStream(stream:unknown){
+  if(!Array.isArray(stream))return [];
+  for(let index=stream.length-1;index>=0;index--){
+    const record=stream[index] as any;
+    if(record?.type==='chunk'&&record.chunk?.type==='usage')return [{type:'chunk',chunk:{type:'usage',usage:record.chunk.usage}}];
+    if(record?.type==='usage')return [{type:'chunk',chunk:{type:'usage',usage:record.usage}}];
+  }
+  return [];
+}
+/** Bounded lifecycle/usage projection; never message text, tool payloads or raw streams. */
+function projectEvent(event:any){
+  const seq=Number.isSafeInteger(event?.seq)?event.seq:undefined;
+  const base=seq===undefined?{type:event.type}:{type:event.type,seq};
+  const turn=event?.data?.turn,step=event?.data?.step;
+  if(event.type==='turn/start')return {...base,data:{turn}};
+  if(event.type==='turn/end')return {...base,data:{turn,reason:{kind:event.data?.reason?.kind,
+    error:{code:event.data?.reason?.error?.code??null}}}};
+  if(event.type==='step/start'||event.type==='step/end'||event.type==='llm/retry'||event.type==='llm/retry-started')
+    return {...base,data:{turn,step}};
+  if(event.type==='assistant/attempt')return {...base,data:{turn,step,stream:projectedUsageStream(event.data?.stream)}};
+  if(event.type==='assistant/message')return {...base,data:{turn,step,usage:event.data?.usage??undefined,
+    stream:projectedUsageStream(event.data?.stream),message:{source:{provider:event.data?.message?.source?.provider,
+      model:event.data?.message?.source?.model}}}};
+  return null;
+}
 
 /**
  * Independent observational host plugin. It subscribes to the post-commit
@@ -35,7 +62,8 @@ type TurnState={
  */
 export function apply(ctx:any,config:{root?:string}={}){
   const root=trustedRoot(config?.root);
-  const store=new TelemetryStore(root);
+  const guard=!!(globalThis as any).__DCO_OFFLINE_GUARD__?.r7SyntheticChild;
+  const store=new TelemetryStore(root,{verifyAcl:!guard});
   setTelemetryStore(store);
   const turns=new WeakMap<object,TurnState>();
 
@@ -46,13 +74,17 @@ export function apply(ctx:any,config:{root?:string}={}){
       if(event.type==='turn/start'){
         state={sessionKey:store.sessionKey(String(session.id)),turn:Number(event.data?.turn)||0,
           startWall:typeof event.time==='number'?event.time:Date.now(),startMono:performance.now(),events:[],
-          tools:new Map(),provider:null,model:null};
+          tools:new Map(),provider:null,model:null,toolCalls:0,overflow:false};
         turns.set(session,state);
-        state.events.push(event);
+        const projected=projectEvent(event);if(projected)state.events.push(projected);
         return;
       }
       if(!state)return;
-      state.events.push(event);
+      const projected=projectEvent(event);
+      if(projected){
+        if(state.events.length>=MAX_TURN_EVENTS)state.overflow=true;
+        else state.events.push(projected);
+      }
       if(event.type==='request/context'){
         if(typeof event.data?.provider==='string')state.provider=event.data.provider;
         if(typeof event.data?.model==='string')state.model=event.data.model;
@@ -67,6 +99,7 @@ export function apply(ctx:any,config:{root?:string}={}){
           wall:typeof event.time==='number'?event.time:Date.now(),mono:performance.now()});
       }
       if(event.type==='tool/result'&&typeof event.data?.message?.toolCallId==='string'){
+        state.toolCalls++;
         const callId=event.data.message.toolCallId,call=state.tools.get(callId);
         const at=typeof event.time==='number'?event.time:Date.now();
         store.recordTool({sessionKey:state.sessionKey,turn:state.turn,at,callId,
@@ -77,7 +110,12 @@ export function apply(ctx:any,config:{root?:string}={}){
         state.tools.delete(callId);
       }
       if(event.type==='turn/end'){
-        const folded=foldTurnUsage(state.events);
+        let folded=foldTurnUsage(state.events);
+        if(state.overflow)folded={...folded,usage:{inputTokens:null,outputTokens:null,cacheReadTokens:null,
+          cacheWriteTokens:null,reasoningTokens:null,totalTokens:null},known:{inputTokens:null,outputTokens:null,
+          cacheReadTokens:null,cacheWriteTokens:null,reasoningTokens:null,totalTokens:null},
+          fieldCoverage:{inputTokens:'missing',outputTokens:'missing',cacheReadTokens:'missing',cacheWriteTokens:'missing',
+            reasoningTokens:'missing',totalTokens:'missing'},coverage:'partial',routes:[],attribution:'unknown'};
         const at=typeof event.time==='number'?event.time:Date.now();
         let context:any=null;
         try{
@@ -107,7 +145,7 @@ export function apply(ctx:any,config:{root?:string}={}){
           provider:state.provider,model:state.model,usage:folded.usage,coverage:folded.coverage,
           knownUsage:folded.known,fieldCoverage:folded.fieldCoverage,routes:folded.routes,attribution:folded.attribution,
           attempts:folded.attempts,sampled:folded.sampled,invalidSamples:folded.invalid,retries:folded.retries,
-          toolCalls:state.events.filter(item=>item.type==='tool/result').length,
+          toolCalls:state.toolCalls,
           outcome:typeof reason?.kind==='string'?reason.kind:'unknown',
           errorCode:typeof reason?.error?.code==='string'?reason.error.code:null,
           context,sessionUsage});
