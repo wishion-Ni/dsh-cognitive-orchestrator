@@ -1,0 +1,82 @@
+import {randomUUID} from 'node:crypto';
+import {dailyRoot,handleDailyCommand,loadDailyState} from '../consult/daily-host.ts';
+
+// Cooperative consultation tool. The model may propose a consultation, but a
+// live human answer is required before the existing Daily host can dispatch.
+// The verified candidate is returned through the normal tool-result path, so
+// the calling Agent continues with it; no user/assistant message is fabricated.
+const MAX_TASK_BYTES=8192;
+const RECEIPT_BOUNDARY='\n\n--- DCO receipt ---';
+
+export const inject=['tools','userQuestions','llm','workingDirectory','agentDefaultModel'];
+
+function publicTask(task:string){
+  return task.isWellFormed()&&task.trim().length>0&&Buffer.byteLength(task,'utf8')<=MAX_TASK_BYTES&&
+    !/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(task);
+}
+
+function splitReceipt(text:string){
+  const at=text.lastIndexOf(RECEIPT_BOUNDARY);
+  if(at<0)return {candidate:text,receipt:null};
+  const receiptText=text.slice(at+RECEIPT_BOUNDARY.length);
+  const attempt=/attempt: ([a-f0-9-]{36})/.exec(receiptText)?.[1]??null;
+  const sha256=/sha256: ([a-f0-9]{64})/.exec(receiptText)?.[1]??null;
+  return {candidate:text.slice(0,at),receipt:attempt&&sha256?{attemptId:attempt,sha256}:null};
+}
+
+export function apply(ctx:any,testOptions?:{root?:string;deps?:any}){
+  if(!ctx||typeof ctx.tools?.register!=='function'||typeof ctx.userQuestions?.ask!=='function')
+    throw Error('cooperative consultation host unavailable');
+  const guard=!!(globalThis as any).__DCO_OFFLINE_GUARD__?.r7SyntheticChild;
+  const hasTestOptions=!!testOptions&&(Object.hasOwn(testOptions,'root')||Object.hasOwn(testOptions,'deps'));
+  if(hasTestOptions&&!guard)throw Error('cooperative test options denied');
+  const root=hasTestOptions?testOptions.root:undefined;
+  const deps=hasTestOptions?testOptions.deps:undefined;
+  const dispose=ctx.tools.register({
+    name:'dco_consult',
+    description:'Ask the human to approve one bounded, public-safe Claude consultation for a specific task. Do not call for private data, files, tools, or automatic follow-up. A rejection performs no dispatch.',
+    parameters:{
+      task:{type:'string',required:true,description:'Public-safe plain-text task for the one consultation; no file inputs, secrets, or tool access.'},
+    },
+    output:{
+      schema:{
+        type:'object',additionalProperties:false,required:['status','proposalId'],
+        properties:{status:{type:'string'},proposalId:{type:'string'},
+          candidate:{type:'string'},receipt:{type:'object',additionalProperties:false,required:['attemptId','sha256'],
+            properties:{attemptId:{type:'string'},sha256:{type:'string'}}},
+          reason:{type:'string'}},
+      },
+      render:(_:any,value:any)=>[{type:'text',text:value?.candidate??value?.reason??String(value?.status??'unavailable')}],
+    },
+    async execute(args:any,exec:any){
+      if(!exec?.agent?.session||!exec.signal||exec.signal.aborted)throw Error('cooperative caller unavailable');
+      if(typeof args?.task!=='string'||!publicTask(args.task))throw Error('public-safe task required');
+      const proposalId='dco-coop-'+randomUUID();
+      const task=args.task;
+      let available=false;
+      try{const state=loadDailyState(root??dailyRoot(),{...deps,now:Date.now()});available=state.configured&&state.enabled&&!state.disabled;}catch{}
+      if(!available)return {status:'unavailable',proposalId,reason:'Daily is disabled or its policy is not current.'};
+      const answer=await ctx.userQuestions.ask({
+        questions:[{
+          id:'dco-consult-approval',header:'DCO consultation',
+          question:'Approve one bounded Claude consultation for this task?',
+          detail:'Proposal '+proposalId+'\n\n'+task+'\n\nScope: public-safe plain text, no tools, no file inputs.',
+          options:[{label:'Approve',description:'Run exactly one bounded consultation.'},{label:'Reject',description:'Do not call Claude.'}],
+          intent:{kind:'approval',approve:'Approve',reject:'Reject',subject:{name:'Claude consultation'},
+            display:{question:{en:'Approve one Claude consultation?'},detail:{en:'One bounded public-safe consultation; no tools or file inputs.'}}},
+        }],
+        agent:exec.agent,signal:exec.signal,
+      });
+      const selected=answer?.answers?.find((item:any)=>item.id==='dco-consult-approval')?.selected;
+      if(!Array.isArray(selected)||!selected.includes('Approve')){
+        return {status:'declined',proposalId,reason:'User did not approve this consultation.'};
+      }
+      const result=await handleDailyCommand({ctx,agent:exec.agent,line:'consult --mode consult '+task,signal:exec.signal,root,deps});
+      if(result.kind!=='success')return {status:'unavailable',proposalId,reason:result.text};
+      const parts=splitReceipt(result.text);
+      return {status:'completed',proposalId,candidate:parts.candidate,...parts.receipt?{receipt:parts.receipt}:{}};
+    },
+  });
+  if(typeof ctx.effect==='function')ctx.effect(()=>dispose);
+  return dispose;
+}

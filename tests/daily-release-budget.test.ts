@@ -14,7 +14,7 @@ import {
 const delayedFixture=fixturePath.replace('claude-synthetic.cjs','claude-delayed.cjs');
 const enabled=process.env.DCO_DAILY_DELAY_TEST==='1';
 const canonicalRoot=join(process.env.LOCALAPPDATA!,'DCO','consult-private');
-const installedPolicy=JSON.parse(readFileSync(join(canonicalRoot,'daily','policy.json'),'utf8'));
+function installedExecutable(){return JSON.parse(readFileSync(join(canonicalRoot,'daily','policy.json'),'utf8')).executable as string;}
 
 function harness(cwd:string){
   const session={id:'session-daily-delay',snapshotEvents:()=>[]};
@@ -50,7 +50,7 @@ test('daily full-chain revalidation leaves room for a long candidate',{skip:!ena
       verifyExecutable:()=>{
         timings.hostChecks++;
         const executableStart=performance.now();
-        verifyExecutable(installedPolicy.executable);
+        verifyExecutable(installedExecutable());
         timings.executableMs+=performance.now()-executableStart;
         // verifyHostPolicy performs three ACL checks and loadDailyState one more.
         for(let i=0;i<4;i++){

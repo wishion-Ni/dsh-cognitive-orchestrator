@@ -8,7 +8,8 @@ const host=process.env.DCO_HOST?path.resolve(process.env.DCO_HOST):path.join(wor
 const state=fs.mkdtempSync(path.join(os.tmpdir(),'dco-daily-load-'));
 const env={SystemRoot:'C:\\Windows',WINDIR:'C:\\Windows',ELECTRON_RUN_AS_NODE:'1',DSH_TELEMETRY_DISABLED:'1',DCO_R7_SYNTHETIC_CHILD:'1',
   DSH_HOME:state,HOME:state,USERPROFILE:state,APPDATA:state,LOCALAPPDATA:state,TEMP:state,TMP:state,
-  DCO_ASAR_ROOT:path.join(path.dirname(exe),'resources','app.asar','dsh')};
+  DCO_ASAR_ROOT:path.join(path.dirname(exe),'resources','app.asar','dsh'),
+  ...(process.env.COOP_FAST==='1'?{COOP_FAST:'1'}:{}),...(process.env.COOP_REJECT==='1'?{COOP_REJECT:'1'}:{})};
 try{
   const r=spawnSync(exe,['--expose-internals','--require',guard,host],{cwd:workspace,env,encoding:'utf8',timeout:30000,windowsHide:true});
   process.stdout.write(r.stdout??'');process.stderr.write(r.stderr??'');
