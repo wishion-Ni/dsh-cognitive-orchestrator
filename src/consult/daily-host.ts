@@ -601,7 +601,7 @@ async function runDailyConsult(ctx:any,agent:any,state:DailyState,host:any,conte
         dispatchStarted?'unknown':'unavailable';
   if(input.origin!=='cooperative')observeConsultation({mode:'daily',sessionId:String(agent.session.id),proposalId:consultationId,status,
     dispatchStarted,proposedAt:startedWall,decisionAt:startedWall,completedAt:Date.now(),proposalToDecisionMs:0,
-    postDecisionMs:Math.max(0,performance.now()-startedMono),totalMs:Math.max(0,performance.now()-startedMono),
+    decisionToResultMs:Math.max(0,performance.now()-startedMono),totalMs:Math.max(0,performance.now()-startedMono),
     attemptId:result.receipt?.attemptId??null,receiptSha256:result.receipt?.sha256??null,
     code:result.status==='completed'?'completed':String(result.code??'unknown'),taskBytes:Buffer.byteLength(input.task,'utf8')});
   if(result.status!=='completed')return consultError(result.code??'process_error',outcomeText(result.code??'process_error'),dispatchStarted);

@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtempSync,readFileSync,readdirSync,rmSync,writeFileSync} from 'node:fs';
+import {appendFileSync,mkdirSync,mkdtempSync,readFileSync,readdirSync,rmSync,symlinkSync,unlinkSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {TelemetryStore} from '../src/telemetry/store.ts';
@@ -26,7 +26,7 @@ test('store records turns, consultations, tools and human feedback',()=>{
       wallDurationMs:10,observedDurationMs:12,outcome:'completed',errorCode:null});
     store.recordConsultation({mode:'cooperative',sessionId:'session-a',proposalId:'proposal-1',status:'completed',
       dispatchStarted:true,proposedAt:now-900,decisionAt:now-800,completedAt:now-500,proposalToDecisionMs:100,
-      postDecisionMs:300,totalMs:400,attemptId:'attempt-1',receiptSha256:'a'.repeat(64),code:'completed',taskBytes:42});
+      decisionToResultMs:300,totalMs:400,attemptId:'attempt-1',receiptSha256:'a'.repeat(64),code:'completed',taskBytes:42});
     assert.equal(store.recordFeedback('proposal-1',3),true);
     assert.equal(store.recordFeedback('missing-proposal',2),false);
     assert.equal(store.recordFeedback('proposal-1',9),false);
@@ -77,6 +77,41 @@ test('turn context estimate and session cumulative usage remain separate from tu
   }finally{cleanup();}
 });
 
+test('feedback revisions aggregate only the latest human rating',()=>{
+  const {store,cleanup}=tempStore();try{
+    const now=Date.now();
+    store.recordConsultation({mode:'cooperative',sessionId:'session-a',proposalId:'revision-proposal',status:'completed',
+      dispatchStarted:true,proposedAt:now-10,decisionAt:now-5,completedAt:now,proposalToDecisionMs:5,decisionToResultMs:5,
+      totalMs:10,attemptId:'a',receiptSha256:null,code:'completed',taskBytes:10});
+    assert.equal(store.recordFeedback('revision-proposal',1),true);
+    assert.equal(store.recordFeedback('revision-proposal',3),true);
+    const stats=store.stats('last','session-a').text;
+    assert.match(stats,/n=1 mean=3.00/);
+    assert.match(stats,/revisions=2, unrated=0/);
+    assert.match(stats,/latest consultation: proposal=revision-proposal/);
+  }finally{cleanup();}
+});
+
+test('store refuses a symlinked root or events target',()=>{
+  const root=mkdtempSync(join(tmpdir(),'dco-telemetry-link-'));
+  const real=join(root,'real'),link=join(root,'link');
+  try{
+    mkdirSync(real);
+    symlinkSync(real,link,'junction');
+    const linked=new TelemetryStore(link);
+    assert.equal(linked.available,false);
+    const {store,cleanup}=tempStore();
+    try{
+      store.recordConsultation({mode:'cooperative',sessionId:'session-a',proposalId:'link-proposal',status:'completed',
+        dispatchStarted:true,proposedAt:1,decisionAt:2,completedAt:3,proposalToDecisionMs:1,decisionToResultMs:1,
+        totalMs:2,attemptId:'a',receiptSha256:null,code:'completed',taskBytes:1});
+      unlinkSync(join(store.root,'events.jsonl'));
+      const outsideDir=join(root,'outside-dir');mkdirSync(outsideDir);symlinkSync(outsideDir,join(store.root,'events.jsonl'),'junction');
+      assert.equal(store.recordFeedback('link-proposal',2),false);
+    }finally{cleanup();}
+  }finally{rmSync(root,{recursive:true,force:true});}
+});
+
 test('store clear removes only telemetry records',()=>{
   const {root,store,cleanup}=tempStore();try{
     turn(store,'session-a',1,Date.now());
@@ -84,6 +119,30 @@ test('store clear removes only telemetry records',()=>{
     const result=store.clear();assert.equal(result.kind,'success',result.text);
     assert.equal(readdirSync(root).some(name=>name.endsWith('.jsonl')),false);
     assert.match(store.stats('last').text,/observed turns: 0/);
+  }finally{cleanup();}
+});
+
+test('stats reports corrupt records and bounded read coverage',()=>{
+  const {root,store,cleanup}=tempStore();try{
+    turn(store,'session-a',1,Date.now());
+    appendFileSync(join(root,'events.jsonl'),'{not-json}\n',{encoding:'utf8'});
+    const stats=store.stats('last');
+    assert.equal(stats.kind,'success');
+    assert.match(stats.text,/read coverage: files=1 truncated=false corrupt=1/);
+  }finally{cleanup();}
+});
+
+test('unrated is distinct from a zero rating',()=>{
+  const {store,cleanup}=tempStore();try{
+    const now=Date.now();
+    for(const proposalId of ['zero-proposal','unrated-proposal'])
+      store.recordConsultation({mode:'cooperative',sessionId:'session-a',proposalId,status:'completed',dispatchStarted:true,
+        proposedAt:now-10,decisionAt:now-5,completedAt:now,proposalToDecisionMs:5,decisionToResultMs:5,totalMs:10,
+        attemptId:'a',receiptSha256:null,code:'completed',taskBytes:1});
+    assert.equal(store.recordFeedback('zero-proposal',0),true);
+    const stats=store.stats('last','session-a').text;
+    assert.match(stats,/n=1 mean=0.00 levels=0:1 1:0 2:0 3:0 4:0/);
+    assert.match(stats,/unrated=1/);
   }finally{cleanup();}
 });
 

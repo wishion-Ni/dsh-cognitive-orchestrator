@@ -53,9 +53,13 @@ GUI semantics:
 - In-memory turn buffer: lifecycle and attempt/tool events until `turn/end`;
   then one folded record is appended.
 - Store: append-only JSONL in `%LOCALAPPDATA%\DCO\telemetry\events.jsonl`.
-  Write failures are caught; stats reports unavailable instead of throwing.
+  The root is fixed and trusted; if it cannot be established, telemetry stays
+  unavailable and never falls back to the project working directory. Symlinked
+  or reparse-point roots/targets are refused. Write failures are caught; stats
+  reports unavailable instead of throwing.
 - Rotation: 4 MiB per active file, at most 8 files, 14-day retention. `stats
   clear` removes only `events*.jsonl`; the canonical ledger is never touched.
+  Stats reports files read, truncated reads and corrupt records.
 - Pseudonym: session ids are hashed with a local random salt; the raw session id
   is not stored. Proposal ids and receipt/attempt ids are opaque correlations.
 - Prohibited payloads: prompt/task text, candidate, tool arguments/results,
@@ -71,25 +75,34 @@ Minimal record kinds:
 - `tool`: session key, turn, tool name, call-id hash, wall/observed duration,
   outcome/error code.
 - `consultation`: mode, session key, proposal id, status, `dispatchStarted`,
-  proposal/decision/completion wall times, proposal->decision/post-decision/total
+  proposal/decision/completion wall times, proposal->decision/decision->result/total
   observed durations, attempt id, receipt SHA-256, failure code, task byte length.
-  No prompt/candidate.
-- `feedback`: proposal id, human rating 0–4, source `human`.
+  `decisionToResultMs` is the host-observed interval from human decision to
+  result handling; it is not a verified Claude process duration. No prompt/candidate.
+- `feedback`: proposal id, human rating 0–4, source human; revisions are retained
+  but aggregation uses only the latest valid rating per proposal.
 
 ## Token accounting rules
 
 - `complete`: every observed attempt reports a safe usage sample; totals are
   sums of uncached input, cache read, cache write and output.
-- `partial`: some observed attempt lacks or has invalid usage; known buckets may
-  be shown, but `totalTokens` is `null` and the record is not used for exact
-  token totals.
+- `partial`: some observed attempt lacks or has invalid usage; `usage` fields
+  remain `null`, while `known` holds a labelled known subtotal per field and
+  `totalTokens` is never presented as exact. Field coverage is
+  `complete|known_subtotal|missing`.
 - `missing`: no usage sample; all token fields are `null`, never zero.
-- Duplicate `assistant/attempt` settlements for a step that also has a final
-  `assistant/message` are not counted as a second billed attempt.
+- Duplicate `assistant/attempt` settlements and replayed events cannot produce
+  a complete exact total; the native attempt lifecycle (step, retry, message)
+  is the authority, not a loose sample count.
 - Retry events alone do not create attempts or usage.
 - Unsafe sums become `null`; zero is preserved as a reported zero.
+- A turn with multiple provider/model routes retains all routes and marks
+  attribution `mixed`; missing route metadata marks it `unknown`, never assigns
+  all usage to the last model.
 - Context pressure is stored separately from provider usage and is never added
-  to token totals.
+  to token totals. Its source is `provider_anchor`, `estimate`, `none`, or
+  `unknown` based on `tokenMeter.measure().baseline.kind`, not merely on the
+  presence of `pressureTokens`.
 - Claude process usage remains `unknown`: the synthetic Claude parser was not
   validated against a real production response schema and is not used here.
   No real Claude request was made to obtain a sample.
@@ -107,17 +120,20 @@ Minimal record kinds:
 ```
 
 Stats work when Daily is disabled or its policy is expired; they do not enable,
-renew, or dispatch anything. The output reports observed turns, covered model
-requests, usage coverage, known token buckets from complete turns, consultation
-statuses, possible dispatch attempts (`dispatchStarted=true`), latency medians,
-and human-rated benefit. It explicitly states that turn count is not an
-independent research-task count and does not report a Fast Path ratio without
-complete coverage.
+renew, or dispatch anything. `/dco stats last` includes the latest consultation
+detail with its full `proposalId` and status so it can be bound to `/dco
+feedback`. The output reports observed turns, covered model requests, usage
+coverage, known token buckets from complete turns, known subtotals from partial
+turns, consultation statuses, possible dispatch attempts
+(`dispatchStarted=true`), latency medians, and human-rated benefit. It explicitly
+states that turn count is not an independent research-task count and does not
+report a Fast Path ratio without complete coverage.
 
 Cognitive benefit levels: `0` no benefit, `1` confirmation, `2` material
 improvement, `3` decision change, `4` critical correction. Only human-rated
-feedback is implemented. No model self-rating or extra model call is made;
-missing feedback is `unrated`, not zero.
+feedback is implemented. Re-evaluating the same proposal appends a revision;
+aggregation uses the latest valid rating only. `0` is a real rating while no
+feedback is `unrated`. No model self-rating or extra model call is made.
 
 ## Failure isolation and privacy
 
@@ -132,14 +148,30 @@ missing feedback is `unrated`, not zero.
 
 ## Deployment and rollback (prepared, not executed)
 
-Deployment unit: link `@dco/dsh-telemetry` from
-`E:\Development\DCO-SELF-006\bundle\dco-telemetry` alongside the accepted SELF-005
-Daily/Coop bundles, then start a new session. The telemetry root is created on
-first load. No policy or approval change is required for stats.
+The SELF-006 deployment unit is **three linked bundles plus the reviewed Skill**:
 
-Rollback: unload/remove the telemetry bundle; optionally delete
-`%LOCALAPPDATA%\DCO\telemetry`. The canonical ledger, Daily policy, approvals and
-allocations are unaffected.
+- `@dco/dsh-daily` from `E:\Development\DCO-SELF-006\bundle\dco-daily`
+- `@dco/dsh-coop` from `E:\Development\DCO-SELF-006\bundle\dco-coop`
+- `@dco/dsh-telemetry` from `E:\Development\DCO-SELF-006\bundle\dco-telemetry`
+- `skills/dco-cooperative/SKILL.md` from the same SELF-006 checkout (content digest
+  compared with the reviewed file before installation)
+
+Do not mix a SELF-006 telemetry bundle with SELF-005 Daily/Coop. The integration
+test loads all three actual bundle entry points under the native DSH runtime and
+exercises skill loading, approval/rejection, candidate continuation, consultation
+recording and the human `/dco stats` command; a separate actual DSH Loader test
+composes all three layers with no skipped bundle.
+
+Because implementationDigest changes, deployment must rebind the policy through
+the supported `policy update` path. Prepare a new timestamped
+SELF-005-to-SELF-006 rollback snapshot covering the current desktop Profile
+manifests, all three SELF-005/SELF-006 bundle links, Daily policy/enabled/disabled
+state and any existing user Skill; never copy the canonical ledger.
+
+Rollback: `/dco disable`; remove the SELF-006 telemetry bundle and restore the
+previous Daily/Coop link targets; optionally delete `%LOCALAPPDATA%\DCO\telemetry`;
+restore the new snapshot's Profile/policy state. The canonical ledger, approvals
+and allocations are unaffected.
 
 ## Known limitations
 

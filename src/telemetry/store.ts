@@ -1,6 +1,6 @@
 import {createHash,randomBytes} from 'node:crypto';
-import {appendFileSync,existsSync,mkdirSync,readFileSync,readdirSync,renameSync,rmSync,statSync,unlinkSync,writeFileSync} from 'node:fs';
-import {isAbsolute,join,resolve} from 'node:path';
+import {appendFileSync,existsSync,lstatSync,mkdirSync,readFileSync,readdirSync,realpathSync,renameSync,rmSync,statSync,unlinkSync,writeFileSync} from 'node:fs';
+import {dirname,isAbsolute,join,resolve} from 'node:path';
 
 export type TelemetryStoreOptions={maxBytes?:number;maxFiles?:number;maxAgeMs?:number};
 const sha=(v:string)=>createHash('sha256').update(v).digest('hex');
@@ -43,18 +43,22 @@ export class TelemetryStore{
   private readonly seen=new Set<string>();
 
   constructor(root:string,options:TelemetryStoreOptions={}){
-    this.root=resolve(root);
+    this.root=typeof root==='string'&&isAbsolute(root)?resolve(root):'';
     this.maxBytes=options.maxBytes??DEFAULT_MAX_BYTES;
     this.maxFiles=options.maxFiles??DEFAULT_MAX_FILES;
     this.maxAgeMs=options.maxAgeMs??DEFAULT_MAX_AGE_MS;
-    if(!isAbsolute(this.root)||this.maxBytes<1024||this.maxFiles<1||this.maxAgeMs<1){
+    if(!this.root||this.maxBytes<1024||this.maxFiles<1||this.maxAgeMs<1){
       this.available=false;this.error='telemetry root or limits invalid';return;
     }
     try{
+      if(existsSync(this.root))this.assertSafePath(this.root);
+      else this.assertSafePath(dirname(this.root));
       mkdirSync(this.root,{recursive:true});
+      this.assertSafePath(this.root);
       if(!statSync(this.root).isDirectory())throw Error('not a directory');
       const saltPath=join(this.root,'salt');
       if(existsSync(saltPath)){
+        this.assertSafePath(saltPath);
         const value=readFileSync(saltPath,'utf8').trim();
         if(!/^[a-f0-9]{64}$/.test(value))throw Error('salt invalid');
         this.salt=value;
@@ -65,6 +69,20 @@ export class TelemetryStore{
       this.available=true;this.error=null;
     }catch(error){
       this.available=false;this.error=String((error as Error)?.message??'telemetry unavailable');
+    }
+  }
+
+  private assertSafePath(path:string):void{
+    let current=resolve(path);
+    while(true){
+      if(existsSync(current)){
+        const stat=lstatSync(current);
+        if(stat.isSymbolicLink())throw Error('telemetry path is a link');
+        if(realpathSync(current).toLowerCase()!==current.toLowerCase())throw Error('telemetry path is a reparse point');
+      }
+      const parent=dirname(current);
+      if(parent===current)break;
+      current=parent;
     }
   }
 
@@ -81,12 +99,17 @@ export class TelemetryStore{
     if(at===null)return;
     this.append({v:1,kind:'turn',eventKey:`turn|${sessionKey}|${turn}|${at}`,at,sessionKey,turn,
       startedAt:numberOrNull(input.startedAt),endedAt:at,durationMs:numberOrNull(input.durationMs),
-      wallDurationMs:numberOrNull(input.wallDurationMs),provider:typeof input.provider==='string'?input.provider:null,
-      model:typeof input.model==='string'?input.model:null,usage:this.usage(input.usage),coverage:this.coverage(input.coverage),
+      wallDurationMs:numberOrNull(input.wallDurationMs),provider:typeof input.provider==='string'?input.provider.slice(0,128):null,
+      model:typeof input.model==='string'?input.model.slice(0,128):null,usage:this.usage(input.usage),coverage:this.coverage(input.coverage),
       attempts:count(input.attempts)??0,sampled:count(input.sampled)??0,invalidSamples:count(input.invalidSamples)??0,
-      retries:count(input.retries)??0,toolCalls:count(input.toolCalls)??0,outcome:typeof input.outcome==='string'?input.outcome:'unknown',
-      errorCode:typeof input.errorCode==='string'?input.errorCode:null,context:this.context(input.context),
-      sessionUsage:this.usage(input.sessionUsage),
+      retries:count(input.retries)??0,toolCalls:count(input.toolCalls)??0,outcome:typeof input.outcome==='string'?input.outcome.slice(0,64):'unknown',
+      errorCode:typeof input.errorCode==='string'?input.errorCode.slice(0,64):null,context:this.context(input.context),
+      sessionUsage:this.usage(input.sessionUsage),knownUsage:this.usage(input.knownUsage),
+      fieldCoverage:this.fieldCoverage(input.fieldCoverage),
+      routes:Array.isArray(input.routes)?input.routes.slice(0,8).map((route:any)=>({
+        provider:typeof route?.provider==='string'?route.provider.slice(0,128):'unknown',
+        model:typeof route?.model==='string'?route.model.slice(0,128):'unknown'})).slice(0,8):[],
+      attribution:input.attribution==='single'||input.attribution==='mixed'||input.attribution==='unknown'?input.attribution:'unknown',
       cost:{apiListPriceEquivalent:null,actualIncremental:null,subscriptionQuotaConsumption:null}});
   }
 
@@ -110,24 +133,24 @@ export class TelemetryStore{
     const sessionId=typeof input.sessionId==='string'?input.sessionId:null;
     if(!proposalId||!sessionId)return;
     this.append({v:1,kind:'consultation',eventKey:`consult|${proposalId}`,at:numberOrNull(input.completedAt)??Date.now(),
-      sessionKey:this.sessionKey(sessionId),proposalId,mode:typeof input.mode==='string'?input.mode:'unknown',
-      status:typeof input.status==='string'?input.status:'unknown',dispatchStarted:input.dispatchStarted===true,
+      sessionKey:this.sessionKey(sessionId),proposalId:proposalId.slice(0,128),mode:typeof input.mode==='string'?input.mode.slice(0,32):'unknown',
+      status:typeof input.status==='string'?input.status:'unknown',
+      dispatchStarted:input.dispatchStarted===true?true:input.dispatchStarted===false?false:null,
       proposedAt:numberOrNull(input.proposedAt),decisionAt:numberOrNull(input.decisionAt),completedAt:numberOrNull(input.completedAt),
-      proposalToDecisionMs:numberOrNull(input.proposalToDecisionMs),postDecisionMs:numberOrNull(input.postDecisionMs),
-      totalMs:numberOrNull(input.totalMs),attemptId:typeof input.attemptId==='string'?input.attemptId:null,
-      receiptSha256:typeof input.receiptSha256==='string'?input.receiptSha256:null,
-      code:typeof input.code==='string'?input.code:null,taskBytes:count(input.taskBytes),usage:null,
+      proposalToDecisionMs:numberOrNull(input.proposalToDecisionMs),decisionToResultMs:numberOrNull(input.decisionToResultMs),
+      totalMs:numberOrNull(input.totalMs),attemptId:typeof input.attemptId==='string'?input.attemptId.slice(0,64):null,
+      receiptSha256:typeof input.receiptSha256==='string'?input.receiptSha256.slice(0,64):null,
+      code:typeof input.code==='string'?input.code.slice(0,64):null,taskBytes:count(input.taskBytes),usage:null,
       cost:{apiListPriceEquivalent:null,actualIncremental:null,subscriptionQuotaConsumption:null}});
   }
 
   recordFeedback(proposalId:string,rating:number):boolean{
     if(!this.available||typeof proposalId!=='string'||!proposalId)return false;
     if(!Number.isSafeInteger(rating)||rating<0||rating>4)return false;
-    const records=this.readRecords();
+    const {records}=this.readRecords();
     if(!records.some(record=>record.kind==='consultation'&&record.proposalId===proposalId))return false;
-    this.append({v:1,kind:'feedback',eventKey:`feedback|${proposalId}|${Date.now()}|${rating}`,at:Date.now(),
+    return this.append({v:1,kind:'feedback',eventKey:`feedback|${proposalId}|${Date.now()}|${rating}`,at:Date.now(),
       proposalId,rating,source:'human'});
-    return true;
   }
 
   command(line:string,sessionId?:string):{kind:'success'|'error';text:string}{
@@ -150,7 +173,7 @@ export class TelemetryStore{
 
   stats(scope:string,sessionId?:string):{kind:'success'|'error';text:string}{
     if(!this.available)return {kind:'error',text:'DCO telemetry is unavailable: '+String(this.error)};
-    const records=this.readRecords();
+    const {records,filesRead,truncated,corrupt}=this.readRecords();
     const now=Date.now();
     let cutoff=0,sessionKey:string|null=null;
     if(scope==='session'){
@@ -176,6 +199,11 @@ export class TelemetryStore{
       const values=tokenTurns.map(record=>record.usage?.[key]).filter((value:unknown):value is number=>typeof value==='number');
       return values.length===0?null:values.reduce((a,b)=>a+b,0);
     };
+    const partialSum=(key:'inputTokens'|'outputTokens'|'cacheReadTokens'|'cacheWriteTokens'|'reasoningTokens'|'totalTokens'):number|null=>{
+      const values=turns.filter(record=>record.coverage==='partial').map(record=>record.knownUsage?.[key])
+        .filter((value:unknown):value is number=>typeof value==='number');
+      return values.length===0?null:values.reduce((a,b)=>a+b,0);
+    };
     const statusCounts:Record<string,number>={};
     for(const record of consultations)statusCounts[record.status]=(statusCounts[record.status]??0)+1;
     const coverage={complete:0,partial:0,missing:0};
@@ -184,7 +212,10 @@ export class TelemetryStore{
     const consultLatency=consultations.map(record=>numberOrNull(record.totalMs)).filter((value):value is number=>value!==null);
     const proposalLatency=consultations.map(record=>numberOrNull(record.proposalToDecisionMs)).filter((value):value is number=>value!==null);
     const toolLatency=tools.map(record=>numberOrNull(record.wallDurationMs)).filter((value):value is number=>value!==null);
-    const ratings=feedback.map(record=>record.rating).filter((value:unknown):value is number=>Number.isSafeInteger(value));
+    const latestFeedback=new Map<string,RecordValue>();
+    for(const record of feedback)if(!latestFeedback.has(record.proposalId)||record.at>latestFeedback.get(record.proposalId)!.at)
+      latestFeedback.set(record.proposalId,record);
+    const latestRatings=[...latestFeedback.values()].map(record=>record.rating).filter((value):value is number=>Number.isSafeInteger(value));
     const recent=turns.slice(-1);
     const lines=[
       'DCO telemetry ('+scope+')',
@@ -196,18 +227,35 @@ export class TelemetryStore{
       'tokens (complete turns only): input='+token(sum('inputTokens'))+' cacheRead='+token(sum('cacheReadTokens'))+
         ' cacheWrite='+token(sum('cacheWriteTokens'))+' output='+token(sum('outputTokens'))+
         ' reasoning='+token(sum('reasoningTokens'))+' total='+token(sum('totalTokens')),
+      'known subtotal (partial turns only; never a complete total): input='+
+        token(partialSum('inputTokens'))+' output='+token(partialSum('outputTokens'))+
+        ' cacheRead='+token(partialSum('cacheReadTokens'))+' cacheWrite='+token(partialSum('cacheWriteTokens')),
+      'routes: mixed-attribution turns='+turns.filter(record=>record.attribution==='mixed').length+
+        ' unknown-attribution turns='+turns.filter(record=>record.attribution==='unknown').length,
       'observed consultation proposals: '+consultations.length+' outcomes: '+
         (Object.keys(statusCounts).length?Object.entries(statusCounts).map(([key,value])=>key+'='+value).join(' '):'none'),
+      'approval outcomes: declined='+(statusCounts.declined??0)+' expired='+(statusCounts.expired??0)+
+        ' cancelled='+(statusCounts.cancelled??0),
+      'completed results: '+(statusCounts.completed??0),
       'possible dispatch attempts: '+consultations.filter(record=>record.dispatchStarted===true).length,
       'latency: turn p50='+ms(median(turnLatency))+' p95='+ms(p95(turnLatency))+
         ' tool p50='+ms(median(toolLatency))+' consultation p50='+ms(median(consultLatency))+
         ' proposal->decision p50='+ms(median(proposalLatency)),
-      'human-rated benefit: '+(ratings.length?('n='+ratings.length+' mean='+(ratings.reduce((a,b)=>a+b,0)/ratings.length).toFixed(2)+' levels='+
-        [0,1,2,3,4].map(level=>level+':'+ratings.filter(value=>value===level).length).join(' ')):'unrated')+
-        ' (feedback records='+feedback.length+')',
+      'human-rated benefit: '+(latestRatings.length?('n='+latestRatings.length+' mean='+(latestRatings.reduce((a,b)=>a+b,0)/latestRatings.length).toFixed(2)+' levels='+
+        [0,1,2,3,4].map(level=>level+':'+latestRatings.filter(value=>value===level).length).join(' ')):'unrated')+
+        ' (revisions='+feedback.length+', unrated='+(consultations.length-latestRatings.length)+')',
       'cost: apiListPriceEquivalent=unknown actualIncremental=unknown subscriptionQuotaConsumption=unknown',
+      'read coverage: files='+filesRead+' truncated='+truncated+' corrupt='+corrupt,
       'coverage note: turn count is not an independent research-task count; Fast Path ratio is not reported without complete turn coverage.',
     ];
+    if(scope==='last'&&consultations.length){
+      const latest=consultations[consultations.length-1],rated=latestFeedback.get(latest.proposalId);
+      lines.push('latest consultation: proposal='+latest.proposalId+' status='+latest.status+
+        ' dispatchStarted='+(latest.dispatchStarted===true?'true':latest.dispatchStarted===false?'false':'unknown')+
+        ' proposal->decision='+ms(numberOrNull(latest.proposalToDecisionMs))+
+        ' decision->result='+ms(numberOrNull(latest.decisionToResultMs))+' total='+ms(numberOrNull(latest.totalMs))+
+        ' attempt='+(latest.attemptId??'unknown')+' rated='+(rated?String(rated.rating):'unrated'));
+    }
     return {kind:'success',text:lines.join('\n')};
   }
 
@@ -229,19 +277,31 @@ export class TelemetryStore{
   private context(value:unknown){
     if(!isRecord(value))return null;
     return {pressureTokens:numberOrNull(value.pressureTokens),contextWindow:numberOrNull(value.contextWindow),
+      measureTotalTokens:numberOrNull(value.measureTotalTokens),baselineKind:typeof value.baselineKind==='string'?value.baselineKind:'unknown',
       source:typeof value.source==='string'?value.source:'unknown'};
+  }
+  private fieldCoverage(value:unknown){
+    const empty={inputTokens:'missing',outputTokens:'missing',cacheReadTokens:'missing',cacheWriteTokens:'missing',
+      reasoningTokens:'missing',totalTokens:'missing'};
+    if(!isRecord(value))return empty;
+    const allowed=new Set(['complete','known_subtotal','missing']);
+    return Object.fromEntries(Object.entries(empty).map(([key])=>[key,allowed.has(String(value[key]))?value[key]:'missing']));
   }
   private coverage(value:unknown):string{return value==='complete'||value==='partial'||value==='missing'?value:'missing';}
 
-  private append(record:RecordValue):void{
+  private append(record:RecordValue):boolean{
     try{
-      if(this.seen.has(record.eventKey))return;
+      if(this.seen.has(record.eventKey))return false;
+      if(this.seen.size>4096){for(const key of this.seen){this.seen.delete(key);if(this.seen.size<=2048)break;}}
       const line=JSON.stringify(record);
-      if(line.length>MAX_RECORD_BYTES)return;
+      if(line.length>MAX_RECORD_BYTES)return false;
+      const target=join(this.root,'events.jsonl');
+      if(existsSync(target))this.assertSafePath(target);
       this.seen.add(record.eventKey);
-      appendFileSync(join(this.root,'events.jsonl'),line+'\n',{encoding:'utf8'});
+      appendFileSync(target,line+'\n',{encoding:'utf8'});
       this.maintain();
-    }catch{}
+      return true;
+    }catch{return false;}
   }
 
   private files():string[]{
@@ -265,24 +325,27 @@ export class TelemetryStore{
     }catch{}
   }
 
-  private readRecords():RecordValue[]{
+  private readRecords():{records:RecordValue[];filesRead:number;truncated:boolean;corrupt:number}{
     const all=new Map<string,RecordValue>();
-    let remaining=MAX_READ_BYTES;
+    let remaining=MAX_READ_BYTES,truncated=false,corrupt=0,filesRead=0;
     const files=this.files().reverse();
     for(const file of files){
-      if(remaining<=0)break;
-      let text='';try{text=readFileSync(file,'utf8');}catch{continue;}
-      if(Buffer.byteLength(text)>remaining)text=text.slice(-remaining);
+      if(remaining<=0){truncated=true;break;}
+      let text='';try{
+        this.assertSafePath(file);
+        text=readFileSync(file,'utf8');filesRead++;
+      }catch{corrupt++;continue;}
+      if(Buffer.byteLength(text)>remaining){text=text.slice(-remaining);truncated=true;}
       remaining-=Buffer.byteLength(text);
       for(const line of text.split(/\r?\n/)){
         if(!line)continue;
         try{
           const record=JSON.parse(line);
-          if(!isRecord(record)||record.v!==1||typeof record.kind!=='string'||typeof record.eventKey!=='string')continue;
+          if(!isRecord(record)||record.v!==1||typeof record.kind!=='string'||typeof record.eventKey!=='string'){corrupt++;continue;}
           all.set(record.eventKey,record);
-        }catch{}
+        }catch{corrupt++;}
       }
     }
-    return [...all.values()].sort((a,b)=>(a.at??0)-(b.at??0));
+    return {records:[...all.values()].sort((a,b)=>(a.at??0)-(b.at??0)),filesRead,truncated,corrupt};
   }
 }

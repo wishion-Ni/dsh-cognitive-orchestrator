@@ -70,7 +70,7 @@ export function apply(ctx:any,testOptions?:{root?:string;deps?:any;proposalTtlMs
         observeConsultation({mode:'cooperative',sessionId:String(originalSession.id),proposalId,status,
           dispatchStarted:extra.dispatchStarted===true,proposedAt:startedWall,decisionAt:decisionWall,completedAt:Date.now(),
           proposalToDecisionMs:decisionMono===null?null:Math.max(0,decisionMono-startedMono),
-          postDecisionMs:decisionMono===null?null:Math.max(0,performance.now()-decisionMono),
+          decisionToResultMs:decisionMono===null?null:Math.max(0,performance.now()-decisionMono),
           totalMs:Math.max(0,performance.now()-startedMono),taskBytes:Buffer.byteLength(task,'utf8'),
           attemptId:extra.attemptId??null,receiptSha256:extra.receiptSha256??null,code:extra.code??null});
       };
@@ -120,9 +120,9 @@ export function apply(ctx:any,testOptions?:{root?:string;deps?:any;proposalTtlMs
       try{
         result=await handleDailyConsult({ctx,agent:originalAgent,input,root,signal:originalSignal,
           expectedApplicability,callId:originalCallId,deps});
-      }catch(error){
-        observe('unknown',{code:'exception',dispatchStarted:false});
-        return {status:'unknown',proposalId,dispatchStarted:false,reason:'Consultation host failed before a verified result; execution is not established. '+String((error as Error)?.message??'')};
+      }catch{
+        observe('unknown',{code:'exception',dispatchStarted:null});
+        return {status:'unknown',proposalId,reason:'Consultation host failed before a verified result; execution is not established.'};
       }
       if(result.kind!=='success'){
         const dispatchStarted=result.dispatchStarted===true;

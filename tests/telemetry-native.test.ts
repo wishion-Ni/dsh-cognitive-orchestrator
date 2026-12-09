@@ -21,16 +21,25 @@ test('native DSH turn telemetry covers reported, missing, retry and multiple ses
     const normal=lines.find(line=>line.mode==='normal');
     const missing=lines.find(line=>line.mode==='missing');
     const retry=lines.find(line=>line.mode==='retry');
+    const retryMissing=lines.find(line=>line.mode==='retry-missing');
+    const invalid=lines.find(line=>line.mode==='invalid');
     const multiple=lines.find(line=>line.mode==='multiple');
     assert.match(normal.sessions[0].stats,/observed turns: 1/);
     assert.equal(normal.calls,1,'telemetry must not add a model request');
     assert.match(normal.sessions[0].stats,/complete=1 partial=0 missing=0/);
     assert.match(normal.sessions[0].stats,/input=4.*output=2/);
+    assert.ok(normal.context&&['provider_anchor','estimate','none'].includes(normal.context.source),'context source');
+    assert.notEqual(normal.context.baselineKind,'unknown');
     assert.match(missing.sessions[0].stats,/missing=1/);
     assert.equal(retry.calls,2);
     assert.match(retry.sessions[0].stats,/covered model requests: 2/);
     assert.match(retry.sessions[0].stats,/complete=1 partial=0 missing=0/);
     assert.match(retry.sessions[0].stats,/input=14.*output=7/);
+    assert.equal(retryMissing.calls,2);
+    assert.match(retryMissing.sessions[0].stats,/partial=1/);
+    assert.match(retryMissing.sessions[0].stats,/known subtotal.*input=10.*output=5/);
+    assert.equal(invalid.calls,1);
+    assert.match(invalid.sessions[0].stats,/missing=1/);
     assert.equal(multiple.sessions.length,2);
     for(const session of multiple.sessions)assert.match(session.stats,/observed turns: 1/);
   }finally{rmSync(root,{recursive:true,force:true,maxRetries:10,retryDelay:50});}

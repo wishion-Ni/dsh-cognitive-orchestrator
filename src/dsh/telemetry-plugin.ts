@@ -1,4 +1,4 @@
-import {isAbsolute,join} from 'node:path';
+import {isAbsolute,join,resolve,sep} from 'node:path';
 import {performance} from 'node:perf_hooks';
 import {TelemetryStore} from '../telemetry/store.ts';
 import {foldTurnUsage} from '../telemetry/contracts.ts';
@@ -6,12 +6,20 @@ import {setTelemetryStore} from '../telemetry/current.ts';
 
 export const inject=['sessions'];
 
-function defaultRoot(){
+function localRoot(){
   const local=process.env.LOCALAPPDATA;
-  if(typeof local==='string'&&isAbsolute(local))return join(local,'DCO','telemetry');
-  const profile=process.env.USERPROFILE;
-  if(typeof profile==='string'&&isAbsolute(profile))return join(profile,'AppData','Local','DCO','telemetry');
-  return join(process.cwd(),'DCO','telemetry');
+  return typeof local==='string'&&isAbsolute(local)?join(local,'DCO','telemetry'):null;
+}
+function trustedRoot(requested:unknown){
+  const guard=!!(globalThis as any).__DCO_OFFLINE_GUARD__?.r7SyntheticChild;
+  const local=localRoot();
+  if(typeof requested==='string'&&isAbsolute(requested)){
+    if(guard)return requested;
+    if(local&&(resolve(requested).toLowerCase()===resolve(local).toLowerCase()||
+      resolve(requested).toLowerCase().startsWith(resolve(local).toLowerCase()+sep)))return requested;
+    return '';
+  }
+  return local??'';
 }
 
 type ToolState={name:string;wall:number;mono:number};
@@ -26,7 +34,7 @@ type TurnState={
  * value, throws into the caller, or touches the canonical execution ledger.
  */
 export function apply(ctx:any,config:{root?:string}={}){
-  const root=typeof config?.root==='string'&&isAbsolute(config.root)?config.root:defaultRoot();
+  const root=trustedRoot(config?.root);
   const store=new TelemetryStore(root);
   setTelemetryStore(store);
   const turns=new WeakMap<object,TurnState>();
@@ -73,11 +81,14 @@ export function apply(ctx:any,config:{root?:string}={}){
         const at=typeof event.time==='number'?event.time:Date.now();
         let context:any=null;
         try{
-          const pressure=ctx.get('tokenMeter')?.contextPressure?.(session);
-          if(pressure&&(pressure.pressureTokens!==undefined||pressure.contextWindow!==undefined)){
-            context={pressureTokens:pressure.pressureTokens??null,contextWindow:pressure.contextWindow??null,
-              source:pressure.pressureTokens!==undefined?'provider_anchor':'unknown'};
-          }
+          const meter=ctx.get('tokenMeter');
+          const pressure=meter?.contextPressure?.(session);
+          const measured=meter?.measure?.(session);
+          const baselineKind=typeof measured?.baseline?.kind==='string'?measured.baseline.kind:'unknown';
+          const source=baselineKind==='usage'?'provider_anchor':baselineKind==='estimated'?'estimate':
+            baselineKind==='none'?'none':'unknown';
+          if(pressure||measured)context={pressureTokens:pressure?.pressureTokens??null,contextWindow:pressure?.contextWindow??null,
+            measureTotalTokens:typeof measured?.totalTokens==='number'?measured.totalTokens:null,baselineKind,source};
         }catch{}
         let sessionUsage:any=null;
         try{
@@ -94,6 +105,7 @@ export function apply(ctx:any,config:{root?:string}={}){
         store.recordTurn({sessionKey:state.sessionKey,turn:state.turn,at,startedAt:state.startWall,
           durationMs:Math.max(0,performance.now()-state.startMono),wallDurationMs:Math.max(0,at-state.startWall),
           provider:state.provider,model:state.model,usage:folded.usage,coverage:folded.coverage,
+          knownUsage:folded.known,fieldCoverage:folded.fieldCoverage,routes:folded.routes,attribution:folded.attribution,
           attempts:folded.attempts,sampled:folded.sampled,invalidSamples:folded.invalid,retries:folded.retries,
           toolCalls:state.events.filter(item=>item.type==='tool/result').length,
           outcome:typeof reason?.kind==='string'?reason.kind:'unknown',

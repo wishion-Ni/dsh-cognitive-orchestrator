@@ -6,17 +6,19 @@ export type UsageValues={
   reasoningTokens:number|null;
   totalTokens:number|null;
 };
-
 export type UsageCoverage='complete'|'partial'|'missing';
-
+export type FieldCoverage='complete'|'known_subtotal'|'missing';
 export type TurnUsage={
   usage:UsageValues;
+  known:UsageValues;
+  fieldCoverage:Record<keyof UsageValues,FieldCoverage>;
   coverage:UsageCoverage;
   attempts:number;
   sampled:number;
   invalid:number;
   retries:number;
   routes:Array<{provider:string;model:string}>;
+  attribution:'single'|'mixed'|'unknown';
 };
 
 const isCount=(value:unknown):value is number=>typeof value==='number'&&Number.isSafeInteger(value)&&value>=0;
@@ -31,6 +33,9 @@ const safeSum=(values:readonly number[]):number|null=>{
 };
 const emptyUsage=():UsageValues=>({inputTokens:null,outputTokens:null,cacheReadTokens:null,
   cacheWriteTokens:null,reasoningTokens:null,totalTokens:null});
+const emptyFieldCoverage=():Record<keyof UsageValues,FieldCoverage>=>({
+  inputTokens:'missing',outputTokens:'missing',cacheReadTokens:'missing',
+  cacheWriteTokens:'missing',reasoningTokens:'missing',totalTokens:'missing'});
 
 /** Normalize one provider usage sample without inventing absence as zero. */
 export function normalizeUsage(value:unknown):UsageValues|null{
@@ -66,8 +71,6 @@ function usageFromStream(stream:unknown):UsageValues|null{
   }
   return null;
 }
-
-/** Read one attempt's provider usage without treating a missing sample as zero. */
 export function usageOfEvent(event:any):UsageValues|null{
   if(!event||typeof event!=='object')return null;
   if(event.type==='assistant/message')return normalizeUsage(event.data?.usage)??usageFromStream(event.data?.stream);
@@ -75,56 +78,146 @@ export function usageOfEvent(event:any):UsageValues|null{
   return null;
 }
 
-function allOrNull(samples:readonly UsageValues[],key:keyof UsageValues):number|null{
-  const values=samples.map(sample=>sample[key]);
-  if(values.length===0||values.some(value=>value===null))return null;
-  return safeSum(values as number[]);
+type ExactAttempt={inputTokens:number;outputTokens:number;totalTokens:number;cacheReadTokens?:number;
+  cacheWriteTokens?:number;reasoningTokens?:number;provider?:string;model?:string};
+type ExactTurn={attempts:ExactAttempt[];routes:Array<{provider:string;model:string}>};
+
+function exactNormalize(value:unknown):ExactAttempt|null{
+  const usage=normalizeUsage(value);
+  if(!usage||usage.inputTokens===null||usage.outputTokens===null)return null;
+  let total=usage.totalTokens;
+  if(total===null){
+    if(usage.cacheReadTokens===null||usage.cacheWriteTokens===null)return null;
+    const derived=safeSum([usage.inputTokens,usage.cacheReadTokens,usage.cacheWriteTokens,usage.outputTokens]);
+    if(derived===null)return null;
+    total=derived;
+  }
+  return {inputTokens:usage.inputTokens,outputTokens:usage.outputTokens,totalTokens:total,
+    ...usage.cacheReadTokens===null?{}:{cacheReadTokens:usage.cacheReadTokens},
+    ...usage.cacheWriteTokens===null?{}:{cacheWriteTokens:usage.cacheWriteTokens},
+    ...usage.reasoningTokens===null?{}:{reasoningTokens:usage.reasoningTokens}};
 }
 
-/** Fold one complete turn's durable attempt events into explicit coverage and usage. */
-export function foldTurnUsage(events:readonly any[]):TurnUsage{
-  const samples:UsageValues[]=[];
-  const routes=new Map<string,{provider:string;model:string}>();
-  const messageSteps=new Set<string>();
-  for(const event of events)if(event?.type==='assistant/message')
-    messageSteps.add(String(event.data?.turn)+'\0'+String(event.data?.step));
-  let attempts=0,invalid=0,retries=0;
+function messageRoute(event:any):{provider:string;model:string}|null{
+  const source=event?.data?.message?.source;
+  return typeof source?.provider==='string'&&typeof source?.model==='string'&&source.provider&&source.model
+    ?{provider:source.provider,model:source.model}:null;
+}
+
+/** Conservative local port of the native turn-attempt state machine. */
+function exactTurn(events:readonly any[]):ExactTurn|undefined{
+  let state:{kind:'idle'}|{kind:'open';turn:number;step:number;sample?:UsageValues}|{kind:'settled';turn:number;step:number;by:'message'|'retry'}|{kind:'finishClosed';turn:number;step:number}={kind:'idle'};
+  const attempts:ExactAttempt[]=[];
+  let turn:number|undefined,sawEnd=false,invalid=false,retries=0;
+  const close=(route:{provider:string;model:string}|null):boolean=>{
+    if(state.kind!=='open'||state.sample===undefined)return false;
+    const exact=exactNormalize(state.sample);
+    if(!exact)return false;
+    if(route){exact.provider=route.provider;exact.model=route.model;}
+    attempts.push(exact);return true;
+  };
   for(const event of events){
-    if(event?.type==='llm/retry')retries++;
-    if(event?.type==='assistant/message'||event?.type==='assistant/attempt'){
-      const sample=usageOfEvent(event);
-      // Some native runs also emit an empty attempt settlement for a step that
-      // already has a final assistant message. It is not a second billed
-      // attempt, so do not turn it into partial coverage.
-      if(event.type==='assistant/attempt'&&sample===null&&
-        messageSteps.has(String(event.data?.turn)+'\0'+String(event.data?.step)))continue;
-      attempts++;
-      if(sample===null)invalid++;
-      else samples.push(sample);
+    if(invalid)break;
+    if(event.type==='turn/start'){
+      if(turn!==undefined||state.kind!=='idle')invalid=true;else turn=event.data.turn;continue;
     }
-    if(event?.type==='assistant/message'){
-      const source=event.data?.message?.source;
-      if(typeof source?.provider==='string'&&typeof source?.model==='string'&&source.provider&&source.model){
-        routes.set(source.provider+'\0'+source.model,{provider:source.provider,model:source.model});
-      }
+    if(turn===undefined){invalid=true;break;}
+    if(event.type==='turn/end'){
+      if(event.data.turn!==turn||state.kind!=='idle'||sawEnd)invalid=true;else sawEnd=true;continue;
     }
-    if(event?.type==='request/context'){
-      const data=event.data;
-      if(typeof data?.provider==='string'&&typeof data?.model==='string'&&data.provider&&data.model){
-        routes.set(data.provider+'\0'+data.model,{provider:data.provider,model:data.model});
-      }
+    if(sawEnd){invalid=true;break;}
+    if(event.type==='step/start'){
+      if(event.data.turn!==turn||state.kind!=='idle')invalid=true;
+      else state={kind:'open',turn,step:event.data.step};
+      continue;
+    }
+    if(event.type==='llm/retry-started'){
+      retries++;
+      if(event.data.turn!==turn||state.kind!=='settled'||state.by!=='retry'||state.turn!==event.data.turn||state.step!==event.data.step)invalid=true;
+      else state={kind:'open',turn,step:event.data.step};
+      continue;
+    }
+    if(event.type==='assistant/attempt'){
+      if(event.data.turn!==turn||state.kind!=='open'||state.turn!==event.data.turn||state.step!==event.data.step){invalid=true;continue;}
+      const sample=usageFromStream(event.data.stream)??state.sample;
+      state={kind:'open',turn,step:event.data.step,...sample===undefined?{}:{sample}};
+      if(!close(null))invalid=true;else state={kind:'finishClosed',turn,step:event.data.step};
+      continue;
+    }
+    if(event.type==='assistant/message'){
+      if(event.data.turn!==turn||state.kind!=='open'||state.turn!==event.data.turn||state.step!==event.data.step){invalid=true;continue;}
+      const sample=event.data.usage??usageFromStream(event.data.stream);
+      if(sample!==undefined)state={...state,sample};
+      const route=messageRoute(event);
+      if(!close(route))invalid=true;else state={kind:'settled',turn,step:event.data.step,by:'message'};
+      continue;
+    }
+    if(event.type==='llm/retry'){
+      retries++;
+      if(event.data.turn!==turn||state.kind==='idle'||state.turn!==event.data.turn||state.step!==event.data.step){invalid=true;continue;}
+      if(state.kind==='settled'||(state.kind==='open'&&!close(null)))invalid=true;
+      if(!invalid)state={kind:'settled',turn,step:event.data.step,by:'retry'};
+      continue;
+    }
+    if(event.type==='step/end'){
+      if(event.data.turn!==turn||state.kind==='idle'||state.turn!==event.data.turn||state.step!==event.data.step){invalid=true;continue;}
+      if(state.kind==='open'&&!close(null))invalid=true;
+      if(!invalid)state={kind:'idle'};
     }
   }
-  const usage=emptyUsage();
+  if(invalid||!sawEnd||state.kind!=='idle'||attempts.length===0)return undefined;
+  const unique=new Map<string,{provider:string;model:string}>();
+  for(const attempt of attempts)if(attempt.provider&&attempt.model)
+    unique.set(attempt.provider+'\0'+attempt.model,{provider:attempt.provider,model:attempt.model});
+  return {attempts,routes:[...unique.values()]};
+}
+
+function collectSamples(events:readonly any[]):UsageValues[]{
+  const samples:UsageValues[]=[];
+  for(const event of events){
+    if(event?.type!=='assistant/attempt'&&event?.type!=='assistant/message')continue;
+    const sample=usageOfEvent(event);
+    if(sample)samples.push(sample);
+  }
+  return samples;
+}
+function knownUsage(samples:readonly UsageValues[]):{known:UsageValues;fieldCoverage:Record<keyof UsageValues,FieldCoverage>}{
+  const known=emptyUsage(),coverage=emptyFieldCoverage();
   for(const key of ['inputTokens','outputTokens','cacheReadTokens','cacheWriteTokens','reasoningTokens','totalTokens'] as const){
-    usage[key]=allOrNull(samples,key);
+    const values=samples.map(sample=>sample[key]).filter((value):value is number=>value!==null);
+    if(values.length===0)continue;
+    known[key]=safeSum(values);coverage[key]='known_subtotal';
   }
-  if(usage.totalTokens===null&&usage.inputTokens!==null&&usage.outputTokens!==null&&
-    usage.cacheReadTokens!==null&&usage.cacheWriteTokens!==null){
-    usage.totalTokens=safeSum([usage.inputTokens,usage.cacheReadTokens,usage.cacheWriteTokens,usage.outputTokens]);
+  return {known,fieldCoverage:coverage};
+}
+
+export function foldTurnUsage(events:readonly any[]):TurnUsage{
+  const exact=exactTurn(events);
+  const retries=events.filter(event=>event?.type==='llm/retry').length;
+  if(exact){
+    const usage=emptyUsage();
+    for(const key of ['inputTokens','outputTokens','cacheReadTokens','cacheWriteTokens','reasoningTokens','totalTokens'] as const){
+      const values=exact.attempts.map(attempt=>attempt[key]);
+      usage[key]=values.every((value):value is number=>typeof value==='number')?safeSum(values):null;
+    }
+    const fieldCoverage=emptyFieldCoverage();
+    for(const key of Object.keys(fieldCoverage) as Array<keyof UsageValues>)
+      if(usage[key]!==null)fieldCoverage[key]='complete';
+    const allRouted=exact.attempts.every(attempt=>attempt.provider&&attempt.model);
+    return {usage,known:{...usage},fieldCoverage,coverage:'complete',attempts:exact.attempts.length,
+      sampled:exact.attempts.length,invalid:0,retries,routes:exact.routes,
+      attribution:!allRouted?'unknown':exact.routes.length>1?'mixed':'single'};
   }
-  const coverage:UsageCoverage=attempts===0||samples.length===0?'missing':
-    samples.length===attempts&&invalid===0?'complete':'partial';
-  if(coverage!=='complete')usage.totalTokens=null;
-  return {usage,coverage,attempts,sampled:samples.length,invalid,retries,routes:[...routes.values()]};
+  const samples=collectSamples(events);
+  const slots=events.filter(event=>event?.type==='step/start'||event?.type==='llm/retry-started').length;
+  const {known,fieldCoverage}=knownUsage(samples);
+  const routes=new Map<string,{provider:string;model:string}>();
+  for(const event of events){
+    const source=event?.data?.message?.source??event?.data;
+    if(typeof source?.provider==='string'&&typeof source?.model==='string'&&source.provider&&source.model)
+      routes.set(source.provider+'\0'+source.model,{provider:source.provider,model:source.model});
+  }
+  return {usage:emptyUsage(),known,fieldCoverage,coverage:samples.length===0?'missing':'partial',
+    attempts:slots,sampled:samples.length,invalid:Math.max(0,slots-samples.length),retries,
+    routes:[...routes.values()],attribution:routes.size>1?'mixed':routes.size===1?'single':'unknown'};
 }

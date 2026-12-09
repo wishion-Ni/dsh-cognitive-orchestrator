@@ -2,13 +2,25 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {foldTurnUsage,normalizeUsage,usageOfEvent} from '../src/telemetry/contracts.ts';
 
-const usageEvent=(input:number|null,output:number|null,cacheRead:number|null=0,cacheWrite:number|null=0,
-  reasoning:number|null=0,total:number|null=null,provider='deepseek-account',model='deepseek-flash')=>({
-  type:'assistant/message',data:{turn:1,step:1,message:{source:{provider,model}},usage:total===null?{
-    inputTokens:input,outputTokens:output,cacheReadTokens:cacheRead,cacheWriteTokens:cacheWrite,reasoningTokens:reasoning,
-  }:{inputTokens:input,outputTokens:output,cacheReadTokens:cacheRead,cacheWriteTokens:cacheWrite,reasoningTokens:reasoning,totalTokens:total}},
+const turnEvents=(events:any[])=>[
+  {type:'turn/start',data:{turn:1}},
+  {type:'step/start',data:{turn:1,step:1}},
+  ...events,
+  {type:'step/end',data:{turn:1,step:1}},
+  {type:'turn/end',data:{turn:1,reason:{kind:'completed'}}},
+];
+const usage=(input:number,output:number,cacheRead=0,cacheWrite=0,reasoning=0,total:number|null=null)=>total===null?{
+  inputTokens:input,outputTokens:output,cacheReadTokens:cacheRead,cacheWriteTokens:cacheWrite,reasoningTokens:reasoning,
+}:{inputTokens:input,outputTokens:output,cacheReadTokens:cacheRead,cacheWriteTokens:cacheWrite,reasoningTokens:reasoning,totalTokens:total};
+const message=(input:number,output:number,cacheRead=0,cacheWrite=0,reasoning=0,total:number|null=null)=>({
+  type:'assistant/message',data:{turn:1,step:1,message:{source:{provider:'deepseek-account',model:'deepseek-flash'}},
+    usage:usage(input,output,cacheRead,cacheWrite,reasoning,total)},
 });
-const retry=()=>({type:'llm/retry',data:{}});
+const attempt=(input:number|null,output:number|null,cacheRead:number|null=0,cacheWrite:number|null=0,reasoning:number|null=0)=>({
+  type:'assistant/attempt',data:{turn:1,step:1,stream:input===null?[]:[{type:'chunk',chunk:{type:'usage',usage:usage(input!,output!,cacheRead!,cacheWrite!,reasoning!)}}]},
+});
+const retry=()=>({type:'llm/retry',data:{turn:1,step:1}});
+const retryStarted=()=>({type:'llm/retry-started',data:{turn:1,step:1}});
 
 test('usage normalization keeps unknown distinct from zero and validates reasoning/total',()=>{
   assert.deepEqual(normalizeUsage({inputTokens:0,outputTokens:0}),{inputTokens:0,outputTokens:0,
@@ -22,37 +34,65 @@ test('usage normalization keeps unknown distinct from zero and validates reasoni
 });
 
 test('complete turn folds attempts, caches, reasoning and routes without double counting output',()=>{
-  const fold=foldTurnUsage([usageEvent(4,2,0,0,1),retry(),usageEvent(10,5,0,0,2)]);
+  const fold=foldTurnUsage(turnEvents([attempt(4,2),retry(),retryStarted(),message(10,5)]));
   assert.equal(fold.coverage,'complete');assert.equal(fold.attempts,2);assert.equal(fold.sampled,2);
   assert.equal(fold.retries,1);assert.equal(fold.usage.inputTokens,14);assert.equal(fold.usage.outputTokens,7);
-  assert.equal(fold.usage.reasoningTokens,3);assert.equal(fold.usage.totalTokens,21);
+  assert.equal(fold.usage.reasoningTokens,0);assert.equal(fold.usage.totalTokens,21);
   assert.deepEqual(fold.routes,[{provider:'deepseek-account',model:'deepseek-flash'}]);
+  assert.equal(fold.attribution,'unknown');
 });
 
 test('partial and missing usage are explicit rather than zero',()=>{
-  const partial=foldTurnUsage([usageEvent(4,2,0,0,1),{type:'assistant/attempt',data:{turn:1,step:2,stream:[]}}]);
-  assert.equal(partial.coverage,'partial');assert.equal(partial.attempts,2);assert.equal(partial.sampled,1);assert.equal(partial.invalid,1);
-  assert.equal(partial.usage.inputTokens,4);assert.equal(partial.usage.outputTokens,2);assert.equal(partial.usage.totalTokens,null);
-  const missing=foldTurnUsage([{type:'assistant/attempt',data:{stream:[]}}]);
+  const partial=foldTurnUsage([
+    {type:'turn/start',data:{turn:1}},{type:'step/start',data:{turn:1,step:1}},message(4,2),
+    {type:'step/end',data:{turn:1,step:1}},{type:'step/start',data:{turn:1,step:2}},attempt(null,null),
+    {type:'step/end',data:{turn:1,step:2}},{type:'turn/end',data:{turn:1,reason:{kind:'completed'}}},
+  ]);
+  assert.equal(partial.coverage,'partial');assert.equal(partial.usage.inputTokens,null);assert.equal(partial.usage.totalTokens,null);
+  assert.equal(partial.known.inputTokens,4);assert.equal(partial.fieldCoverage.inputTokens,'known_subtotal');
+  const missing=foldTurnUsage(turnEvents([attempt(null,null)]));
   assert.equal(missing.coverage,'missing');assert.equal(missing.usage.inputTokens,null);
   assert.equal(foldTurnUsage([]).coverage,'missing');
 });
 
 test('retry events alone do not create usage attempts',()=>{
-  const fold=foldTurnUsage([retry(),retry()]);
-  assert.equal(fold.attempts,0);assert.equal(fold.retries,2);assert.equal(fold.coverage,'missing');
+  const fold=foldTurnUsage([retry(),retryStarted()]);
+  assert.equal(fold.sampled,0);assert.equal(fold.attempts,1);assert.equal(fold.coverage,'missing');
 });
 
 test('unsafe aggregated counts become unknown, not overflowed numbers',()=>{
-  const large=usageEvent(Number.MAX_SAFE_INTEGER,0,0,0,0);
-  const fold=foldTurnUsage([large,large]);
-  assert.equal(fold.coverage,'complete');assert.equal(fold.usage.inputTokens,null);
-  assert.equal(fold.usage.totalTokens,null);
+  const second={...message(Number.MAX_SAFE_INTEGER,0),data:{...message(Number.MAX_SAFE_INTEGER,0).data,step:2}};
+  const fold=foldTurnUsage([
+    {type:'turn/start',data:{turn:1}},{type:'step/start',data:{turn:1,step:1}},message(Number.MAX_SAFE_INTEGER,0),
+    {type:'step/end',data:{turn:1,step:1}},{type:'step/start',data:{turn:1,step:2}},second,
+    {type:'step/end',data:{turn:1,step:2}},{type:'turn/end',data:{turn:1,reason:{kind:'completed'}}},
+  ]);
+  assert.equal(fold.coverage,'complete');assert.equal(fold.usage.inputTokens,null);assert.equal(fold.usage.totalTokens,null);
 });
 
 test('attempt usage can be read from a stream when the message carries no direct usage',()=>{
-  const event={type:'assistant/attempt',data:{stream:[{type:'text-delta'},{type:'usage',usage:{
-    inputTokens:3,outputTokens:1,cacheReadTokens:0,cacheWriteTokens:0,reasoningTokens:0}}]}};
+  const event={type:'assistant/attempt',data:{turn:1,step:1,stream:[{type:'text-chunks'},{type:'chunk',chunk:{type:'usage',usage:{
+    inputTokens:3,outputTokens:1,cacheReadTokens:0,cacheWriteTokens:0,reasoningTokens:0}}}]}};
   assert.deepEqual(usageOfEvent(event),{inputTokens:3,outputTokens:1,cacheReadTokens:0,cacheWriteTokens:0,
     reasoningTokens:0,totalTokens:null});
+});
+
+test('duplicate or replayed settlements never become a complete exact total',()=>{
+  const duplicate=foldTurnUsage([
+    {type:'turn/start',data:{turn:1}},{type:'step/start',data:{turn:1,step:1}},message(4,2),
+    {type:'assistant/message',data:{turn:1,step:1,message:{source:{provider:'deepseek-account',model:'deepseek-flash'}},usage:usage(4,2)}},
+    {type:'step/end',data:{turn:1,step:1}},{type:'turn/end',data:{turn:1,reason:{kind:'completed'}}},
+  ]);
+  assert.equal(duplicate.coverage,'partial');assert.equal(duplicate.usage.totalTokens,null);
+});
+
+test('multiple provider/model routes are retained as mixed attribution',()=>{
+  const second={...message(10,5),data:{...message(10,5).data,step:2,message:{source:{provider:'deepseek-account',model:'other-model'}}}};
+  const fold=foldTurnUsage([
+    {type:'turn/start',data:{turn:1}},{type:'step/start',data:{turn:1,step:1}},message(4,2),
+    {type:'step/end',data:{turn:1,step:1}},{type:'step/start',data:{turn:1,step:2}},second,
+    {type:'step/end',data:{turn:1,step:2}},{type:'turn/end',data:{turn:1,reason:{kind:'completed'}}},
+  ]);
+  assert.equal(fold.coverage,'complete');assert.equal(fold.attribution,'mixed');
+  assert.deepEqual(fold.routes.map(route=>route.model).sort(),['deepseek-flash','other-model']);
 });

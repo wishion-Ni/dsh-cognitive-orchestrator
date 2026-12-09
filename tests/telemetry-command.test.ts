@@ -4,8 +4,9 @@ import {mkdtempSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {TelemetryStore} from '../src/telemetry/store.ts';
-import {observeConsultation,setTelemetryStore} from '../src/telemetry/current.ts';
+import {getTelemetryStore,observeConsultation,setTelemetryStore} from '../src/telemetry/current.ts';
 import {apply as dailyPlugin} from '../src/dsh/daily-plugin.ts';
+import {apply as telemetryPlugin} from '../src/dsh/telemetry-plugin.ts';
 
 function workspace(){
   const root=mkdtempSync(join(tmpdir(),'dco-telemetry-command-'));
@@ -25,18 +26,32 @@ test('stats and feedback are human commands available without Daily policy state
       coverage:'complete',attempts:1,sampled:1,invalidSamples:0,retries:0,outcome:'completed'});
     ws.store.recordConsultation({mode:'cooperative',sessionId:'session-a',proposalId:'proposal-command',status:'completed',
       dispatchStarted:true,proposedAt:now-100,decisionAt:now-50,completedAt:now,proposalToDecisionMs:50,
-      postDecisionMs:50,totalMs:100,attemptId:'a',receiptSha256:'b'.repeat(64),code:'completed',taskBytes:12});
+      decisionToResultMs:50,totalMs:100,attemptId:'a',receiptSha256:'b'.repeat(64),code:'completed',taskBytes:12});
     const stats=await ws.command.handler({rawInput:'stats',agent:{session:{id:'session-a'}},signal:new AbortController().signal});
     assert.equal(stats.kind,'success',stats.text);
     assert.match(stats.text,/observed turns: 1/);
     assert.match(stats.text,/observed consultation proposals: 1/);
-    const feedback=await ws.command.handler({rawInput:'feedback proposal-command 4',agent:{session:{id:'session-a'}},signal:new AbortController().signal});
+    assert.match(stats.text,/latest consultation: proposal=proposal-command/);
+    assert.match(stats.text,/dispatchStarted=true/);
+    const feedback=await ws.command.handler({rawInput:'feedback proposal-command 1',agent:{session:{id:'session-a'}},signal:new AbortController().signal});
     assert.equal(feedback.kind,'success',feedback.text);
-    assert.match((await ws.command.handler({rawInput:'stats',agent:{session:{id:'session-a'}},signal:new AbortController().signal})).text,/n=1 mean=4.00/);
+    const revision=await ws.command.handler({rawInput:'feedback proposal-command 4',agent:{session:{id:'session-a'}},signal:new AbortController().signal});
+    assert.equal(revision.kind,'success',revision.text);
+    const revised=await ws.command.handler({rawInput:'stats',agent:{session:{id:'session-a'}},signal:new AbortController().signal});
+    assert.match(revised.text,/n=1 mean=4.00/);assert.match(revised.text,/revisions=2, unrated=0/);
     const clear=await ws.command.handler({rawInput:'stats clear',agent:{session:{id:'session-a'}},signal:new AbortController().signal});
     assert.equal(clear.kind,'success',clear.text);
     assert.match((await ws.command.handler({rawInput:'stats',agent:{session:{id:'session-a'}},signal:new AbortController().signal})).text,/observed turns: 0/);
   }finally{ws.cleanup();}
+});
+
+test('telemetry plugin refuses an untrusted root instead of falling back to cwd',()=>{
+  try{
+    const ctx={on:()=>()=>{},effect:(fn:any)=>fn()};
+    telemetryPlugin(ctx,{root:process.cwd()});
+    const store=getTelemetryStore();
+    assert.equal(store.available,false);
+  }finally{setTelemetryStore(undefined);}
 });
 
 test('consultation observations preserve status and possible-dispatch semantics without candidate data',()=>{
@@ -45,7 +60,7 @@ test('consultation observations preserve status and possible-dispatch semantics 
     for(const [index,status] of ['completed','unknown','declined','expired','cancelled','unavailable'].entries()){
       observeConsultation({mode:'cooperative',sessionId:'session-a',proposalId:'proposal-'+status,status:status as any,
         dispatchStarted:status==='completed'||status==='unknown',proposedAt:now-10,decisionAt:status==='declined'?null:now-5,
-        completedAt:now,proposalToDecisionMs:status==='declined'?null:5,postDecisionMs:5,totalMs:10,
+        completedAt:now,proposalToDecisionMs:status==='declined'?null:5,decisionToResultMs:5,totalMs:10,
         attemptId:status==='completed'?'attempt':null,receiptSha256:null,code:status,taskBytes:20});
     }
     const text=ws.store.stats('last','session-a').text;

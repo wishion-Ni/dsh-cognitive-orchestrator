@@ -1,5 +1,5 @@
 'use strict';
-const assert=require('node:assert/strict');
+const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
 assert.ok(globalThis.__DCO_OFFLINE_GUARD__);
 const base=process.env.DCO_ASAR_ROOT+'/node_modules/@deepseek-ai/';
 const mod=name=>require(base+name+'/lib/index.js');
@@ -20,10 +20,20 @@ class Scripted extends LlmAdapter{
       yield {type:'finish',reason:{kind:'error',failure:{message:'synthetic failure',code:'TRANSPORT'}}};
       return;
     }
+    if(this.mode==='retry-missing'&&this.calls===1){
+      yield {type:'finish',reason:{kind:'error',failure:{message:'synthetic failure',code:'TRANSPORT'}}};
+      return;
+    }
+    if(this.mode==='invalid'){
+      yield {type:'usage',usage:{inputTokens:4,outputTokens:2,totalTokens:1,cacheReadTokens:0,cacheWriteTokens:0,reasoningTokens:0}};
+      yield {type:'finish',reason:{kind:'stop'}};
+      return;
+    }
     yield {type:'block-start',index:0,blockType:'text'};
     yield {type:'text-delta',index:0,text:'synthetic'};
     yield {type:'block-end',index:0,block:{type:'text',text:'synthetic'}};
-    if(this.mode!=='missing')yield* usage(this.mode==='retry'?10:4,this.mode==='retry'?5:2);
+    if(this.mode!=='missing')yield* usage(this.mode==='retry'||this.mode==='retry-missing'?10:4,
+      this.mode==='retry'||this.mode==='retry-missing'?5:2);
     yield {type:'finish',reason:{kind:'stop'}};
   }
 }
@@ -46,10 +56,14 @@ async function run(mode){
       sessions.push({sessionId,stats:getTelemetryStore().stats('session',sessionId).text});
       await handle.dispose();
     }
-    console.log(JSON.stringify({mode,calls:llm.calls,sessions,telemetry:getTelemetryStore()?.stats('last').text}));
+    const turnPath=path.join(process.env.DCO_TELEMETRY_ROOT,'events.jsonl');
+    let context=null;
+    try{const records=fs.readFileSync(turnPath,'utf8').trim().split(/\r?\n/).map(line=>JSON.parse(line));
+      context=records.filter(record=>record.kind==='turn').at(-1)?.context??null;}catch{}
+    console.log(JSON.stringify({mode,calls:llm.calls,context,sessions,telemetry:getTelemetryStore()?.stats('last').text}));
   }finally{await root.fiber.dispose();}
 }
 
-(async()=>{for(const mode of ['normal','missing','retry','multiple'])await run(mode);})().catch(error=>{
+(async()=>{for(const mode of ['normal','missing','retry','retry-missing','invalid','multiple'])await run(mode);})().catch(error=>{
   console.error(error.stack);process.exitCode=1;
 });
