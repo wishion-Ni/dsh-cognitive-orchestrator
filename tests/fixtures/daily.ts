@@ -65,7 +65,7 @@ function validConfiguration(folders:any,now:number,resourceDigest:string,executa
     recipientContextDigest:dshConfigDigest,implementationDigest:implementation,argvDigest:sha(JSON.stringify(manualArgv(model)))};
   server.observationDigest=officialClientObservationDigest(server);
   return {version:1,entries:[{ctimeMs:st.ctimeMs,exists:true,mtimeMs:st.mtimeMs,path:settingsPath,size:st.size}],
-    externalSources:[{kind:'windows-registry',assertion:'operator-attested',evidenceDigest:coverageDigest,observedAt},server]};
+    externalSources:[{kind:'windows-registry',assertion:'operator-attested',evidenceDigest:coverageDigest,observedAt,applicableAt:now-1000},server]};
 }
 export function dailyPolicy(folders:any,now=Date.now(),overrides:any={}){
   const executable=process.execPath,resourceDigest=sha('daily-test-resource');

@@ -47,6 +47,7 @@ operator-attested Claude registry evidence remain distinct checks.
 ## Commands
 
 ```text
+/dco ready
 /dco status
 /dco policy template
 /dco policy validate <private-policy.json>
@@ -59,6 +60,13 @@ operator-attested Claude registry evidence remain distinct checks.
 /dco policy renew
 ```
 
+`/dco ready` is the unified human entry. It checks deployment, policy,
+implementation identity, configuration evidence and the canonical ledger; it
+enables a current policy, renews an expired policy only when the retained
+evidence is still valid, and refuses with a diagnosis otherwise. It performs no
+renewal or write when Daily is already validly enabled. It never dispatches a
+consultation and never replaces per-call human approval.
+
 `--dry-run` builds and validates the exact request but performs no persistence
 or process creation. File inputs and `--read` are not accepted in this first
 release.
@@ -70,16 +78,19 @@ release.
 2. Confirm a new session lists `/dco` and `/dco status` reports `off`.
 3. Create a private policy draft from `/dco policy template`; fill it only from
    current evidence; run `/dco policy validate`; then `/dco policy install`.
-4. Run `/dco enable`; this reuses the stable policy and creates a bounded
-   current enablement (at most one hour).
+4. Run `/dco ready`; it enables the current policy and creates a bounded
+   current enablement (at most one hour) without rewriting the policy.
 5. Run `/dco consult --dry-run ...`; inspect the task, mode, model, deadline
    and request identity. Then run the same command without `--dry-run`.
-6. To renew after expiry, run `/dco policy renew`; the host retains the prior
-   policy archive, response observation, provenance, observationDigest,
-   economic evidence and attestations, updates only current applicability, and
-   removes `daily.enabled`. For a reviewed implementation/configuration change
-   use `/dco policy update <new-policy.json>`; a changed implementation needs a
-   new implementation-review binding.
+6. For a simple expiry, run `/dco ready` or `/dco policy renew`; the host
+   retains the prior policy archive, response observation, provenance,
+   observationDigest, economic evidence, attestations and original
+   `observedAt` values, refreshes only current applicability, and removes
+   `daily.enabled`. Re-observation is a separate owner action, required only
+   when the retained doctor/configuration evidence is outside its bound. For a
+   reviewed implementation/configuration change use
+   `/dco policy update <new-policy.json>`; a changed implementation needs a new
+   implementation-review binding.
 7. On completion, failure, cancellation or any ambiguity, run `/dco disable`.
    Do not retry an unknown result; the retained canonical record fences the
    same task and cross-mode conflicts.
@@ -107,8 +118,10 @@ coordinator continuation, and it does not grant a second expert dispatch.
 - The Daily root provisioning/ACL setup is deliberately not automated.
 - The Daily policy is a one-hour bounded bundle for current
   economic/configuration applicability; retained response compatibility is not
-  re-observed merely because time elapsed. `/dco policy update` retains the
-  prior policy and observations while renewing current facts.
+  re-observed merely because time elapsed. `/dco ready` and `/dco policy renew`
+  retain the original doctor and registry `observedAt` values and refresh only
+  `applicableAt`; a legacy registry source with one timestamp still expires
+  after one hour.
 - This branch's shared launch/backend seam changes `implementationDigest()`.
   The frozen `e4bf60f` Manual worktree remains the Manual reference; do not
   reuse a Manual approval bundle prepared against the old digest on this

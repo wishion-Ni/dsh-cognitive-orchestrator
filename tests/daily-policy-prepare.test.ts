@@ -33,6 +33,10 @@ test('policy preparation reuses trusted Manual facts and only refreshes applicab
     assert.equal(preparedOfficial.observedAt,manualOfficial.observedAt);
     assert.equal(preparedOfficial.inputDigest,prepared.policy.inputDigest);
     assert.equal(preparedOfficial.implementationDigest,prepared.policy.implementationDigest);
+    const manualWindows=manualConfiguration.externalSources.find((s:any)=>s.kind==='windows-registry');
+    const preparedWindows=prepared.policy.configuration.externalSources.find((s:any)=>s.kind==='windows-registry');
+    assert.equal(preparedWindows.observedAt,manualWindows.observedAt,'preparation must retain the original registry observation');
+    assert.equal(preparedWindows.applicableAt,now);
     assert.notEqual(preparedOfficial.implementationDigest,'0'.repeat(64));
     assert.notEqual(prepared.policy.implementationReviewDigest,source.implementationReviewDigest);
     assert.equal(prepared.policy.cooperativeAuthorized,true);

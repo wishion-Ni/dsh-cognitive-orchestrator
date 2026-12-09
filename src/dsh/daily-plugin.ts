@@ -18,7 +18,7 @@ export function apply(ctx:any,testOptions?:{root?:string;deps?:any}){
   const dispose=ctx.commands.register({
     name:'dco',
     description:'DCO bounded Claude consultation (human-initiated; Daily is default-off).',
-    input:{hint:'consult [--dry-run] [--mode review] <task> | status | enable | disable | policy template|validate|install|update|renew'},
+    input:{hint:'ready | consult [--dry-run] [--mode review] <task> | status | enable | disable | policy template|validate|install|update|renew'},
     async handler(invocation:any){
       const root=configuredRoot??dailyRoot();
       const result=await handleDailyCommand({ctx,agent:invocation.agent,line:invocation.rawInput,signal:invocation.signal,root,deps});

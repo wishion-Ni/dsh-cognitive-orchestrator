@@ -102,7 +102,7 @@ export function dailyPolicyTemplate(now=Date.now()){
     model:'claude-sonnet-4-6',coordinatorProvider:'deepseek-account',coordinatorModel:'deepseek-flash',classification:'public-safe',
     argvDigest:'',environmentDigest:'',
     configuration:{version:1,entries:[],externalSources:[
-      {kind:'windows-registry',assertion:'operator-attested',evidenceDigest:'',observedAt:null},
+      {kind:'windows-registry',assertion:'operator-attested',evidenceDigest:'',observedAt:null,applicableAt:null},
       {kind:'server-managed',assertion:'official_client_observed',evidenceDigest:'',observedAt:null,applicableAt:null,
         resourceDigest:'',route:'native_team_subscription',executableDigest:'',executableVersion:'2.1.334',environmentDigest:'',
         diagnostic:'claude_doctor',remoteStatus:'unknown',organizationPolicy:'not_reported',reportDigest:'',provenanceDigest:'',observationDigest:'',limitations:'',

@@ -62,7 +62,11 @@ export function prepareDailyPolicy(evidence:any,options:PrepareOptions){
   if(official.evidenceDigest!==coverageDigest||windows.evidenceDigest!==coverageDigest)throw Error('configuration coverage mismatch');
   official.inputDigest=inputDigest;official.recipientSessionDigest=sessionDigest;official.recipientContextDigest=dshConfigDigest;
   official.implementationDigest=impl;official.argvDigest=sha(JSON.stringify(manualArgv(model)));
-  official.environmentDigest=manualEnvironmentDigest(cwd,env);official.applicableAt=now;windows.observedAt=now;
+  official.environmentDigest=manualEnvironmentDigest(cwd,env);official.applicableAt=now;
+  // Retain the operator's original registry observation. Preparation refreshes
+  // only current applicability; it is not a new observation.
+  windows.applicableAt=now;
+  if(windows.applicableAt<windows.observedAt)throw Error('windows applicability precedes observation');
   const configurationDigest=sha(JSON.stringify(configuration));
   const reviewDigest=sha(canonical({implementationDigest:impl,referenceDigest:reviewReference,observedAt:reviewObservedAt}));
   const oldAttestations=Array.isArray(evidence.attestations)?evidence.attestations:[];
@@ -76,7 +80,7 @@ export function prepareDailyPolicy(evidence:any,options:PrepareOptions){
   });
   const economic=a.economicEvidence;
   if(!economic||economic.state!=='current'||economic.resourceDigest!==resourceDigest)throw Error('economic evidence missing');
-  const validity=[now+3600000,official.observedAt+86400000,official.applicableAt+3600000,windows.observedAt+3600000];
+  const validity=[now+3600000,official.observedAt+86400000,official.applicableAt+3600000,windows.applicableAt+3600000];
   if(economic.kind==='official_control_verified')validity.push(economic.observedAt+3600000);
   const expiresAt=Math.min(...validity);
   if(expiresAt<=now)throw Error('doctor/configuration evidence expired; refresh current observation');

@@ -213,6 +213,9 @@ test('expired policy can be renewed without re-observing response compatibility'
     assert.equal(renewed.configuration.externalSources[1].observedAt,old.configuration.externalSources[1].observedAt);
     assert.equal(renewed.configuration.externalSources[1].observationDigest,old.configuration.externalSources[1].observationDigest);
     assert.equal(renewed.configuration.externalSources[1].provenanceDigest,old.configuration.externalSources[1].provenanceDigest);
+    const oldWindows=old.configuration.externalSources[0],newWindows=renewed.configuration.externalSources[0];
+    assert.equal(newWindows.observedAt,oldWindows.observedAt,'renewal must not invent a new registry observation');
+    assert.equal(newWindows.applicableAt,renewed.issuedAt,'renewal may refresh current applicability');
     assert.ok(renewed.expiresAt>now);assert.ok(renewed.expiresAt<=renewed.issuedAt+3600000);
     assert.ok(renewed.expiresAt<=renewed.configuration.externalSources[1].observedAt+86400000);
     assert.ok(readFileSync(join(ws.daily,'policies',validateDailyPolicy(old,oldNow).policyDigest+'.json'),'utf8').length>0);
@@ -261,6 +264,36 @@ test('timeout and cancellation retain one canonical unknown attempt and do not r
         deps:{...depsFor(ws2,canonicalLedger(ws2.folders)),argv:[fixturePath,'hang']}});
       assert.equal(r2.kind,'error');assert.match(r2.text,/CANCELLED/);
     }finally{ws2.cleanup();}
+  }finally{ws.cleanup();}
+});
+
+test('explicit enable still clears a disabled marker under a current policy',async()=>{
+  const ws=workspace();try{
+    const now=Date.now(),policy=dailyPolicy(ws.folders,now);installPolicy(ws.daily,policy,now,true);observeResponse(ws.folders,policy);
+    writeFileSync(join(ws.daily,'daily.disabled'),'disabled','utf8');
+    const h=harness(process.cwd());
+    const r=await handleDailyCommand({ctx:h.ctx,agent:h.agent,line:'enable',signal:new AbortController().signal,root:ws.daily,
+      deps:{...depsFor(ws,canonicalLedger(ws.folders)),now}});
+    assert.equal(r.kind,'success',r.text);assert.match(r.text,/enabled until/);
+    assert.equal(readdirSync(ws.daily).includes('daily.disabled'),false);
+  }finally{ws.cleanup();}
+});
+
+test('legacy one-timestamp registry evidence renews into explicit applicability',async()=>{
+  const ws=workspace();try{
+    const now=Date.now(),oldNow=now-7200000,old=dailyPolicy(ws.folders,oldNow);
+    const windows=old.configuration.externalSources.find((s:any)=>s.kind==='windows-registry');
+    delete windows.applicableAt;
+    old.configurationDigest=sha(JSON.stringify(old.configuration));
+    writeFileSync(join(ws.daily,'policy.json'),JSON.stringify(old),'utf8');observeResponse(ws.folders,old);
+    const h=harness(process.cwd());
+    const r=await handleDailyCommand({ctx:h.ctx,agent:h.agent,line:'policy renew',signal:new AbortController().signal,root:ws.daily,
+      deps:{...depsFor(ws,canonicalLedger(ws.folders)),now}});
+    assert.equal(r.kind,'success',r.text);
+    const renewed=JSON.parse(readFileSync(join(ws.daily,'policy.json'),'utf8'));
+    const converted=renewed.configuration.externalSources.find((s:any)=>s.kind==='windows-registry');
+    assert.equal(converted.observedAt,oldNow-2000);
+    assert.equal(converted.applicableAt,now);
   }finally{ws.cleanup();}
 });
 

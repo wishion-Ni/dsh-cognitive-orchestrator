@@ -62,7 +62,20 @@ export function validateConfigurationSources(sources:any,a:any,now:number){
   if(!source||!['windows-registry','server-managed'].includes(source.kind)||seen.has(source.kind)||source.evidenceDigest!==a.coverageDigest)throw Error('configuration denied');
   seen.add(source.kind);
   if(source.assertion==='operator-attested'){
-   if(!exact(source,['kind','assertion','evidenceDigest','observedAt'])||!freshUntil(source.observedAt,hour,a.issuedAt,a.expiresAt,now))throw Error('configuration denied');
+   const legacy=exact(source,['kind','assertion','evidenceDigest','observedAt']);
+   const applicable=exact(source,['kind','assertion','evidenceDigest','observedAt','applicableAt']);
+   if((!legacy&&!applicable)||!Number.isSafeInteger(source.observedAt)||source.observedAt<1||
+     source.observedAt>a.issuedAt||source.observedAt>now)throw Error('configuration denied');
+   if(legacy){
+    // Historical evidence carried one timestamp that meant both the original
+    // observation and its bounded applicability. Keep accepting it.
+    if(!freshUntil(source.observedAt,hour,a.issuedAt,a.expiresAt,now))throw Error('configuration denied');
+   }else{
+    // The original observation is retained; a renewal may refresh only the
+    // operator's current applicability. It must not fabricate a new observation.
+    if(!Number.isSafeInteger(source.applicableAt)||source.applicableAt<source.observedAt||
+      !freshUntil(source.applicableAt,hour,a.issuedAt,a.expiresAt,now))throw Error('configuration denied');
+   }
    continue;
   }
   if(source.kind!=='server-managed'||source.assertion!=='official_client_observed'||
