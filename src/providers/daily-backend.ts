@@ -4,7 +4,7 @@ import {runDailyProcess} from '../consult/daily-process.ts';
 export type DailyBackendPlan={
   root:string;ledgerRoot:string;approval:any;approvalJson:string;executable:string;argv:readonly string[];cwd:string;env:NodeJS.ProcessEnv;
   stdoutLimit:number;stderrLimit:number;deadlineMs:number;cleanupMs:number;lastFailure:string|null;
-  revalidateHost?:(attemptId?:string)=>void;currentAttemptId?:string;verifyLedger?:()=>void;
+  revalidateHost?:(attemptId?:string)=>void;currentAttemptId?:string;verifyLedger?:()=>void;dispatchStarted?:boolean;
 };
 
 // The Daily command path uses the same branded official-backend seam as Manual,

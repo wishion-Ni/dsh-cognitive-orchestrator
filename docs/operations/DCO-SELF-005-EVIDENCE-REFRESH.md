@@ -35,7 +35,28 @@ it expires after one hour. New preparation and renewal write the explicit
    revalidation fails.
 
 Renewal is applicability revalidation, not a new observation. The success text
-says so explicitly.
+says so explicitly, and the retained diagnostic prints the original
+`observedAt` rather than a refreshed one.
+
+## A/B/C distinction
+
+| Class | Entry | What may change | What is retained / refused |
+|---|---|---|---|
+| A. Applicability renewal | `/dco ready` or `/dco policy renew` | `applicableAt`, `issuedAt`, `expiresAt`, configuration digest | Retains doctor/registry `observedAt`, provenance, response compatibility, economic evidence and attestations. Refuses when the 24h doctor bound or the economic bound has elapsed. |
+| B. Owner-authorized fresh observation / evidence refresh | Owner-run official diagnostic + trusted Manual evidence + `prepare-daily-policy.ts` + `/dco policy update` | New doctor and registry `observedAt`, new economic evidence of the same kind/source/route/assertion, re-attested attestations, and a newer implementation review when the implementation changed | Still requires the same resource, executable, model, environment, coverage, configuration inventory, recipient scope, authority flags and retained response compatibility. Never performed automatically. |
+| C. Material change | New explicit review and policy binding | Resource identity, executable, model/environment, configuration inventory or coverage, authority, recipient scope | `/dco policy update` refuses; do not bypass by editing an old policy. |
+
+Calling `/dco ready` is the owner's confirmation of current applicability and
+“no known change” for the retained evidence. It does not read the Windows
+registry, re-run `claude doctor`, or contact a remote configuration source. The
+diagnostic text says `not re-observed` for response compatibility and shows the
+original registry/doctor observation times.
+
+`validatePolicyRenewal` enforces the distinction: with `refresh: false` (renewal)
+response, economic and attestation bytes must be unchanged; with `refresh: true`
+(owner update) only the listed fresh evidence may move. A changed configuration
+inventory/coverage, resource, executable, model, environment, response
+compatibility, or authority flag remains a material change.
 
 ## Diagnose before refreshing
 
@@ -81,6 +102,11 @@ implementation review. Typical outcomes:
 5. If only applicability elapsed and the retained observations are still
    inside their bounds, `/dco ready` performs the renewal itself. Do not
    re-observe merely to refresh applicability.
+6. `tests/daily-refresh.test.ts` exercises the complete synthetic path
+   `expired observation -> synthetic fresh owner evidence -> preparePolicy ->
+   /dco policy update -> /dco ready`. It does not perform a real observation.
+   The same fixture rejects changed configuration inventory, older doctor
+   observation, and changed economic kind without review.
 
 ## Hard boundaries
 

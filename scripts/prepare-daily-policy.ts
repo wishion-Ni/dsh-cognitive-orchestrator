@@ -25,6 +25,8 @@ export type PrepareOptions={
   baseline?:string;
   ownerDomain?:'personal'|'organization';
   cooperativeAuthorized?:boolean;
+  // Synthetic-fixture only; production callers use the Windows known folders.
+  folders?:any;
 };
 
 export function prepareDailyPolicy(evidence:any,options:PrepareOptions){
@@ -48,7 +50,9 @@ export function prepareDailyPolicy(evidence:any,options:PrepareOptions){
   if(!Number.isSafeInteger(reviewObservedAt)||reviewObservedAt<1||reviewObservedAt>now)throw Error('reviewObservedAt invalid');
   const reviewReference=requireHex(options.implementationReview,'implementationReview');
   const impl=implementationDigest();
-  const folders=resolveWindowsHostFolders(),{cwd,env}=manualExecutionEnvironment(folders);
+  if(options.folders&&!((globalThis as any).__DCO_OFFLINE_GUARD__?.r7SyntheticChild))
+    throw Error('prepare folders denied');
+  const folders=options.folders??resolveWindowsHostFolders(),{cwd,env}=manualExecutionEnvironment(folders);
   const inputDigest=sha(canonical({scope:'daily-public-safe-text'}));
   const sessionDigest=sha(canonical({scope:'daily-caller-session'}));
   const dshConfigDigest=sha(canonical({scope:'daily-caller-context'}));

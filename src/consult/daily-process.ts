@@ -12,6 +12,7 @@ export type DailyProcessPlan={
   executable:string;argv:readonly string[];cwd:string;env:NodeJS.ProcessEnv;
   stdoutLimit:number;stderrLimit:number;deadlineMs:number;cleanupMs:number;
   lastFailure:string|null;revalidateHost?:(attemptId?:string)=>void;currentAttemptId?:string;verifyLedger?:()=>void;
+  dispatchStarted?:boolean;
 };
 
 // A Daily attempt uses the ONE canonical ManualAttemptRecord in consult-private,
@@ -26,6 +27,7 @@ export async function runDailyProcess(plan:DailyProcessPlan,input:string,signal:
   const file=join(plan.ledgerRoot,'manual-execution.sqlite');
   if(!existsSync(file)){plan.lastFailure='ledger_unavailable';throw Error('daily ledger unavailable');}
   let record:ManualAttemptRecord|undefined,captured:any,intentWritten=false,spawnAttempted=false;
+  plan.dispatchStarted=false;
   const binding={taskDigest:plan.approval.inputDigest,resourceDigest:plan.approval.resourceDigest,
     grantDigest:plan.approval.grantDigest,authorizationDigest:sha(plan.approvalJson),
     allocationDigest:plan.approval.allocationDigest,purpose:'manual' as const,
@@ -39,7 +41,7 @@ export async function runDailyProcess(plan:DailyProcessPlan,input:string,signal:
       plan.lastFailure=signal?.aborted?'cancelled':'timeout';
       return null;
     }
-    spawnAttempted=true;
+    spawnAttempted=true;plan.dispatchStarted=true;
     captured=await launchClaude({executable:plan.executable,argv:plan.argv,cwd:plan.cwd,env:plan.env,
       input:Buffer.from(input,'utf8'),stdoutLimit:plan.stdoutLimit,stderrLimit:plan.stderrLimit,
       deadlineMs:plan.deadlineMs,cleanupMs:plan.cleanupMs,signal});

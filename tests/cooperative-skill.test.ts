@@ -46,6 +46,7 @@ test('skill requires one proposal, human approval, and no automatic retry',()=>{
   }
   assert.match(text,/Never retry an unknown outcome/);
   assert.match(text,/Do not automatically retry/);
+  assert.match(text,/dispatch may already have occurred/i);
 });
 
 test('skill treats the candidate as a claim and continues the original task',()=>{
@@ -73,4 +74,6 @@ test('owner install helper targets the native user skill root without profile ch
   assert.match(script,/New-Item -ItemType Junction/);
   assert.match(script,/does not modify|does not install a bundle/i);
   assert.match(script,/dco-cooperative/);
+  assert.match(script,/Target already exists/);
+  assert.match(script,/if \(-not \$Force\)/);
 });

@@ -1,6 +1,7 @@
 'use strict';
 const assert=require('node:assert/strict');
 assert.ok(globalThis.__DCO_OFFLINE_GUARD__);
+const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
 const base=process.env.DCO_ASAR_ROOT+'/node_modules/@deepseek-ai/';
 const mod=name=>require(base+name+'/lib/index.js');
 const {Context}=mod('cordis');
@@ -59,10 +60,11 @@ class Scripted extends LlmAdapter {
       'dsh-user-questions','dsh-skill']){
       const plugin=mod(name);await root.plugin(plugin.default??plugin,{});
     }
-    const sourceSkill=require('node:path').join(process.cwd(),'skills','dco-cooperative');
-    const userSkill=require('node:path').join(process.env.DSH_HOME,'skills','dco-cooperative');
-    require('node:fs').mkdirSync(require('node:path').dirname(userSkill),{recursive:true});
-    require('node:fs').cpSync(sourceSkill,userSkill,{recursive:true});
+    const sourceSkill=path.join(process.cwd(),'skills','dco-cooperative');
+    const userSkill=path.join(process.env.DSH_HOME,'skills','dco-cooperative');
+    fs.mkdirSync(path.dirname(userSkill),{recursive:true});
+    fs.cpSync(sourceSkill,userSkill,{recursive:true});
+    const skillDigest=crypto.createHash('sha256').update(fs.readFileSync(path.join(userSkill,'SKILL.md'))).digest('hex');
     await root.plugin(mod('dsh-skill-filesystem').default??mod('dsh-skill-filesystem'),
       {watch:false});
     await root.plugin(mod('dsh-tool-skill').default??mod('dsh-tool-skill'),{});
@@ -108,23 +110,25 @@ class Scripted extends LlmAdapter {
     }else{
       assert.equal(llm.calls.length,3,'skill load, proposal, and continuation are three model turns');
       assert.equal(asked,mode==='unavailable'?0:1);
-      assert.ok(JSON.stringify(llm.calls[1].messages).includes('Default: Fast Path'),'skill body was not loaded into the next turn');
+      const loaded=JSON.stringify(llm.calls[1].messages);
+      assert.ok(loaded.includes('Default: Fast Path'),'skill body was not loaded into the next turn');
+      assert.ok(loaded.includes(JSON.stringify(userSkill).slice(1,-1)),'loaded skill path must be the reviewed user-root copy');
       if(mode==='reject'){
         assert.equal(backendCalls,0);
         assert.ok(JSON.stringify(llm.calls[2].messages).includes('did not approve'));
         assert.ok(!JSON.stringify(llm.calls[2].messages).includes('inert cooperative candidate'));
-        console.log(JSON.stringify({nativeSkill:true,loaded:true,proposal:true,rejected:true,calls:3,asked:1,backendCalls:0}));
+        console.log(JSON.stringify({nativeSkill:true,loaded:true,proposal:true,rejected:true,calls:3,asked:1,backendCalls:0,skillDigest}));
       }else if(mode==='unavailable'){
         assert.equal(asked,0);
         assert.equal(backendCalls,0);
         assert.match(JSON.stringify(llm.calls[2].messages),/not authorized or is disabled/);
-        console.log(JSON.stringify({nativeSkill:true,loaded:true,proposal:true,unavailable:true,calls:3,asked:0,backendCalls:0}));
+        console.log(JSON.stringify({nativeSkill:true,loaded:true,proposal:true,unavailable:true,calls:3,asked:0,backendCalls:0,skillDigest}));
       }else{
         assert.equal(backendCalls,1);
         assert.ok(JSON.stringify(llm.calls[2].messages).includes('inert cooperative candidate'));
         assert.ok(agent.session.snapshotEvents().some(event=>event.type==='assistant/message'&&
           JSON.stringify(event.data).includes('continued with the cooperative candidate')));
-        console.log(JSON.stringify({nativeSkill:true,loaded:true,proposal:true,approved:true,candidateInContext:true,calls:3,asked:1,backendCalls:1}));
+        console.log(JSON.stringify({nativeSkill:true,loaded:true,proposal:true,approved:true,candidateInContext:true,calls:3,asked:1,backendCalls:1,skillDigest}));
       }
     }
   }finally{ws.cleanup();await root.fiber.dispose();}

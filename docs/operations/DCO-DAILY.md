@@ -65,7 +65,10 @@ implementation identity, configuration evidence and the canonical ledger; it
 enables a current policy, renews an expired policy only when the retained
 evidence is still valid, and refuses with a diagnosis otherwise. It performs no
 renewal or write when Daily is already validly enabled. It never dispatches a
-consultation and never replaces per-call human approval.
+consultation and never replaces per-call human approval. Any policy/enabled
+transition is written under a temporary `daily.disabled` fence; the fence is
+removed only after both files and the host state are verified, so a failed or
+interrupted write leaves Daily disabled.
 
 `--dry-run` builds and validates the exact request but performs no persistence
 or process creation. File inputs and `--read` are not accepted in this first

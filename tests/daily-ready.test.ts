@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {existsSync,readFileSync,writeFileSync} from 'node:fs';
+import {existsSync,mkdirSync,readFileSync,rmdirSync,rmSync,writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {canonical} from '../src/contracts.ts';
 import {handleDailyCommand} from '../src/consult/daily-host.ts';
@@ -158,5 +158,88 @@ test('ready rolls back a renewed policy when enablement fails',async()=>{
     assert.ok(checks>=2,'pre-check and enable revalidation both ran');
     assert.equal(readFileSync(join(ws.daily,'policy.json'),'utf8'),before,'failed enablement must not leave a renewed policy');
     assert.equal(existsSync(join(ws.daily,'daily.enabled')),false,'failed enablement must not leave enablement');
+    assert.equal(existsSync(join(ws.daily,'daily.disabled')),true,'failed transition must leave the fence');
+  }finally{ws.cleanup();}
+});
+
+test('ready keeps the fence when the enabled-state write hits a real filesystem conflict',async()=>{
+  const ws=workspace();try{
+    const now=Date.now(),policy=dailyPolicy(ws.folders,now),policyPath=join(ws.daily,'policy.json'),enabledPath=join(ws.daily,'daily.enabled');
+    installPolicy(ws.daily,policy,now,false);observeResponse(ws.folders,policy);
+    const before=readFileSync(policyPath,'utf8');
+    const h=harness(),r=await ready(ws,h,now,{transitionFault:(stage:string)=>{if(stage==='after-host-verify')mkdirSync(enabledPath);}});
+    assert.equal(r.kind,'error',r.text);
+    assert.equal(readFileSync(policyPath,'utf8'),before,'policy must be unchanged when enablement write fails');
+    assert.equal(existsSync(join(ws.daily,'daily.disabled')),true,'failed enablement write must leave the fence');
+    assert.equal(existsSync(enabledPath),true);
+    rmdirSync(enabledPath);
+  }finally{ws.cleanup();}
+});
+
+test('ready leaves the fence after an interruption between policy and enable writes',async()=>{
+  const ws=workspace();try{
+    const now=Date.now(),old=dailyPolicy(ws.folders,now-7200000),policyPath=join(ws.daily,'policy.json');
+    writeFileSync(policyPath,JSON.stringify(old),'utf8');observeResponse(ws.folders,old);
+    const before=readFileSync(policyPath,'utf8');
+    const h=harness(),r=await ready(ws,h,now,{transitionFault:(stage:string)=>{if(stage==='after-policy-write')throw Error('interrupted');}});
+    assert.equal(r.kind,'error');
+    assert.equal(readFileSync(policyPath,'utf8'),before,'interrupted transition must restore the prior policy');
+    assert.equal(existsSync(join(ws.daily,'daily.enabled')),false);
+    assert.equal(existsSync(join(ws.daily,'daily.disabled')),true,'interrupted transition must leave the fence');
+  }finally{ws.cleanup();}
+});
+
+test('ready leaves the fence after an interruption between enable and fence removal',async()=>{
+  const ws=workspace();try{
+    const now=Date.now(),old=dailyPolicy(ws.folders,now-7200000),policyPath=join(ws.daily,'policy.json');
+    writeFileSync(policyPath,JSON.stringify(old),'utf8');observeResponse(ws.folders,old);
+    const before=readFileSync(policyPath,'utf8');
+    const h=harness(),r=await ready(ws,h,now,{transitionFault:(stage:string)=>{if(stage==='after-enabled-write')throw Error('interrupted');}});
+    assert.equal(r.kind,'error');
+    assert.equal(readFileSync(policyPath,'utf8'),before);
+    assert.equal(existsSync(join(ws.daily,'daily.enabled')),false,'interrupted enablement must be removed');
+    assert.equal(existsSync(join(ws.daily,'daily.disabled')),true);
+  }finally{ws.cleanup();}
+});
+
+test('ready restores the fence if the process fault happens after fence removal',async()=>{
+  const ws=workspace();try{
+    const now=Date.now(),old=dailyPolicy(ws.folders,now-7200000),policyPath=join(ws.daily,'policy.json');
+    writeFileSync(policyPath,JSON.stringify(old),'utf8');observeResponse(ws.folders,old);
+    const before=readFileSync(policyPath,'utf8');
+    const h=harness(),r=await ready(ws,h,now,{transitionFault:(stage:string)=>{if(stage==='after-fence-removal')throw Error('interrupted');}});
+    assert.equal(r.kind,'error');
+    assert.equal(readFileSync(policyPath,'utf8'),before);
+    assert.equal(existsSync(join(ws.daily,'daily.enabled')),false);
+    assert.equal(existsSync(join(ws.daily,'daily.disabled')),true,'fence must be restored after a late fault');
+  }finally{ws.cleanup();}
+});
+
+test('ready checks state-file identity before renewing',async()=>{
+  const ws=workspace();try{
+    const now=Date.now(),old=dailyPolicy(ws.folders,now-7200000),policyPath=join(ws.daily,'policy.json');
+    writeFileSync(policyPath,JSON.stringify(old),'utf8');observeResponse(ws.folders,old);
+    const before=readFileSync(policyPath,'utf8');
+    mkdirSync(join(ws.daily,'daily.enabled'));
+    try{
+      const h=harness(),r=await ready(ws,h,now);
+      assert.equal(r.kind,'error');assert.match(r.text,/POLICY_STALE|CONFIGURATION_DENIED/);
+      assert.equal(readFileSync(policyPath,'utf8'),before,'state-file rejection must precede renewal');
+      assert.equal(existsSync(join(ws.daily,'daily.disabled')),false);
+    }finally{rmdirSync(join(ws.daily,'daily.enabled'));}
+  }finally{ws.cleanup();}
+});
+
+test('ready stays fail-closed when rollback itself cannot restore the old policy',async()=>{
+  const ws=workspace();try{
+    const now=Date.now(),old=dailyPolicy(ws.folders,now-7200000),policyPath=join(ws.daily,'policy.json');
+    writeFileSync(policyPath,JSON.stringify(old),'utf8');observeResponse(ws.folders,old);
+    const h=harness(),r=await ready(ws,h,now,{transitionFault:(stage:string)=>{
+      if(stage==='after-policy-write'){rmSync(policyPath);mkdirSync(policyPath);throw Error('rollback failure');}
+    }});
+    assert.equal(r.kind,'error');
+    assert.equal(existsSync(join(ws.daily,'daily.enabled')),false,'failed rollback must not enable Daily');
+    assert.equal(existsSync(join(ws.daily,'daily.disabled')),true,'failed rollback must leave the fence');
+    rmdirSync(policyPath);
   }finally{ws.cleanup();}
 });

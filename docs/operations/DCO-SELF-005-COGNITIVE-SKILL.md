@@ -18,7 +18,10 @@ consultation.
 
 The skill grants no execution, disclosure, or configuration authority. Every
 real consultation still requires the native per-call human approval, and the
-skill cannot enable or renew Daily.
+skill cannot enable or renew Daily. The cooperative tool returns a structured
+`dispatchStarted` flag: `unavailable`, `declined`, `expired`, and pre-dispatch
+`cancelled` are non-execution outcomes; `unknown` means a dispatch may have
+occurred and must never be described as “not executed.”
 
 ## Native loading mechanism (DSH 0.2.2-rc.5)
 
@@ -71,6 +74,49 @@ the Web GUI or a new server is required.
 
 To remove it, delete the `dco-cooperative` directory or junction under
 `<dshHome>\skills`; no profile change is needed.
+
+## Same-name shadowing risk
+
+Discovery priority means a project root or custom directory can shadow the user
+root: project `.dsh/skills` (100) and `.agents/skills` (200) win over a
+configured custom root (300), which wins over `<dshHome>/skills` (400). A
+project or custom skill named `dco-cooperative` would therefore be loaded
+instead of the reviewed user-root copy.
+
+Before trusting a session, verify the loaded path and content digest, not only
+the skill name:
+
+```powershell
+Get-FileHash "$env:USERPROFILE\.dsh\skills\dco-cooperative\SKILL.md" -Algorithm SHA256
+Get-FileHash "E:\Development\DCO-SELF-005\skills\dco-cooperative\SKILL.md" -Algorithm SHA256
+```
+
+The two digests must match. Also inspect the session's loaded skill body/path in
+a new session; if a repository `.dsh/skills/dco-cooperative` or a custom root
+exists, remove or rename the shadowing skill explicitly. Do not overwrite a
+user's existing skill silently. The install script refuses an existing target
+unless the owner passes `-Force`.
+
+## Unified deployment and rollback (prepared, not executed)
+
+The SELF-005 deployment unit is:
+
+- linked bundle `@dco/dsh-daily` from `E:\Development\DCO-SELF-005\bundle\dco-daily`;
+- linked bundle `@dco/dsh-coop` from `E:\Development\DCO-SELF-005\bundle\dco-coop`;
+- native user skill `<dshHome>\skills\dco-cooperative` pointing at
+  `E:\Development\DCO-SELF-005\skills\dco-cooperative`.
+
+Deployment sequence after independent review: back up the desktop profile,
+verify no same-name shadowing skill, install/link both SELF-005 bundles, install
+the skill with the owner script, start a new session, verify `/dco status` is
+off, verify the skill catalog/path/digest, prepare and update the policy with
+the newly reviewed implementation digest, then `/dco ready`. It does not
+authorize a real consultation.
+
+Rollback: `/dco disable`; remove or replace the skill target; re-link both
+bundles to SELF-004; restore the profile manifest backup
+(`deployment-backups\20261209-115243-coop`); verify `/dco status` is disabled
+and the old policy is active. Never rewrite or migrate the canonical ledger.
 
 ## Verification boundaries
 

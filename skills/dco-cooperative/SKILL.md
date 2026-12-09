@@ -57,8 +57,8 @@ The returned candidate is an expert claim, not an authority or a verdict. Compar
 - `unavailable`: the consultation cannot run under current policy, evidence, route, or authority. Report the reason; do not retry.
 - `declined`: the human did not approve. Stop this path and continue without the expert; do not retry.
 - `expired`: the proposal or approval window elapsed. Do not retry automatically.
-- `cancelled`: the call or approval was cancelled. Do not retry automatically.
-- `unknown`: the outcome is not established. Stop, preserve the uncertainty, and let the human decide. Never retry an unknown outcome.
+- `cancelled`: the call or approval was cancelled before dispatch; no execution occurred.
+- `unknown`: the outcome is not established. A dispatch may already have occurred, so never describe it as “not executed.” Stop, preserve the uncertainty, and let the human decide. Never retry an unknown outcome.
 
 A rejection, denial, failure, timeout, or unknown result ends that consultation path. Do not automatically retry, widen scope, or substitute another provider.
 

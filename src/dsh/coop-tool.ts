@@ -47,7 +47,7 @@ export function apply(ctx:any,testOptions?:{root?:string;deps?:any;proposalTtlMs
     output:{
       schema:{
         type:'object',additionalProperties:false,required:['status','proposalId'],
-        properties:{status:{type:'string'},proposalId:{type:'string'},
+        properties:{status:{type:'string'},proposalId:{type:'string'},dispatchStarted:{type:'boolean'},
           candidate:{type:'string'},receipt:{type:'object',additionalProperties:false,required:['attemptId','sha256'],
             properties:{attemptId:{type:'string'},sha256:{type:'string'}}},
           reason:{type:'string'}},
@@ -68,11 +68,11 @@ export function apply(ctx:any,testOptions?:{root?:string;deps?:any;proposalTtlMs
         state=loadDailyState(consultRoot,{...deps,now});
         if(!state.configured||!state.enabled||state.disabled||state.policy.cooperativeAuthorized!==true||
           state.policy.implementationDigest!==implementationDigest())
-          return {status:'unavailable',proposalId,reason:'Cooperative consultation is not authorized or is disabled.'};
+          return {status:'unavailable',proposalId,dispatchStarted:false,reason:'Cooperative consultation is not authorized or is disabled.'};
         context=dailyContext(ctx,originalAgent);
         if(context.selection.provider!==state.policy.coordinatorProvider||context.selection.model!==state.policy.coordinatorModel)
-          return {status:'unavailable',proposalId,reason:'The current route does not match the Daily policy.'};
-      }catch{return {status:'unavailable',proposalId,reason:'Daily is disabled or its policy is not current.'};}
+          return {status:'unavailable',proposalId,dispatchStarted:false,reason:'The current route does not match the Daily policy.'};
+      }catch{return {status:'unavailable',proposalId,dispatchStarted:false,reason:'Daily is disabled or its policy is not current.'};}
       const input={task,mode:'consult' as const,dryRun:false};
       const expectedApplicability=dailyConsultApplicability(ctx,originalAgent,state,context,input,originalCallId);
       const answer=await ctx.userQuestions.ask({
@@ -89,18 +89,28 @@ export function apply(ctx:any,testOptions?:{root?:string;deps?:any;proposalTtlMs
       });
       const selected=answer?.answers?.find((item:any)=>item.id==='dco-consult-approval')?.selected;
       if(!Array.isArray(selected)||selected.length!==1||selected[0]!=='Approve'){
-        return {status:'declined',proposalId,reason:'User did not approve this consultation.'};
+        return {status:'declined',proposalId,dispatchStarted:false,reason:'User did not approve this consultation.'};
       }
       if(exec.agent!==originalAgent||originalAgent.session!==originalSession||
         exec.callId!==originalCallId||exec.signal!==originalSignal)
-        return {status:'unavailable',proposalId,reason:'Caller identity changed during confirmation.'};
-      if(originalSignal.aborted)return {status:'cancelled',proposalId,reason:'Consultation was cancelled after approval.'};
-      if(Date.now()>=proposalExpiresAt)return {status:'expired',proposalId,reason:'Consultation proposal expired before execution.'};
+        return {status:'unavailable',proposalId,dispatchStarted:false,reason:'Caller identity changed during confirmation.'};
+      if(originalSignal.aborted)return {status:'cancelled',proposalId,dispatchStarted:false,reason:'Consultation was cancelled before dispatch.'};
+      if(Date.now()>=proposalExpiresAt)return {status:'expired',proposalId,dispatchStarted:false,reason:'Consultation proposal expired before execution.'};
       const result=await handleDailyConsult({ctx,agent:originalAgent,input,root,signal:originalSignal,
         expectedApplicability,callId:originalCallId,deps});
-      if(result.kind!=='success')return {status:'unavailable',proposalId,reason:result.text};
+      if(result.kind!=='success'){
+        const dispatchStarted=result.dispatchStarted===true;
+        if(dispatchStarted)
+          return {status:'unknown',proposalId,dispatchStarted:true,
+            reason:'Execution outcome is unknown; a dispatch may have occurred and no automatic retry is allowed. '+result.text};
+        if(result.code==='cancelled')
+          return {status:'cancelled',proposalId,dispatchStarted:false,reason:'Consultation was cancelled before dispatch. '+result.text};
+        if(result.code==='timeout')
+          return {status:'expired',proposalId,dispatchStarted:false,reason:'The approval window expired before dispatch; no execution occurred. '+result.text};
+        return {status:'unavailable',proposalId,dispatchStarted:false,reason:result.text};
+      }
       const parts=splitReceipt(result.text);
-      return {status:'completed',proposalId,candidate:parts.candidate,...parts.receipt?{receipt:parts.receipt}:{}};
+      return {status:'completed',proposalId,dispatchStarted:true,candidate:parts.candidate,...parts.receipt?{receipt:parts.receipt}:{}};
     },
   });
   if(typeof ctx.effect==='function')ctx.effect(()=>dispose);

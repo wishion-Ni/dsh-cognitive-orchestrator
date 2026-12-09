@@ -190,7 +190,7 @@ test('policy install and update retain prior observations and archive policy',as
     let r=await handleDailyCommand({ctx:h.ctx,agent:h.agent,line:'policy install '+path,signal:new AbortController().signal,root:ws.daily,deps:base});
     assert.equal(r.kind,'success',r.text);
     const old=validateDailyPolicy(policy,now);
-    const renewed=dailyPolicy(ws.folders,now,{issuedAt:now,expiresAt:now+3590000});
+    const renewed=structuredClone(policy);renewed.issuedAt=now;renewed.expiresAt=now+3590000;
     const renewedPath=join(ws.base,'policy-renewed.json');writeFileSync(renewedPath,JSON.stringify(renewed),'utf8');
     r=await handleDailyCommand({ctx:h.ctx,agent:h.agent,line:'policy update '+renewedPath,signal:new AbortController().signal,root:ws.daily,deps:base});
     assert.equal(r.kind,'success',r.text);
@@ -232,7 +232,17 @@ test('historical policy under a changed implementation can be archived and updat
     old.implementationReviewDigest=sha(canonical({implementationDigest:oldImpl,referenceDigest:oldRef,observedAt:oldObs}));
     old.attestations=old.attestations.map((a:any)=>a.kind==='implementationReviewed'?{...a,referenceDigest:oldRef,observedAt:oldObs}:a);
     writeFileSync(join(ws.daily,'policy.json'),JSON.stringify(old),'utf8');observeResponse(ws.folders,old);
-    const bright=dailyPolicy(ws.folders,now,{issuedAt:now,expiresAt:now+3590000});
+    const bright=structuredClone(old),nextRef=sha('new-implementation-review'),nextObs=now;
+    bright.implementationDigest=implementationDigest();
+    bright.implementationReview={referenceDigest:nextRef,observedAt:nextObs};
+    bright.implementationReviewDigest=sha(canonical({implementationDigest:bright.implementationDigest,
+      referenceDigest:nextRef,observedAt:nextObs}));
+    bright.attestations=bright.attestations.map((a:any)=>a.kind==='implementationReviewed'
+      ?{...a,referenceDigest:nextRef,observedAt:nextObs}:a);
+    const brightOfficial=bright.configuration.externalSources.find((s:any)=>s.kind==='server-managed');
+    brightOfficial.implementationDigest=bright.implementationDigest;
+    bright.configurationDigest=sha(JSON.stringify(bright.configuration));
+    bright.issuedAt=now;bright.expiresAt=now+3590000;
     const path=join(ws.base,'new-policy.json');writeFileSync(path,JSON.stringify(bright),'utf8');
     const h=harness(process.cwd()),base=depsFor(ws,canonicalLedger(ws.folders));
     const r=await handleDailyCommand({ctx:h.ctx,agent:h.agent,line:'policy update '+path,signal:new AbortController().signal,root:ws.daily,deps:base});
