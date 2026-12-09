@@ -93,6 +93,7 @@ export function dailyPolicy(folders:any,now=Date.now(),overrides:any={}){
     implementationReviewDigest,recipientScope:DAILY_RECIPIENT_SCOPE,toolScope:'none',fileInputs:false,
     ownerDomain:'personal',scopes:[],baseline:'e4bf60fd5ff8ad93a4b2c02d2c72dce53027ad18',
     inputDigest,sessionDigest,dshConfigDigest,resourceAuthorized:true,residualRiskAuthorized:true,disclosureAuthorized:true,noTools:true,
+    cooperativeAuthorized:true,
     attestations:DAILY_ATTESTATION_KINDS.map(kind=>({kind,summary:'Stable daily test attestation for '+kind+' is current for this scope.',
       referenceDigest:kind==='implementationReviewed'?reviewReference:sha(kind),
       observedAt:kind==='implementationReviewed'?reviewObservedAt:now-2000})),issuedAt:now-1000,expiresAt:now+3590000,...overrides};

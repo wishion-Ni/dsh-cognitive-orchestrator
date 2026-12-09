@@ -24,6 +24,7 @@ export type PrepareOptions={
   now?:number;
   baseline?:string;
   ownerDomain?:'personal'|'organization';
+  cooperativeAuthorized?:boolean;
 };
 
 export function prepareDailyPolicy(evidence:any,options:PrepareOptions){
@@ -93,7 +94,7 @@ export function prepareDailyPolicy(evidence:any,options:PrepareOptions){
     ownerDomain:options.ownerDomain??'personal',scopes:[],
     baseline:options.baseline??a.baseline??evidence.controllerOptions?.host?.baseline??'e4bf60fd5ff8ad93a4b2c02d2c72dce53027ad18',
     inputDigest,sessionDigest,dshConfigDigest,resourceAuthorized:true,residualRiskAuthorized:true,disclosureAuthorized:true,
-    noTools:true,attestations,issuedAt:now,expiresAt};
+    noTools:true,cooperativeAuthorized:options.cooperativeAuthorized===true,attestations,issuedAt:now,expiresAt};
   validateConfigurationSources(configuration.externalSources,policy,now);
   const v=validateDailyPolicy(policy,now);
   return Object.freeze({policy:v.policy,policyDigest:v.policyDigest,expiresAt,
@@ -116,7 +117,8 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
   const evidence=JSON.parse(readFileSync(evidencePath,'utf8'));
   const result=prepareDailyPolicy(evidence,{responseObservedAt:Number(v['response-observed-at']),
     implementationReview:v['implementation-review'],reviewObservedAt:v['review-observed-at']?Number(v['review-observed-at']):undefined,
-    now:v.now?Number(v.now):undefined,baseline:v.baseline,ownerDomain:v['owner-domain'] as any});
+    now:v.now?Number(v.now):undefined,baseline:v.baseline,ownerDomain:v['owner-domain'] as any,
+    cooperativeAuthorized:v['cooperative-authorized']==='true'});
   writeFileSync(output,JSON.stringify(result.policy),{encoding:'utf8',flag:'wx'});
   process.stdout.write(JSON.stringify({policyDigest:result.policyDigest,expiresAt:result.expiresAt,
     doctorRemainingMs:result.doctorRemainingMs,output})+'\n');

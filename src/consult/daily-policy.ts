@@ -30,7 +30,7 @@ export type DailyPolicy={
   implementationReview:{referenceDigest:string;observedAt:number};implementationReviewDigest:string;
   recipientScope:typeof DAILY_RECIPIENT_SCOPE;toolScope:'none';fileInputs:false;ownerDomain:'personal'|'organization';scopes:string[];baseline:string;
   inputDigest:string;sessionDigest:string;dshConfigDigest:string;resourceAuthorized:true;residualRiskAuthorized:true;
-  disclosureAuthorized:true;noTools:true;attestations:any[];issuedAt:number;expiresAt:number;
+  disclosureAuthorized:true;noTools:true;cooperativeAuthorized:boolean;attestations:any[];issuedAt:number;expiresAt:number;
 };
 
 const policyKeys=['version','mode','resourceDigest','nativeRoute','provider','adapterVersion','executable','executableDigest',
@@ -38,7 +38,7 @@ const policyKeys=['version','mode','resourceDigest','nativeRoute','provider','ad
   'economicEvidence','responseCompatibility','implementationDigest','implementationReview','implementationReviewDigest',
   'recipientScope','toolScope','fileInputs','ownerDomain',
   'scopes','baseline','inputDigest','sessionDigest','dshConfigDigest','resourceAuthorized','residualRiskAuthorized',
-  'disclosureAuthorized','noTools','attestations','issuedAt','expiresAt'];
+  'disclosureAuthorized','noTools','cooperativeAuthorized','attestations','issuedAt','expiresAt'];
 const responseKeys=['verified','resultDigest','observedAt','executableDigest','resourceDigest','state','scope'];
 const attestationKeys=['kind','summary','referenceDigest','observedAt'];
 const configurationKeys=['version','entries','externalSources'];
@@ -69,6 +69,7 @@ export function validateDailyPolicy(value:any,now=Date.now(),options:{historical
     !['personal','organization'].includes(value.ownerDomain)||!Array.isArray(value.scopes)||value.scopes.length!==0||
     !text(value.baseline,1,128)||!hex(value.inputDigest)||!hex(value.sessionDigest)||!hex(value.dshConfigDigest)||
     value.resourceAuthorized!==true||value.residualRiskAuthorized!==true||value.disclosureAuthorized!==true||value.noTools!==true||
+    typeof value.cooperativeAuthorized!=='boolean'||
     !Number.isSafeInteger(value.issuedAt)||!Number.isSafeInteger(value.expiresAt)||value.expiresAt<=value.issuedAt||
     (options.historical!==true&&(value.issuedAt>now||now>=value.expiresAt))||value.expiresAt-value.issuedAt>3600000)throw Error('daily policy denied');
   const r=value.responseCompatibility;
@@ -112,7 +113,7 @@ export function dailyPolicyTemplate(now=Date.now()){
     implementationDigest:'',implementationReview:{referenceDigest:'',observedAt:null},implementationReviewDigest:'',
     recipientScope:DAILY_RECIPIENT_SCOPE,toolScope:'none',fileInputs:false,ownerDomain:'personal',scopes:[],
     baseline:'e4bf60fd5ff8ad93a4b2c02d2c72dce53027ad18',inputDigest:'',sessionDigest:'',dshConfigDigest:'',
-    resourceAuthorized:false,residualRiskAuthorized:false,disclosureAuthorized:false,noTools:false,
+    resourceAuthorized:false,residualRiskAuthorized:false,disclosureAuthorized:false,noTools:false,cooperativeAuthorized:false,
     attestations:DAILY_ATTESTATION_KINDS.map(kind=>({kind,summary:'',referenceDigest:'',observedAt:null})),
     issuedAt:null,expiresAt:null,
   };

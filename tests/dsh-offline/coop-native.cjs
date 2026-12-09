@@ -8,7 +8,7 @@ const {LlmAdapter,createUserMessage}=mod('dsh-llm');
 const {
   workspace,dailyPolicy,installPolicy,observeResponse,depsFor,canonicalLedger,
 }=require('../fixtures/daily.ts');
-const {apply}=require('../../src/dsh/coop-tool.ts');
+const {apply,inject}=require('../../src/dsh/coop-tool.ts');
 const {createOfficialBackend}=require('../../src/providers/manual-backend.ts');
 
 const fast=process.env.COOP_FAST==='1';
@@ -51,6 +51,7 @@ class Scripted extends LlmAdapter {
       const plugin=mod(name);await root.plugin(plugin.default??plugin,{});
     }
     const uq=mod('dsh-user-questions');await root.plugin(uq.default??uq,{});
+    await root.plugin(mod('dsh-agent-default-model').default??mod('dsh-agent-default-model'),{provider:'dco-scripted',model:'synthetic'});
     const now=Date.now(),policy=dailyPolicy(ws.folders,now,{coordinatorProvider:'dco-scripted',coordinatorModel:'synthetic'});
     installPolicy(ws.daily,policy,now);observeResponse(ws.folders,policy);
     const deps={...depsFor(ws,canonicalLedger(ws.folders)),verifyExecutable:()=>{},
@@ -60,7 +61,7 @@ class Scripted extends LlmAdapter {
         sessionDigest:plan.approval.sessionDigest,dshConfigDigest:plan.approval.dshConfigDigest,
         coordinatorProvider:plan.approval.coordinatorProvider,coordinatorModel:plan.approval.coordinatorModel,
       },async()=>{backendCalls++;return {status:'completed',candidate:'inert cooperative candidate'};},()=>{})};
-    apply(root,{root:ws.daily,deps});
+    await root.plugin({inject:[...inject],apply:(ctx)=>apply(ctx,{root:ws.daily,deps})});
     const llm=new Scripted();
     const reg=ctx=>ctx.llm.registerAdapter(['dco-scripted'],llm);reg.inject=['llm'];await root.plugin(reg);
     const handle=await root.agents.create({sessionId:'coop-native-session',

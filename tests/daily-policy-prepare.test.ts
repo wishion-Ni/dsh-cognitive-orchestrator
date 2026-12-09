@@ -25,7 +25,7 @@ test('policy preparation reuses trusted Manual facts and only refreshes applicab
       configuration:manualConfiguration,attestations:source.attestations,
       controllerOptions:{host:{baseline:source.baseline}}};
     const prepared=prepareDailyPolicy(evidence,{responseObservedAt:source.responseCompatibility.observedAt,
-      implementationReview:sha('new-implementation-review'),reviewObservedAt:now,now});
+      implementationReview:sha('new-implementation-review'),reviewObservedAt:now,now,cooperativeAuthorized:true});
     assert.ok(prepared.policyDigest.match(/^[a-f0-9]{64}$/));
     assert.equal(prepared.policy.responseCompatibility.observedAt,source.responseCompatibility.observedAt);
     const preparedOfficial=prepared.policy.configuration.externalSources.find((s:any)=>s.kind==='server-managed');
@@ -35,6 +35,7 @@ test('policy preparation reuses trusted Manual facts and only refreshes applicab
     assert.equal(preparedOfficial.implementationDigest,prepared.policy.implementationDigest);
     assert.notEqual(preparedOfficial.implementationDigest,'0'.repeat(64));
     assert.notEqual(prepared.policy.implementationReviewDigest,source.implementationReviewDigest);
+    assert.equal(prepared.policy.cooperativeAuthorized,true);
     assert.ok(prepared.expiresAt>now);assert.ok(prepared.doctorRemainingMs>0);
   }finally{ws.cleanup();}
 });

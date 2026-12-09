@@ -42,10 +42,17 @@ function writeNew(path:string,text:string){
   const fd=openSync(path,'wx');try{writeFileSync(fd,text,'utf8');fsyncSync(fd);}finally{closeSync(fd);}
 }
 
+export type DailyConsultInput={task:string;mode:'consult'|'review'|'solve'|'critique'|'investigate';dryRun:boolean};
 export type DailyState={
   root:string;ledgerRoot:string;folders:any;cwd:string;temp:string;env:NodeJS.ProcessEnv;
   configured:boolean;policy?:any;policyDigest?:string;policyRaw?:string;enabled:boolean;enabledState?:any;disabled:boolean;
 };
+
+export function dailyConsultApplicability(ctx:any,agent:any,state:DailyState,context:any,input:DailyConsultInput,callId:string){
+  return sha(canonical({callId,agent:agent.session.id,session:agent.session.id,policyDigest:state.policyDigest,
+    policyImplementation:state.policy.implementationDigest,task:input.task,mode:input.mode,
+    route:context.selection,context:context.config,cwd:context.cwd,enabled:state.enabled,disabled:state.disabled}));
+}
 
 function foldersFor(options:DailyOptions){return options.folders??resolveWindowsHostFolders();}
 
@@ -312,6 +319,61 @@ function readPolicyFile(path:string,now:number){
   return validateDailyPolicy(value,now);
 }
 
+async function runDailyConsult(ctx:any,agent:any,state:DailyState,host:any,context:any,input:DailyConsultInput,
+  root:string,deps:DailyDeps,signal:AbortSignal,now:number){
+  const routeMatched=context.selection.provider===state.policy.coordinatorProvider&&context.selection.model===state.policy.coordinatorModel;
+  if(!routeMatched)return {kind:'error' as const,text:outcomeText('session_mismatch')};
+  const argv=manualArgv(state.policy.model);
+  const noTools=argv.includes('--tools')&&argv[argv.indexOf('--tools')+1]===''&&argv.includes('--disallowedTools')&&
+    state.policy.toolScope==='none'&&state.policy.fileInputs===false;
+  const evidence={humanAuthorized:true,currentApplicable:state.enabled,responseObserved:host.responseObserved,
+    routeMatched,implementationReviewed:state.policy.implementationDigest===implementationDigest(),noTools};
+  let built:any;try{built=buildDailyBundle(state.policy,input,context,evidence,now);}catch{return {kind:'error' as const,text:outcomeText('authority_denied')};}
+  const bundle=built.bundle;
+  try{validateDailyBundle(bundle,state.policy,context,now);}catch{return {kind:'error' as const,text:outcomeText('session_mismatch')};}
+  try{verifyExecutionConfiguration(bundle,state);}catch{return {kind:'error' as const,text:outcomeText('configuration_denied')};}
+  if(input.dryRun){
+    return {kind:'success' as const,text:['DCO consult preview (no dispatch).','task: '+input.task,
+      'mode: '+input.mode+' | tools: none | model: '+state.policy.model,'inputs: none',
+      'deadline: '+new Date(bundle.approval.expiresAt).toISOString(),
+      'policy: '+bundle.approval.policyDigest.slice(0,12)+'...','request: '+bundle.requestId].join('\n')};
+  }
+  persistRequest(root,bundle,deps.verifyRoot!==false);
+  const result=await execute(ctx,agent,state,bundle,context,deps,signal);
+  if(result.status!=='completed')return {kind:'error' as const,text:outcomeText(result.code??'process_error')};
+  const receipt=result.receipt??{};
+  return {kind:'success' as const,text:result.text+'\n\n--- DCO receipt ---\nstatus: completed\nattempt: '+String(receipt.attemptId??'')+'\nsha256: '+String(receipt.sha256??'')+'\nusage/billing/remote effects: unknown'};
+}
+
+export async function handleDailyConsult({ctx,agent,input,root:rootInput,signal,expectedApplicability,callId,deps={}}:{
+  ctx:any;agent:any;input:DailyConsultInput;root?:string;signal:AbortSignal;expectedApplicability?:string;callId?:string;deps?:DailyDeps;
+}){
+  const testGuard=!!(globalThis as any).__DCO_OFFLINE_GUARD__?.r7SyntheticChild;
+  let root:string;
+  if(rootInput===undefined)root=dailyRoot();
+  else{if(!testGuard&&rootInput!==dailyRoot())throw Error('daily test options denied');root=rootInput;}
+  if(Object.keys(deps).length&&!testGuard)throw Error('daily test options denied');
+  if(!input||input.mode!=='consult'||typeof input.task!=='string'||!input.task.trim()||!input.task.isWellFormed()||
+    Buffer.byteLength(input.task,'utf8')>8192||/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(input.task))
+    return {kind:'error' as const,text:outcomeText('task_denied')};
+  const now=(deps.now??Date.now)();
+  let state:DailyState;
+  try{state=loadDailyState(root,{...deps,now});}catch{return {kind:'error' as const,text:outcomeText('policy_stale')};}
+  if(!state.configured)return {kind:'error' as const,text:outcomeText('policy_missing')};
+  if(state.disabled||!state.enabled)return {kind:'error' as const,text:outcomeText(state.disabled?'disabled':'not_configured')};
+  if(state.policy?.cooperativeAuthorized!==true)return {kind:'error' as const,text:outcomeText('authority_denied')};
+  let host:any;
+  try{host=verifyHostPolicy(state,{...deps,now});}catch(error){return {kind:'error' as const,text:outcomeText(hostFailure(error))};}
+  if(host.recordConflict)return {kind:'error' as const,text:outcomeText('record_conflict')};
+  let context:any;
+  try{context=dailyContext(ctx,agent);}catch{return {kind:'error' as const,text:outcomeText('session_mismatch')};}
+  if(callId!==undefined&&expectedApplicability!==undefined){
+    if(dailyConsultApplicability(ctx,agent,state,context,input,callId)!==expectedApplicability)
+      return {kind:'error' as const,text:outcomeText('session_mismatch')};
+  }
+  return runDailyConsult(ctx,agent,state,host,context,input,root,deps,signal,now);
+}
+
 export async function handleDailyCommand({ctx,agent,line,signal,root:rootInput,deps={}}:{ctx:any;agent:any;line:string;signal:AbortSignal;root?:string;deps?:DailyDeps}){
   if(!ctx||!agent?.session||typeof line!=='string'||!signal)throw Error('daily command denied');
   const testGuard=!!(globalThis as any).__DCO_OFFLINE_GUARD__?.r7SyntheticChild;
@@ -406,28 +468,7 @@ export async function handleDailyCommand({ctx,agent,line,signal,root:rootInput,d
     try{parsed=parseConsult(tokens.slice(1));}catch{return {kind:'error' as const,text:outcomeText('mode_denied')};}
     let context:any;
     try{context=dailyContext(ctx,agent);}catch{return {kind:'error' as const,text:outcomeText('session_mismatch')};}
-    const routeMatched=context.selection.provider===state.policy.coordinatorProvider&&context.selection.model===state.policy.coordinatorModel;
-    if(!routeMatched)return {kind:'error' as const,text:outcomeText('session_mismatch')};
-    const argv=manualArgv(state.policy.model);
-    const noTools=argv.includes('--tools')&&argv[argv.indexOf('--tools')+1]===''&&argv.includes('--disallowedTools')&&
-      state.policy.toolScope==='none'&&state.policy.fileInputs===false;
-    const evidence={humanAuthorized:true,currentApplicable:state.enabled,responseObserved:host.responseObserved,
-      routeMatched,implementationReviewed:state.policy.implementationDigest===implementationDigest(),noTools};
-    let built:any;try{built=buildDailyBundle(state.policy,parsed,context,evidence,now);}catch{return {kind:'error' as const,text:outcomeText('authority_denied')};}
-    const bundle=built.bundle;
-    try{validateDailyBundle(bundle,state.policy,context,now);}catch{return {kind:'error' as const,text:outcomeText('session_mismatch')};}
-    try{verifyExecutionConfiguration(bundle,state);}catch{return {kind:'error' as const,text:outcomeText('configuration_denied')};}
-    if(parsed.dryRun){
-      return {kind:'success' as const,text:['DCO consult preview (no dispatch).','task: '+parsed.task,
-        'mode: '+parsed.mode+' | tools: none | model: '+state.policy.model,'inputs: none',
-        'deadline: '+new Date(bundle.approval.expiresAt).toISOString(),
-        'policy: '+bundle.approval.policyDigest.slice(0,12)+'...','request: '+bundle.requestId].join('\n')};
-    }
-    persistRequest(root,bundle,deps.verifyRoot!==false);
-    const result=await execute(ctx,agent,state,bundle,context,deps,signal);
-    if(result.status!=='completed')return {kind:'error' as const,text:outcomeText(result.code??'process_error')};
-    const receipt=result.receipt??{};
-    return {kind:'success' as const,text:result.text+'\n\n--- DCO receipt ---\nstatus: completed\nattempt: '+String(receipt.attemptId??'')+'\nsha256: '+String(receipt.sha256??'')+'\nusage/billing/remote effects: unknown'};
+    return runDailyConsult(ctx,agent,state,host,context,parsed,root,deps,signal,now);
   }catch{
     return {kind:'error' as const,text:outcomeText('process_error')};
   }

@@ -1,5 +1,7 @@
 import {randomUUID} from 'node:crypto';
-import {dailyRoot,handleDailyCommand,loadDailyState} from '../consult/daily-host.ts';
+import {dailyConsultApplicability,dailyRoot,handleDailyConsult,loadDailyState} from '../consult/daily-host.ts';
+import {dailyContext} from '../consult/daily-policy.ts';
+import {implementationDigest} from '../consult/code-integrity.ts';
 
 // Cooperative consultation tool. The model may propose a consultation, but a
 // live human answer is required before the existing Daily host can dispatch.
@@ -32,6 +34,7 @@ export function apply(ctx:any,testOptions?:{root?:string;deps?:any}){
   if(hasTestOptions&&!guard)throw Error('cooperative test options denied');
   const root=hasTestOptions?testOptions.root:undefined;
   const deps=hasTestOptions?testOptions.deps:undefined;
+  const usedCallIds=new Set<string>();
   const dispose=ctx.tools.register({
     name:'dco_consult',
     description:'Ask the human to approve one bounded, public-safe Claude consultation for a specific task. Do not call for private data, files, tools, or automatic follow-up. A rejection performs no dispatch.',
@@ -51,11 +54,23 @@ export function apply(ctx:any,testOptions?:{root?:string;deps?:any}){
     async execute(args:any,exec:any){
       if(!exec?.agent?.session||!exec.signal||exec.signal.aborted)throw Error('cooperative caller unavailable');
       if(typeof args?.task!=='string'||!publicTask(args.task))throw Error('public-safe task required');
+      if(typeof exec.callId!=='string'||!exec.callId||usedCallIds.has(exec.callId))throw Error('consultation call already used');
+      usedCallIds.add(exec.callId);
       const proposalId='dco-coop-'+randomUUID();
       const task=args.task;
-      let available=false;
-      try{const state=loadDailyState(root??dailyRoot(),{...deps,now:Date.now()});available=state.configured&&state.enabled&&!state.disabled;}catch{}
-      if(!available)return {status:'unavailable',proposalId,reason:'Daily is disabled or its policy is not current.'};
+      const now=Date.now(),consultRoot=root??dailyRoot();
+      let state:any,context:any;
+      try{
+        state=loadDailyState(consultRoot,{...deps,now});
+        if(!state.configured||!state.enabled||state.disabled||state.policy.cooperativeAuthorized!==true||
+          state.policy.implementationDigest!==implementationDigest())
+          return {status:'unavailable',proposalId,reason:'Cooperative consultation is not authorized or is disabled.'};
+        context=dailyContext(ctx,exec.agent);
+        if(context.selection.provider!==state.policy.coordinatorProvider||context.selection.model!==state.policy.coordinatorModel)
+          return {status:'unavailable',proposalId,reason:'The current route does not match the Daily policy.'};
+      }catch{return {status:'unavailable',proposalId,reason:'Daily is disabled or its policy is not current.'};}
+      const input={task,mode:'consult' as const,dryRun:false};
+      const expectedApplicability=dailyConsultApplicability(ctx,exec.agent,state,context,input,exec.callId);
       const answer=await ctx.userQuestions.ask({
         questions:[{
           id:'dco-consult-approval',header:'DCO consultation',
@@ -68,10 +83,11 @@ export function apply(ctx:any,testOptions?:{root?:string;deps?:any}){
         agent:exec.agent,signal:exec.signal,
       });
       const selected=answer?.answers?.find((item:any)=>item.id==='dco-consult-approval')?.selected;
-      if(!Array.isArray(selected)||!selected.includes('Approve')){
+      if(!Array.isArray(selected)||selected.length!==1||selected[0]!=='Approve'){
         return {status:'declined',proposalId,reason:'User did not approve this consultation.'};
       }
-      const result=await handleDailyCommand({ctx,agent:exec.agent,line:'consult --mode consult '+task,signal:exec.signal,root,deps});
+      const result=await handleDailyConsult({ctx,agent:exec.agent,input,root,signal:exec.signal,
+        expectedApplicability,callId:exec.callId,deps});
       if(result.kind!=='success')return {status:'unavailable',proposalId,reason:result.text};
       const parts=splitReceipt(result.text);
       return {status:'completed',proposalId,candidate:parts.candidate,...parts.receipt?{receipt:parts.receipt}:{}};
