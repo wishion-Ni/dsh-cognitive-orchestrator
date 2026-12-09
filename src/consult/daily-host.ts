@@ -10,11 +10,11 @@ import {createDailyBackend} from '../providers/daily-backend.ts';
 import {implementationDigest} from './code-integrity.ts';
 import {DAILY_APPROVAL_WINDOW_MS,DAILY_PROCESS_DEADLINE_MS,buildDailyBundle,dailyContext,dailyPolicyTemplate,validateDailyBundle,validateDailyPolicy} from './daily-policy.ts';
 import {manualExecutionEnvironment,manualEnvironmentDigest,verifyConfigurationEvidence} from './config-evidence.ts';
-import {ManualAttemptRecord} from './manual-record.ts';
+import {ManualAttemptRecord,inspectManualAttempts} from './manual-record.ts';
 import {manualArgv} from './manual-manifest.ts';
 import {verifyExecutable as verifyManualExecutable} from './manual-host.ts';
 import {resolveWindowsHostFolders,verifyDailyPrivateRoot,verifyWindowsPrivateRoot} from './windows-private-root.ts';
-import {EXPERT_AUTHORITY_FILE,authorityContinuityFailures,deriveExpertPolicy,readExpertAuthority,removeExpertAuthority,writeExpertAuthority,authorityFromPolicy} from './expert-availability.ts';
+import {EXPERT_AUTHORITY_FILE,EXPERT_REVOKED_FILE,authorityContinuityFailures,deriveExpertPolicy,readExpertAuthority,removeExpertAuthority,writeExpertAuthority,authorityFromPolicy} from './expert-availability.ts';
 import {observeConsultation} from '../telemetry/current.ts';
 
 const sha=(v:string|Buffer)=>createHash('sha256').update(v).digest('hex');
@@ -26,6 +26,7 @@ export type DailyOptions={
   ledgerRoot?:string;
   verifyExecutable?:()=>void;
   verifyConfiguration?:()=>void;
+  inspectLedger?:boolean;
   now?:number;
   transitionFault?:(stage:string)=>void;
 };
@@ -50,10 +51,12 @@ export type DailyConsultInput={task:string;mode:'consult'|'review'|'solve'|'crit
 export type DailyState={
   root:string;ledgerRoot:string;folders:any;cwd:string;temp:string;env:NodeJS.ProcessEnv;
   configured:boolean;policy?:any;policyDigest?:string;policyRaw?:string;enabled:boolean;enabledState?:any;disabled:boolean;
+  authorizationMode?:'persistent'|'legacy'|'none';authorityGeneration?:string;
 };
 
 export function dailyConsultApplicability(ctx:any,agent:any,state:DailyState,context:any,input:DailyConsultInput,callId:string){
   return sha(canonical({callId,agent:agent.session.id,session:agent.session.id,policyDigest:state.policyDigest,
+    authorityMode:state.authorizationMode??'none',authorityGeneration:state.authorityGeneration??null,
     policyImplementation:state.policy.implementationDigest,task:input.task,mode:input.mode,
     route:context.selection,context:context.config,cwd:context.cwd,enabled:state.enabled,disabled:state.disabled}));
 }
@@ -65,10 +68,10 @@ export function loadDailyState(root:string,options:DailyOptions={}):DailyState{
   const folders=foldersFor(options),ledgerRoot=options.ledgerRoot??canonicalConsultRoot(folders);
   const {cwd,temp,env}=manualExecutionEnvironment(folders);
   if(!existsSync(root))return Object.freeze({root,ledgerRoot,folders,cwd,temp,env,configured:false,enabled:false,disabled:true});
-  const disabled=existsSync(join(root,'daily.disabled')),policyPath=join(root,'policy.json');
+  const revoked=existsSync(join(root,EXPERT_REVOKED_FILE)),disabled=existsSync(join(root,'daily.disabled'))||revoked,policyPath=join(root,'policy.json');
   if(!existsSync(policyPath))return Object.freeze({root,ledgerRoot,folders,cwd,temp,env,configured:false,enabled:false,disabled});
   const authorityPath=join(root,EXPERT_AUTHORITY_FILE),hasAuthority=existsSync(authorityPath);
-  const required=['policy.json'];if(existsSync(join(root,'daily.enabled')))required.push('daily.enabled');if(disabled)required.push('daily.disabled');if(hasAuthority)required.push(EXPERT_AUTHORITY_FILE);
+  const required=['policy.json'];if(existsSync(join(root,'daily.enabled')))required.push('daily.enabled');if(disabled)required.push('daily.disabled');if(revoked)required.push(EXPERT_REVOKED_FILE);if(hasAuthority)required.push(EXPERT_AUTHORITY_FILE);
   if(options.verifyRoot!==false)verifyDailyPrivateRoot(root,parse(root).root,required);
   const raw=readBounded(policyPath,65536);
   let value:any;try{value=JSON.parse(raw);}catch{throw Error('daily policy denied');}
@@ -76,7 +79,7 @@ export function loadDailyState(root:string,options:DailyOptions={}):DailyState{
   if(disabled){
     const historical=validateDailyPolicy(value,now,{historical:true});
     return Object.freeze({root,ledgerRoot,folders,cwd,temp,env,configured:true,policy:historical.policy,
-      policyDigest:historical.policyDigest,policyRaw:raw,enabled:false,disabled:true});
+      policyDigest:historical.policyDigest,policyRaw:raw,enabled:false,disabled:true,authorizationMode:'none'});
   }
   const authority=hasAuthority?readExpertAuthority(root):null;
   if(authority){
@@ -88,7 +91,8 @@ export function loadDailyState(root:string,options:DailyOptions={}):DailyState{
     const derived=deriveExpertPolicy(historical.policy,now);
     return Object.freeze({root,ledgerRoot,folders,cwd,temp,env,configured:true,policy:derived.policy,
       policyDigest:historical.policyDigest,policyRaw:raw,enabled:true,
-      enabledState:{version:1,policyDigest:derived.policyDigest,enabledAt:now,expiresAt:derived.expiresAt},disabled:false});
+      enabledState:{version:1,policyDigest:derived.policyDigest,enabledAt:now,expiresAt:derived.expiresAt},disabled:false,
+      authorizationMode:'persistent',authorityGeneration:authority.generation});
   }
   const v=validateDailyPolicy(value,now);
   if(v.policy.environmentDigest!==manualEnvironmentDigest(cwd,env))throw Error('daily environment denied');
@@ -102,7 +106,7 @@ export function loadDailyState(root:string,options:DailyOptions={}):DailyState{
       enabledState.enabledAt<=now&&now<enabledState.expiresAt&&enabledState.expiresAt<=v.policy.expiresAt)enabled=true;
   }
   return Object.freeze({root,ledgerRoot,folders,cwd,temp,env,configured:true,policy:v.policy,policyDigest:v.policyDigest,
-    policyRaw:raw,enabled,enabledState,disabled});
+    policyRaw:raw,enabled,enabledState,disabled,authorizationMode:'legacy'});
 }
 
 function verifyHostPolicy(state:DailyState,options:DailyOptions={},ignoreAttemptId?:string){
@@ -127,6 +131,15 @@ function verifyHostPolicy(state:DailyState,options:DailyOptions={},ignoreAttempt
   }catch{throw Error('daily configuration denied');}
   const ledgerFile=join(state.ledgerRoot,'manual-execution.sqlite');
   if(!existsSync(ledgerFile))throw Error('daily ledger unavailable');
+  if(options.inspectLedger){
+    const rows=inspectManualAttempts(state.ledgerRoot);
+    if(rows.some(r=>r.resource_digest!==policy.resourceDigest))throw Error('daily ledger mismatch');
+    if(!rows.some(r=>r.resource_digest===policy.resourceDigest&&r.executable_digest===policy.executableDigest&&
+      r.result_digest===policy.responseCompatibility.resultDigest&&r.purpose==='observation'&&
+      r.frame_state==='object'&&r.state==='observed'&&r.local_closure==='observed'))throw Error('daily response unavailable');
+    return Object.freeze({responseObserved:true,
+      recordConflict:rows.some(r=>r.local_closure==='unknown'&&r.attempt_id!==ignoreAttemptId),rows});
+  }
   let db:ManualAttemptRecord;
   try{db=new ManualAttemptRecord(state.ledgerRoot,'open');}catch{throw Error('daily ledger unavailable');}
   try{
@@ -247,6 +260,7 @@ async function execute(ctx:any,agent:any,state:DailyState,bundle:any,context:any
     if(implementationDigest()!==bundle.approval.implementationDigest)throw Error('implementation changed');
     const current=loadDailyState(state.root,{...deps,now});
     if(!current.configured||current.policyDigest!==state.policyDigest||current.policyRaw!==state.policyRaw||
+      current.authorizationMode!==state.authorizationMode||current.authorityGeneration!==state.authorityGeneration||
       !current.enabled||current.disabled)throw Error('policy changed');
     const host=verifyHostPolicy(current,{...deps,now},ignoreAttemptId);
     if(host.recordConflict)throw Error('record conflict');
@@ -285,6 +299,12 @@ async function execute(ctx:any,agent:any,state:DailyState,bundle:any,context:any
       return {status:'unknown',code,dispatchStarted:plan.dispatchStarted===true};
     }
     run.stage();
+    try{
+      const current=loadDailyState(state.root,{...deps,now:deps.now??Date.now()});
+      if(!current.configured||!current.enabled||current.disabled||current.policyRaw!==state.policyRaw||
+        current.authorizationMode!==state.authorizationMode||current.authorityGeneration!==state.authorityGeneration)
+        throw Error('authority changed');
+    }catch{return {status:'unknown',code:'authority_changed',dispatchStarted:true};}
     const publication=authority.publish({agent,session:agent.session,token});
     const parsed=JSON.parse(publication.json);
     return {status:'completed',dispatchStarted:true,text:parsed.text,receipt:{attemptId:publication.receipt.attemptId,sha256:publication.receipt.sha256,bytes:publication.receipt.bytes}};
@@ -543,6 +563,8 @@ function transitionReady(root:string,current:any,renewed:any,deps:DailyDeps,now:
 
 function handleReady(root:string,deps:DailyDeps,now:number){
   if(!existsSync(root))return {kind:'error' as const,text:outcomeText('policy_missing')};
+  if(existsSync(join(root,EXPERT_REVOKED_FILE)))
+    return {kind:'error' as const,text:'DCO expert authority is revoked; run /dco expert enable explicitly.'};
   let current:any;
   try{current=loadHistoricalPolicy(root,{...deps,now});}catch{return {kind:'error' as const,text:outcomeText('policy_stale')};}
   try{verifyDailyStateFiles(root,deps);}catch{return {kind:'error' as const,text:outcomeText('policy_stale')};}
@@ -679,13 +701,13 @@ function remaining(value:unknown,limit:number,now:number){
 /** Read-only owner-facing status. It never writes or performs remote work. */
 export function expertStatus(root:string,options:DailyOptions={}){
   const now=options.now??Date.now(),lines:string[]=[];
-  if(!existsSync(root))return {kind:'error' as const,text:'DCO expert: unavailable (daily root missing).'};
-  const disabled=existsSync(join(root,'daily.disabled')),policyPath=join(root,'policy.json');
-  if(disabled)lines.push('DCO expert: OWNER_DISABLED (authorization revoked)');
-  if(!existsSync(policyPath))return {kind:'success' as const,text:'DCO expert: POLICY_MISSING\nnext: install/recover a policy, then /dco expert enable'};
+  if(!existsSync(root))return {kind:'error' as const,text:'DCO expert: HOLD\nBLOCKER: DAILY_ROOT_MISSING'};
+  const disabled=existsSync(join(root,'daily.disabled')),revoked=existsSync(join(root,'expert-revoked')),blocked=disabled||revoked,policyPath=join(root,'policy.json');
+  if(blocked)lines.push('BLOCKER: OWNER_DISABLED_OR_REVOKED');
+  if(!existsSync(policyPath))return {kind:'success' as const,text:'DCO expert: HOLD\nBLOCKER: POLICY_MISSING\nnext: install/recover a policy, then /dco expert enable'};
   let historical:any;
   try{historical=loadHistoricalPolicy(root,{...options,now});}
-  catch{return {kind:'success' as const,text:'DCO expert: POLICY_INVALID\nnext: repair/install policy'};}
+  catch{return {kind:'success' as const,text:'DCO expert: HOLD\nBLOCKER: POLICY_INVALID\nnext: repair/install policy'};}
   const impl=implementationDigest();
   if(historical.policy.implementationDigest!==impl)lines.push('BLOCKER: IMPLEMENTATION_MISMATCH');
   let authority:any=null,authorityFailure:string|null=null;
@@ -693,14 +715,14 @@ export function expertStatus(root:string,options:DailyOptions={}){
   const official=historical.policy.configuration?.externalSources?.find((source:any)=>source?.kind==='server-managed');
   const doctorObserved=official?.observedAt;
   if(!Number.isSafeInteger(doctorObserved)||now-doctorObserved>=86400000)lines.push('BLOCKER: DOCTOR_EXPIRED');
-  if(!disabled&&!authority&&!authorityFailure)lines.push('BLOCKER: EXPERT_AUTHORITY_MISSING');
+  if(!blocked&&!authority&&!authorityFailure)lines.push('BLOCKER: EXPERT_AUTHORITY_MISSING');
   if(authorityFailure)lines.push('BLOCKER: EXPERT_AUTHORITY_INVALID');
   if(authority){
     const failures=authorityContinuityFailures(authority,historical.policy,historical.policyDigest,now);
     if(failures.length)lines.push('BLOCKER: EVIDENCE_CONTINUITY_MISMATCH ('+failures.join(', ')+')');
   }
   let derived:any=null;
-  if(!disabled&&!authorityFailure&&authority){
+  if(!blocked&&!authorityFailure&&authority){
     try{derived=deriveExpertPolicy(historical.policy,now);}
     catch(error){
       const message=String((error as Error)?.message??'');
@@ -713,7 +735,7 @@ export function expertStatus(root:string,options:DailyOptions={}){
       temp:manualExecutionEnvironment(foldersFor(options)).temp,env:manualExecutionEnvironment(foldersFor(options)).env,
       configured:true,policy:derived.policy,policyDigest:derived.policyDigest,enabled:true,disabled:false};
     try{
-      const host=verifyHostPolicy(state,{...options,now});
+      const host=verifyHostPolicy(state,{...options,now,inspectLedger:true});
       if(host.recordConflict)lines.push('BLOCKER: UNRESOLVED_ATTEMPT');
     }catch(error){lines.push('BLOCKER: '+hostFailure(error).toUpperCase());}
   }
@@ -743,17 +765,40 @@ export function enableExpert(root:string,options:DailyOptions={}){
   try{derived=deriveExpertPolicy(historical.policy,now);}catch(error){return {kind:'error' as const,text:'DCO expert: '+String((error as Error)?.message??'evidence invalid')};}
   const folders=foldersFor(options),env=manualExecutionEnvironment(folders);
   const state:DailyState={root,ledgerRoot:options.ledgerRoot??canonicalConsultRoot(folders),folders,cwd:env.cwd,temp:env.temp,env:env.env,
-    configured:true,policy:derived.policy,policyDigest:derived.policyDigest,enabled:true,disabled:false};
+    configured:true,policy:derived.policy,policyDigest:historical.policyDigest,enabled:true,disabled:false,
+    authorizationMode:'persistent',authorityGeneration:undefined};
+  const priorDisabled=existsSync(join(root,'daily.disabled')),priorRevoked=existsSync(join(root,EXPERT_REVOKED_FILE));
+  let existing:any=null;try{existing=readExpertAuthority(root);}catch{existing=null;}
+  if(existing&&!priorDisabled&&!priorRevoked){
+    const failures=authorityContinuityFailures(existing,historical.policy,historical.policyDigest,now);
+    if(!failures.length){
+      try{
+        const host=verifyHostPolicy({...state,authorityGeneration:existing.generation},{...options,now});
+        if(host.recordConflict)return {kind:'error' as const,text:'DCO expert: unresolved attempt blocked enable'};
+        return {kind:'success' as const,text:'DCO expert: already enabled under generation '+existing.generation+'; no new authority generation was created.'};
+      }catch(error){return {kind:'error' as const,text:'DCO expert: '+hostFailure(error)};}
+    }
+  }
   try{
     const host=verifyHostPolicy(state,{...options,now});
     if(host.recordConflict)return {kind:'error' as const,text:'DCO expert: unresolved attempt blocked enable'};
   }catch(error){return {kind:'error' as const,text:'DCO expert: '+hostFailure(error)};}
+  const generation=existing&&!priorDisabled&&!priorRevoked?existing.generation:randomUUID();
   try{
-    writeExpertAuthority(root,authorityFromPolicy(historical.policy,historical.policyDigest,now));
-    const disabled=join(root,'daily.disabled');if(existsSync(disabled))unlinkSync(disabled);
-    const enabled=join(root,'daily.enabled');if(existsSync(enabled))unlinkSync(enabled);
-    return {kind:'success' as const,text:'DCO expert: persistent availability enabled; policy '+historical.policyDigest+'; derived validity until '+isoTime(derived.expiresAt)};
-  }catch{return {kind:'error' as const,text:'DCO expert: authority write denied'};}
+    writeExpertAuthority(root,authorityFromPolicy(historical.policy,historical.policyDigest,now,generation));
+    if(priorDisabled)unlinkSync(join(root,'daily.disabled'));
+    if(priorRevoked)unlinkSync(join(root,EXPERT_REVOKED_FILE));
+    const final=loadDailyState(root,{...options,now});
+    if(!final.enabled||final.disabled||final.authorizationMode!=='persistent'||final.authorityGeneration!==generation)
+      throw Error('final host check failed');
+    return {kind:'success' as const,text:'DCO expert: persistent availability enabled; generation '+generation+
+      '; policy '+historical.policyDigest+'; derived validity until '+isoTime(derived.expiresAt)};
+  }catch{
+    try{removeExpertAuthority(root);}catch{}
+    if(priorDisabled&&!existsSync(join(root,'daily.disabled'))){try{writeNew(join(root,'daily.disabled'),'disabled');}catch{}}
+    if(priorRevoked&&!existsSync(join(root,EXPERT_REVOKED_FILE))){try{writeNew(join(root,EXPERT_REVOKED_FILE),'revoked');}catch{}}
+    return {kind:'error' as const,text:'DCO expert: enable failed closed; disabled state retained'};
+  }
 }
 
 /** Owner-only persistent disable/revocation. This survives process restart. */
@@ -762,6 +807,7 @@ export function disableExpert(root:string,options:DailyOptions={}){
   try{
     if(options.verifyRoot!==false)verifyDailyPrivateRoot(root,parse(root).root,[]);
     const marker=join(root,'daily.disabled');if(!existsSync(marker))writeNew(marker,'disabled');
+    const revoked=join(root,EXPERT_REVOKED_FILE);if(!existsSync(revoked))writeNew(revoked,'revoked');
     removeExpertAuthority(root);
     const enabled=join(root,'daily.enabled');if(existsSync(enabled))unlinkSync(enabled);
     return {kind:'success' as const,text:'DCO expert: disabled and authority revoked; this survives restart.'};
@@ -773,11 +819,17 @@ export function refreshExpert(root:string,options:DailyOptions={}){
   const status=expertStatus(root,options);
   if(status.kind==='success'&&status.text.startsWith('DCO expert: READY'))
     return {kind:'success' as const,text:'DCO expert: evidence is fresh; no owner refresh required.'};
-  return {kind:'success' as const,text:'DCO expert: owner refresh required (no automatic remote diagnostic).\n'+
-    '1) owner runs one official claude doctor under the authorized subscription route;\n'+
-    '2) capture a new sanitized observation and trusted evidence;\n'+
-    '3) prepare and install the new policy with /dco policy update;\n'+
-    '4) run /dco expert enable.\n'+status.text};
+  const actions:string[]=[];
+  if(status.text.includes('OWNER_DISABLED_OR_REVOKED'))actions.push('owner decision: /dco expert enable after reviewing policy (revocation is persistent)');
+  if(status.text.includes('EXPERT_AUTHORITY_MISSING'))actions.push('run /dco expert enable explicitly; authority is missing');
+  if(status.text.includes('IMPLEMENTATION_MISMATCH'))actions.push('prepare/review/update the policy for the current implementation');
+  if(status.text.includes('CONFIGURATION_DENIED')||status.text.includes('EXECUTABLE_DENIED')||
+    status.text.includes('ENVIRONMENT_DENIED')||status.text.includes('EVIDENCE_CONTINUITY_MISMATCH'))
+    actions.push('re-inspect the changed environment/configuration and prepare/update policy');
+  if(status.text.includes('UNRESOLVED_ATTEMPT'))actions.push('resolve the existing ledger attempt explicitly; do not retry');
+  if(status.text.includes('DOCTOR_EXPIRED'))actions.push('owner runs one official claude doctor; capture sanitized observation; prepare/update policy; run /dco expert enable');
+  if(actions.length===0)return {kind:'success' as const,text:status.text};
+  return {kind:'success' as const,text:'DCO expert: required actions\n- '+actions.join('\n- ')+'\n\n'+status.text};
 }
 
 
@@ -811,6 +863,8 @@ export async function handleDailyCommand({ctx,agent,line,signal,root:rootInput,d
       return {kind:'success' as const,text:'DCO daily disabled. Future /dco consult calls are fenced.'};
     }
     if(sub==='enable'){
+      if(existsSync(join(root,EXPERT_REVOKED_FILE)))
+        return {kind:'error' as const,text:'DCO expert authority is revoked; run /dco expert enable explicitly.'};
       let state:DailyState;
       try{state=loadDailyState(root,{...deps,now});}catch{return {kind:'error' as const,text:outcomeText('policy_stale')};}
       if(!state.configured||!state.policy)return {kind:'error' as const,text:outcomeText('policy_missing')};

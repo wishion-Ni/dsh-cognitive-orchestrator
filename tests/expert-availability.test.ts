@@ -1,18 +1,36 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {readFileSync,readdirSync,rmSync,writeFileSync} from 'node:fs';
+import {mkdirSync,mkdtempSync,readFileSync,readdirSync,rmSync,writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {dailyPolicy,observeResponse,depsFor,canonicalLedger,installPolicy,unresolvedManualAttempt,workspace} from './fixtures/daily.ts';
-import {loadDailyState,enableExpert,disableExpert,expertStatus,policyRenewalFailures,handleDailyCommand,dailyConsultApplicability} from '../src/consult/daily-host.ts';
+import {loadDailyState,enableExpert,disableExpert,expertStatus,refreshExpert,policyRenewalFailures,handleDailyCommand,dailyConsultApplicability} from '../src/consult/daily-host.ts';
 import {dailyContext} from './fixtures/daily.ts';
-import {authorityContinuityFailures,authorityFromPolicy,readExpertAuthority,EXPERT_AUTHORITY_FILE} from '../src/consult/expert-availability.ts';
+import {authorityContinuityFailures,authorityFromPolicy,readExpertAuthority,EXPERT_AUTHORITY_FILE,prepareExpertEvidence} from '../src/consult/expert-availability.ts';
 import {validateDailyPolicy} from '../src/consult/daily-policy.ts';
+import {apply as coopApply} from '../src/dsh/coop-tool.ts';
+import {TelemetryStore} from '../src/telemetry/store.ts';
+import {setTelemetryStore} from '../src/telemetry/current.ts';
 
 const hash=(path:string)=>readFileSync(path,'utf8');
 function snapshot(root:string){
   const out:Record<string,string>={};
   for(const name of readdirSync(root).sort())out[name]=hash(join(root,name));
   return out;
+}
+function coopHarness(root:string,deps:any){
+  let tool:any;
+  const session={id:'authority-consult-session',snapshotEvents:()=>[]};
+  const agent={session,model:{current:()=>({provider:'deepseek-account',model:'deepseek-flash'})}};
+  const tools=[{name:'read',description:'Read',parameters:{type:'object'}}];
+  const retention={sessionPersistence:true,sessionQuery:true,sessionProjections:true,storage:true,attachments:false};
+  const ctx={tools:{register:(definition:any)=>{tool=definition;return()=>{};},schemas:()=>tools},
+    llm:{listProviders:()=>[{id:'deepseek-account'}]},workingDirectory:{get:()=>process.cwd()},
+    get:(name:string)=>retention[name as keyof typeof retention]??false,effect:(fn:any)=>fn(),
+    userQuestions:{ask:async()=>({answers:[{id:'dco-consult-approval',selected:['Approve']}]})},
+    agentDefaultModel:{currentSelection:()=>({provider:'deepseek-account',model:'deepseek-flash'})}};
+  coopApply(ctx,{root,deps});
+  return {tool,agent};
 }
 
 test('persistent authority survives elapsed policy window without /dco ready',()=>{
@@ -50,10 +68,12 @@ test('status is read-only and reports ready without remote work',()=>{
     const deps=depsFor(ws,canonicalLedger(ws.folders));
     enableExpert(ws.daily,{...deps,now});
     const before=snapshot(ws.daily);
+    const ledger=join(canonicalLedger(ws.folders),'manual-execution.sqlite'),ledgerBefore=readFileSync(ledger);
     const status=expertStatus(ws.daily,{...deps,now});
     const after=snapshot(ws.daily);
     assert.match(status.text,/DCO expert: READY/);
     assert.deepEqual(after,before);
+    assert.deepEqual(readFileSync(ledger),ledgerBefore);
   }finally{ws.cleanup();}
 });
 
@@ -121,6 +141,129 @@ test('owner command surface enables, reports and disables persistent authority',
     assert.equal(disabled.kind,'success',disabled.text);
     const after=await handleDailyCommand({...base,line:'expert status'});
     assert.match(after.text,/OWNER_DISABLED/);
+    const revokedReady=await handleDailyCommand({...base,line:'ready'});
+    assert.equal(revokedReady.kind,'error');assert.match(revokedReady.text,/revoked/);
+    const legacyEnable=await handleDailyCommand({...base,line:'enable'});
+    assert.equal(legacyEnable.kind,'error');assert.match(legacyEnable.text,/revoked/);
+  }finally{ws.cleanup();}
+});
+
+test('evidence preparation preserves the latest retained registry observation',()=>{
+  const ws=workspace();try{
+    const now=Date.now(),policy=dailyPolicy(ws.folders,now);
+    const base={approval:{configurationDigest:policy.configurationDigest},configuration:structuredClone(policy.configuration),
+      attestations:policy.attestations};
+    const windows=base.configuration.externalSources.find((source:any)=>source.kind==='windows-registry');
+    windows.observedAt-=10000;
+    const observation={observedAt:now,remoteStatus:'reported_none_configured',organizationPolicy:'reported_loaded',
+      limitations:'Sanitized synthetic observation for evidence helper regression.'};
+    const prepared=prepareExpertEvidence(policy,base,JSON.stringify(observation),now);
+    const currentWindows=policy.configuration.externalSources.find((source:any)=>source.kind==='windows-registry');
+    assert.equal(prepared.registryObservedAt,currentWindows.observedAt);
+    assert.ok(prepared.observedAt>=now-1);
+  }finally{ws.cleanup();}
+});
+
+test('failed authority write leaves the disabled fence intact',()=>{
+  const ws=workspace();try{
+    const now=Date.now(),policy=dailyPolicy(ws.folders,now);
+    installPolicy(ws.daily,policy,now,false);observeResponse(ws.folders,policy);
+    writeFileSync(join(ws.daily,'daily.disabled'),'disabled','utf8');
+    mkdirSync(join(ws.daily,EXPERT_AUTHORITY_FILE));
+    const result=enableExpert(ws.daily,{...depsFor(ws,canonicalLedger(ws.folders)),now});
+    assert.match(result.text,/failed closed/);
+    assert.equal(readFileSync(join(ws.daily,'daily.disabled'),'utf8'),'disabled');
+    assert.equal(loadDailyState(ws.daily,{...depsFor(ws,canonicalLedger(ws.folders)),now}).disabled,true);
+  }finally{ws.cleanup();}
+});
+
+test('READY and HOLD are mutually exclusive for status',()=>{
+  const ws=workspace();try{
+    const now=Date.now(),policy=dailyPolicy(ws.folders,now);
+    installPolicy(ws.daily,policy,now,false);observeResponse(ws.folders,policy);
+    const deps=depsFor(ws,canonicalLedger(ws.folders));
+    const disabled=expertStatus(ws.daily,{...deps,now});
+    assert.equal(disabled.text.includes('DCO expert: READY'),false);
+    assert.equal(disabled.text.includes('DCO expert: HOLD'),true);
+    writeFileSync(join(ws.daily,'daily.disabled'),'disabled','utf8');
+    const revoked=expertStatus(ws.daily,{...deps,now});
+    assert.equal(revoked.text.includes('DCO expert: READY'),false);
+    assert.equal(revoked.text.includes('DCO expert: HOLD'),true);
+  }finally{ws.cleanup();}
+});
+
+test('disable and re-enable changes generation and invalidates old applicability',()=>{
+  const ws=workspace();try{
+    const now=Date.now(),policy=dailyPolicy(ws.folders,now);
+    installPolicy(ws.daily,policy,now,false);observeResponse(ws.folders,policy);
+    const deps=depsFor(ws,canonicalLedger(ws.folders));enableExpert(ws.daily,{...deps,now});
+    const first=loadDailyState(ws.daily,{...deps,now}),context=dailyContext(ws.consult,'generation-call');
+    const input={task:'Review a public-safe generation question.',mode:'consult' as const,dryRun:false};
+    const oldBinding=dailyConsultApplicability({}, {session:{id:'generation-call'}}, first, context, input, 'generation-call');
+    assert.equal(first.authorityGeneration,readExpertAuthority(ws.daily)?.generation);
+    disableExpert(ws.daily,{...deps,now});enableExpert(ws.daily,{...deps,now});
+    const second=loadDailyState(ws.daily,{...deps,now});
+    assert.notEqual(second.authorityGeneration,first.authorityGeneration);
+    const newBinding=dailyConsultApplicability({}, {session:{id:'generation-call'}}, second, context, input, 'generation-call');
+    assert.notEqual(oldBinding,newBinding);
+  }finally{ws.cleanup();}
+});
+
+test('refresh guidance follows the actual blocker',()=>{
+  const ws=workspace();try{
+    const now=Date.now(),policy=dailyPolicy(ws.folders,now);
+    installPolicy(ws.daily,policy,now,false);observeResponse(ws.folders,policy);
+    const deps=depsFor(ws,canonicalLedger(ws.folders));
+    const missing=refreshExpert(ws.daily,{...deps,now});
+    assert.match(missing.text,/authority is missing/);assert.doesNotMatch(missing.text,/official claude doctor/);
+    writeFileSync(join(ws.daily,'daily.disabled'),'disabled','utf8');
+    const disabled=refreshExpert(ws.daily,{...deps,now});
+    assert.match(disabled.text,/OWNER_DISABLED_OR_REVOKED/);assert.doesNotMatch(disabled.text,/official claude doctor/);
+  }finally{ws.cleanup();}
+});
+
+test('complete cooperative path works after the original hourly policy window',async()=>{
+  const ws=workspace(),telemetryRoot=mkdtempSync(join(tmpdir(),'authority-telemetry-'));
+  try{
+    const store=new TelemetryStore(telemetryRoot);setTelemetryStore(store);
+    const old=Date.now()-2*3600000,policy=dailyPolicy(ws.folders,old);
+    installPolicy(ws.daily,policy,old,false);observeResponse(ws.folders,policy);
+    const deps=depsFor(ws,canonicalLedger(ws.folders));
+    assert.match(enableExpert(ws.daily,{...deps,now:old}).text,/persistent availability enabled/);
+    const h=coopHarness(ws.daily,deps);
+    const result=await h.tool.execute({task:'Review a public-safe availability tradeoff.'},
+      {agent:h.agent,callId:'authority-consult-call',signal:new AbortController().signal});
+    assert.equal(result.status,'completed',JSON.stringify(result));
+    assert.ok(result.candidate&&result.candidate.length>0);
+    const stats=store.stats('last','authority-consult-session').text;
+    assert.match(stats,/observed consultation proposals: 1/);
+    assert.match(stats,/completed=1/);
+  }finally{setTelemetryStore(undefined);ws.cleanup();rmSync(telemetryRoot,{recursive:true,force:true});}
+});
+
+test('invalid authority path is HOLD, never READY',()=>{
+  const ws=workspace();try{
+    const now=Date.now(),policy=dailyPolicy(ws.folders,now);
+    installPolicy(ws.daily,policy,now,false);observeResponse(ws.folders,policy);
+    const deps=depsFor(ws,canonicalLedger(ws.folders));enableExpert(ws.daily,{...deps,now});
+    const authorityPath=join(ws.daily,EXPERT_AUTHORITY_FILE);
+    rmSync(authorityPath,{force:true});mkdirSync(authorityPath);
+    const status=expertStatus(ws.daily,{...deps,now});
+    assert.equal(status.text.includes('DCO expert: READY'),false);
+    assert.equal(status.text.includes('DCO expert: HOLD'),true);
+    assert.match(status.text,/EXPERT_AUTHORITY_INVALID/);
+  }finally{ws.cleanup();}
+});
+
+test('repeated enable is idempotent and preserves generation',()=>{
+  const ws=workspace();try{
+    const now=Date.now(),policy=dailyPolicy(ws.folders,now);
+    installPolicy(ws.daily,policy,now,false);observeResponse(ws.folders,policy);
+    const deps=depsFor(ws,canonicalLedger(ws.folders));enableExpert(ws.daily,{...deps,now});
+    const generation=readExpertAuthority(ws.daily)?.generation;
+    const again=enableExpert(ws.daily,{...deps,now});
+    assert.match(again.text,/already enabled/);
+    assert.equal(readExpertAuthority(ws.daily)?.generation,generation);
   }finally{ws.cleanup();}
 });
 

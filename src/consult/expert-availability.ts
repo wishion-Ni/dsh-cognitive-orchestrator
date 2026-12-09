@@ -1,11 +1,13 @@
-import {createHash} from 'node:crypto';
+import {createHash,randomUUID} from 'node:crypto';
 import {existsSync,lstatSync,readFileSync,unlinkSync,writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {validateDailyPolicy} from './daily-policy.ts';
+import {officialClientObservationDigest,officialClientProvenanceDigest} from './config-evidence.ts';
 
 const sha=(value:string|Buffer)=>createHash('sha256').update(value).digest('hex');
 export const EXPERT_AUTHORITY_FILE='expert-authority.json';
-export const EXPERT_AUTHORITY_KEYS=['version','kind','state','policyDigest','implementationDigest',
+export const EXPERT_REVOKED_FILE='expert-revoked';
+export const EXPERT_AUTHORITY_KEYS=['version','kind','state','generation','policyDigest','implementationDigest',
   'implementationReviewDigest','resourceDigest','executableDigest','environmentDigest','configurationDigest',
   'coverageDigest','responseResultDigest','ownerDomain','baseline','createdAt','lastVerifiedAt'] as const;
 const exact=(value:any,keys:readonly string[])=>!!value&&typeof value==='object'&&!Array.isArray(value)&&
@@ -13,7 +15,7 @@ const exact=(value:any,keys:readonly string[])=>!!value&&typeof value==='object'
 const hex=(value:unknown)=>typeof value==='string'&&/^[a-f0-9]{64}$/.test(value);
 
 export type ExpertAuthority={
-  version:1;kind:'persistent_expert_authority';state:'enabled';
+  version:1;kind:'persistent_expert_authority';state:'enabled';generation:string;
   policyDigest:string;implementationDigest:string;implementationReviewDigest:string;
   resourceDigest:string;executableDigest:string;environmentDigest:string;configurationDigest:string;
   coverageDigest:string;responseResultDigest:string;ownerDomain:'personal'|'organization';
@@ -21,14 +23,15 @@ export type ExpertAuthority={
 };
 
 /** The authority references an installed policy; it never re-observes evidence. */
-export function authorityFromPolicy(policy:any,policyDigest:string,now:number):ExpertAuthority{
+export function authorityFromPolicy(policy:any,policyDigest:string,now:number,generation=randomUUID()):ExpertAuthority{
   if(!Number.isSafeInteger(now)||now<1)throw Error('expert authority time denied');
+  if(typeof generation!=='string'||!/^[a-f0-9-]{36}$/.test(generation))throw Error('expert authority generation denied');
   for(const value of [policyDigest,policy?.implementationDigest,policy?.implementationReviewDigest,
     policy?.resourceDigest,policy?.executableDigest,policy?.environmentDigest,policy?.configurationDigest,
     policy?.coverageDigest,policy?.responseCompatibility?.resultDigest])if(!hex(value))throw Error('expert authority denied');
   if(!['personal','organization'].includes(policy?.ownerDomain)||typeof policy?.baseline!=='string')
     throw Error('expert authority denied');
-  return Object.freeze({version:1,kind:'persistent_expert_authority',state:'enabled',policyDigest,
+  return Object.freeze({version:1,kind:'persistent_expert_authority',state:'enabled',generation,policyDigest,
     implementationDigest:policy.implementationDigest,implementationReviewDigest:policy.implementationReviewDigest,
     resourceDigest:policy.resourceDigest,executableDigest:policy.executableDigest,
     environmentDigest:policy.environmentDigest,configurationDigest:policy.configurationDigest,
@@ -44,7 +47,7 @@ export function readExpertAuthority(root:string):ExpertAuthority|null{
   let value:any;
   try{value=JSON.parse(readFileSync(path,'utf8'));}catch{throw Error('expert authority denied');}
   if(!exact(value,EXPERT_AUTHORITY_KEYS)||value.version!==1||value.kind!=='persistent_expert_authority'||
-    value.state!=='enabled'||!hex(value.policyDigest)||!hex(value.implementationDigest)||
+    value.state!=='enabled'||typeof value.generation!=='string'||!/^[a-f0-9-]{36}$/.test(value.generation)||!hex(value.policyDigest)||!hex(value.implementationDigest)||
     !hex(value.implementationReviewDigest)||!hex(value.resourceDigest)||!hex(value.executableDigest)||
     !hex(value.environmentDigest)||!hex(value.configurationDigest)||!hex(value.coverageDigest)||
     !hex(value.responseResultDigest)||!['personal','organization'].includes(value.ownerDomain)||
@@ -107,3 +110,42 @@ export function deriveExpertPolicy(installed:any,now:number){
 }
 
 export function authorityFile(root:string){return join(root,EXPERT_AUTHORITY_FILE);}
+
+/**
+ * Build a refreshed trusted Manual evidence copy without hand-editing JSON.
+ * The installed policy is authoritative for the retained registry observation;
+ * the new sanitized observation supplies only the new server observation.
+ */
+export function prepareExpertEvidence(currentPolicy:any,baseEvidence:any,observation:any,now:number){
+  if(!currentPolicy?.configuration?.externalSources||!baseEvidence?.configuration?.externalSources||!baseEvidence?.approval||
+    !Number.isSafeInteger(now)||now<1)throw Error('expert evidence denied');
+  const text=typeof observation==='string'?observation:JSON.stringify(observation,null,2);
+  if(typeof text!=='string'||text.length<24||text.length>16384)throw Error('expert evidence denied');
+  let observed:any;try{observed=typeof observation==='string'?JSON.parse(observation):observation;}catch{throw Error('expert evidence denied');}
+  const observedAt=observed?.observedAt;
+  if(!Number.isSafeInteger(observedAt)||observedAt<1||observedAt>now)throw Error('expert evidence time denied');
+  const currentWindows=currentPolicy.configuration.externalSources.find((source:any)=>source?.kind==='windows-registry');
+  const currentServer=currentPolicy.configuration.externalSources.find((source:any)=>source?.kind==='server-managed');
+  const evidence=structuredClone(baseEvidence);
+  const windows=evidence.configuration.externalSources.find((source:any)=>source?.kind==='windows-registry');
+  const server=evidence.configuration.externalSources.find((source:any)=>source?.kind==='server-managed');
+  if(!windows||!server||!currentWindows||!currentServer)throw Error('expert evidence source missing');
+  if(!Number.isSafeInteger(currentWindows.observedAt)||!Number.isSafeInteger(windows.observedAt))
+    throw Error('expert evidence registry missing');
+  windows.observedAt=Math.max(windows.observedAt,currentWindows.observedAt);
+  windows.applicableAt=now;
+  if(observedAt<currentServer.observedAt)throw Error('expert observation regressed');
+  server.observedAt=observedAt;server.applicableAt=now;
+  server.remoteStatus=['reported_none_configured','reported_configured'].includes(observed.remoteStatus)?observed.remoteStatus:'reported_none_configured';
+  server.organizationPolicy=['reported_loaded','not_reported'].includes(observed.organizationPolicy)?observed.organizationPolicy:'not_reported';
+  server.reportDigest=sha(text);
+  server.provenanceDigest=officialClientProvenanceDigest(server.reportDigest,server.observedAt);
+  server.limitations=typeof observed.limitations==='string'&&observed.limitations.trim().length>=24
+    ?observed.limitations.slice(0,1024):'Sanitized observation; raw diagnostic and credentials are not retained.';
+  server.hookCoverage='unknown';server.destinationCoverage='unknown';server.scope='ordinary_public_safe_p0';
+  server.state='current';server.changeStatus='no_known_change';server.compatibility='no_known_incompatibility';
+  server.observationDigest=officialClientObservationDigest(server);
+  evidence.approval.configurationDigest=sha(JSON.stringify(evidence.configuration));
+  return {evidence,reportDigest:server.reportDigest,observedAt,registryObservedAt:windows.observedAt,
+    provenanceDigest:server.provenanceDigest,observationDigest:server.observationDigest};
+}

@@ -8,6 +8,19 @@ const uuid=(v:any)=>typeof v==='string'&&/^[a-f0-9-]{36}$/.test(v);
 // Append-only resource-scoped execution fence. A caller must first establish the
 // trusted fixed root and authority; this module does not authorize a launch.
 // No raw prompt, response, credentials or private metadata is persisted.
+export function inspectManualAttempts(root:string){
+ const canonical=resolve(root);
+ if(lstatSync(canonical).isSymbolicLink()||!lstatSync(canonical).isDirectory()||realpathSync(canonical).toLowerCase()!==canonical.toLowerCase())throw Error('manual record root denied');
+ const file=join(canonical,'manual-execution.sqlite');
+ if(!existsSync(file)||lstatSync(file).isSymbolicLink())throw Error('manual record unavailable');
+ const db=new DatabaseSync(file,{readOnly:true,timeout:0});
+ try{
+  const row=db.prepare('SELECT version FROM metadata').get();
+  if(!row||row.version!==2||db.prepare('PRAGMA quick_check').get()?.quick_check!=='ok')throw Error('manual record integrity');
+  return db.prepare('SELECT task_digest,resource_digest,grant_digest,authorization_digest,allocation_digest,purpose,executable_digest,attempt_id,state,local_closure,frame_state,result_digest,usage,remote,effects,billing,reservation FROM attempts').all().map(r=>({...r}));
+ }finally{db.close();}
+}
+
 export class ManualAttemptRecord {
  #db:DatabaseSync; #closed=false;
  constructor(root:string,mode:'create'|'open'){

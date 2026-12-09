@@ -8,6 +8,8 @@ Status: SELF-010 implementation candidate. Not deployed.
   route, public-safe text, no paid fallback, no automatic retry. Stored as
   `expert-authority.json` in the private Daily root; it references the installed
   policy digest and stable identity fields. It does not expire by the wall clock.
+  Each new authorization has a unique `generation`; disable/re-enable creates a
+  new generation, so old proposals cannot become executable again.
 - **B. Environment Evidence** — executable/configuration/environment identity and
   the official doctor observation. Doctor freshness remains a 24-hour hard bound;
   the original `observedAt` is never renewed by DCO.
@@ -47,11 +49,15 @@ context, not an authorization requiring owner renewal.
   continuity mismatch, unresolved attempt, or ready; includes local/UTC and
   remaining validity.
 - `enable`: owner-only; validates installed policy/evidence and host, then writes
-  the persistent authority and removes the disable marker. It does not run a
-  remote diagnostic and does not widen scope.
-- `disable`: writes the persistent disabled marker and removes the authority.
-- `refresh`: reports the exact owner diagnostic/evidence/policy steps; it never
-  runs `claude doctor` itself.
+  the persistent authority and removes the disable/revocation markers. It does
+  not run a remote diagnostic and does not widen scope. Repeated enable without
+  revocation is idempotent; a new authorization after disable/revocation receives
+  a new generation.
+- `disable`: writes the persistent disabled/revocation markers and removes the
+  authority.
+- `refresh`: reports only the operation needed by the actual blocker; it never
+  runs `claude doctor` itself. A disabled/revoked or missing authority does not
+  trigger a doctor instruction.
 
 ## Policy update preflight
 
@@ -64,14 +70,26 @@ update removes any prior persistent authority; the owner must explicitly run
 
 ## Migration and rollback
 
-Existing SELF-006 users retain their installed policy. After review and
-deployment, the owner runs `/dco expert enable` once. Do not convert the old
-one-hour enablement into persistent authority automatically.
+SELF-010 must not be enabled by reusing the SELF-006 policy. Deployment order is:
 
-Rollback: stop the profile, restore the previous bundles/profile, and remove
-`expert-authority.json`; either restore the previous `daily.enabled`/disable
-markers or leave Daily disabled, then start a new runtime. Never copy or migrate
-the canonical ledger.
+1. Keep Daily disabled.
+2. Prepare a new policy bound to the SELF-010 implementation review and digest,
+   using retained evidence whose original observations are still valid.
+3. If doctor evidence is expired, obtain separate owner authorization and refresh
+   it; do not fabricate or extend `observedAt`.
+4. Validate and update the new policy through the human command surface.
+5. Let the owner explicitly run `/dco expert enable`.
+
+Existing SELF-006 users retain their installed policy until this explicit
+migration. `/dco ready`, `/dco enable`, and `/dco disable` remain legacy
+commands and never create persistent authority. After `/dco expert disable`,
+the `expert-revoked` marker makes `/dco ready` and `/dco enable` refuse until
+`/dco expert enable` is explicitly chosen.
+
+Rollback: stop the profile, restore the SELF-006 Profile, bundles and Skill,
+restore the prior policy, remove `expert-authority.json` and `expert-revoked`,
+leave Daily disabled by default, and start a new runtime. Never copy, rebuild or
+restore the historical canonical ledger.
 
 ## Security boundaries
 
@@ -79,4 +97,6 @@ Native route, no paid fallback, public-safe text, exact task/caller, per-call
 human approval, short-lived grant, ledger append-before-send, unknown-in-flight
 no-retry, and dispatch/publication revalidation are unchanged. The
 `owner_attested_quota_stop` record remains an owner attestation, not an
-independently verified billing control.
+independently verified billing control. Authority generations bind proposals,
+host admission and publication so a disable/re-enable cycle cannot revive an
+old approval.

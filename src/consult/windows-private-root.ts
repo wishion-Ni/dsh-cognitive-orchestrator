@@ -42,7 +42,7 @@ Write-Output 'DCO_PRIVATE_ROOT_OK'
 `;
 function checkWindowsPrivateRoot(root:string,boundary:string,requiredFiles:readonly string[],bootstrapFiles=false){
   if(process.platform!=='win32'||typeof root!=='string'||typeof boundary!=='string'||!isAbsolute(root)||!isAbsolute(boundary)||
-    !Array.isArray(requiredFiles)||requiredFiles.some(x=>typeof x!=='string'||!(['approval.json','configuration.json','consult.initialized','consult.sqlite','writer.sqlite','manual-approval.json','manual-configuration.json','manual-evidence.json','manual-execution.sqlite','dsh-setup.json','package.json','cordis.patch.yml','index.cjs','policy.json','daily.enabled','daily.disabled','expert-authority.json'].includes(x)||
+    !Array.isArray(requiredFiles)||requiredFiles.some(x=>typeof x!=='string'||!(['approval.json','configuration.json','consult.initialized','consult.sqlite','writer.sqlite','manual-approval.json','manual-configuration.json','manual-evidence.json','manual-execution.sqlite','dsh-setup.json','package.json','cordis.patch.yml','index.cjs','policy.json','daily.enabled','daily.disabled','expert-authority.json','expert-revoked'].includes(x)||
       bootstrapFiles&&(['bootstrap-approval.json','bootstrap-configuration.json','bootstrap-association.json'].includes(x)||/^[^\\/:*?"<>|\x00-\x1f]{1,128}\.md$/i.test(x)))))throw Error('private root denied');
   const actualRoot=resolve(root),actualBoundary=resolve(boundary),inside=relative(actualBoundary,actualRoot);
   if(!inside||inside==='..'||inside.startsWith('..'+sep)||isAbsolute(inside))throw Error('private root denied');
@@ -79,7 +79,7 @@ export function verifyWindowsPrivateRoot(root:string,boundary:string,requiredFil
   }
 }
 
-const dailyStorageFiles=new Set(['policy.json','daily.enabled','daily.disabled','expert-authority.json']);
+const dailyStorageFiles=new Set(['policy.json','daily.enabled','daily.disabled','expert-authority.json','expert-revoked']);
 // Daily has its own narrow file whitelist. It reuses the same canonical path,
 // ownership, ACL and file-integrity checks; it cannot request Manual or setup
 // records, and it cannot select an arbitrary storage root.
