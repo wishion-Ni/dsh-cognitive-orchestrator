@@ -124,6 +124,12 @@ export function prepareExpertEvidence(currentPolicy:any,baseEvidence:any,observa
   let observed:any;try{observed=typeof observation==='string'?JSON.parse(observation):observation;}catch{throw Error('expert evidence denied');}
   const observedAt=observed?.observedAt;
   if(!Number.isSafeInteger(observedAt)||observedAt<1||observedAt>now)throw Error('expert evidence time denied');
+  if(observed.diagnostic!=='claude_doctor'||!['reported_none_configured','reported_configured'].includes(observed.remoteStatus)||
+    !['reported_loaded','not_reported'].includes(observed.organizationPolicy)||
+    observed.changeStatus!=='no_known_change'||observed.compatibility!=='no_known_incompatibility'||
+    observed.ownerAttested!==true)throw Error('expert evidence status denied');
+  if(typeof observed.limitations!=='string'||observed.limitations.trim().length<24||observed.limitations.length>1024)
+    throw Error('expert evidence limitations denied');
   const currentWindows=currentPolicy.configuration.externalSources.find((source:any)=>source?.kind==='windows-registry');
   const currentServer=currentPolicy.configuration.externalSources.find((source:any)=>source?.kind==='server-managed');
   const evidence=structuredClone(baseEvidence);
@@ -136,14 +142,13 @@ export function prepareExpertEvidence(currentPolicy:any,baseEvidence:any,observa
   windows.applicableAt=now;
   if(observedAt<currentServer.observedAt)throw Error('expert observation regressed');
   server.observedAt=observedAt;server.applicableAt=now;
-  server.remoteStatus=['reported_none_configured','reported_configured'].includes(observed.remoteStatus)?observed.remoteStatus:'reported_none_configured';
-  server.organizationPolicy=['reported_loaded','not_reported'].includes(observed.organizationPolicy)?observed.organizationPolicy:'not_reported';
+  server.remoteStatus=observed.remoteStatus;
+  server.organizationPolicy=observed.organizationPolicy;
   server.reportDigest=sha(text);
   server.provenanceDigest=officialClientProvenanceDigest(server.reportDigest,server.observedAt);
-  server.limitations=typeof observed.limitations==='string'&&observed.limitations.trim().length>=24
-    ?observed.limitations.slice(0,1024):'Sanitized observation; raw diagnostic and credentials are not retained.';
+  server.limitations=observed.limitations;
   server.hookCoverage='unknown';server.destinationCoverage='unknown';server.scope='ordinary_public_safe_p0';
-  server.state='current';server.changeStatus='no_known_change';server.compatibility='no_known_incompatibility';
+  server.state='current';server.changeStatus=observed.changeStatus;server.compatibility=observed.compatibility;
   server.observationDigest=officialClientObservationDigest(server);
   evidence.approval.configurationDigest=sha(JSON.stringify(evidence.configuration));
   return {evidence,reportDigest:server.reportDigest,observedAt,registryObservedAt:windows.observedAt,

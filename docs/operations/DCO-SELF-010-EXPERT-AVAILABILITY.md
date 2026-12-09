@@ -35,6 +35,29 @@ older, both consultation and `/dco expert enable` fail until the owner refreshes
 evidence. The derived policy expiry is at most one hour, but it is automatic
 context, not an authorization requiring owner renewal.
 
+## Minimal evidence/policy CLI
+
+The local helper prepares evidence and a candidate policy without touching the
+installed policy or running any remote diagnostic:
+
+```powershell
+node --no-warnings scripts/prepare-expert-policy.ts `
+  --policy C:\Users\<owner>\AppData\Local\DCO\consult-private\daily\policy.json `
+  --evidence <trusted-manual-evidence.json> `
+  --observation <sanitized-doctor-observation.json> `
+  --evidence-output <new-private-evidence.json> `
+  --output <new-private-policy.json> `
+  --response-observed-at <original-response-observation-epoch-ms> `
+  --implementation-review <accepted-review-digest> `
+  --review-observed-at <review-observation-epoch-ms> `
+  --now <current-epoch-ms>
+```
+
+It preserves the newest retained registry `observedAt`, requires explicit
+doctor/owner-attested status fields (it never defaults a missing remote status
+to `none configured`), runs the existing renewal preflight, and writes
+create-only files. Install the result through the human commands below.
+
 ## Commands
 
 ```text
@@ -45,9 +68,10 @@ context, not an authorization requiring owner renewal.
 ```
 
 - `status`: read-only; no remote calls; no writes; reports owner-disabled,
-  authority missing/invalid, implementation mismatch, doctor expired,
-  continuity mismatch, unresolved attempt, or ready; includes local/UTC and
-  remaining validity.
+  revoked, authority missing/invalid/ACL-denied, implementation mismatch, doctor
+  expired, continuity mismatch, unresolved attempt, or ready; includes local/UTC
+  and remaining validity. Ledger inspection uses a read-only SQLite connection,
+  never journal-mode initialization.
 - `enable`: owner-only; validates installed policy/evidence and host, then writes
   the persistent authority and removes the disable/revocation markers. It does
   not run a remote diagnostic and does not widen scope. Repeated enable without

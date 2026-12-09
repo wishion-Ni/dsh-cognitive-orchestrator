@@ -1,12 +1,14 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdirSync,mkdtempSync,readFileSync,readdirSync,rmSync,writeFileSync} from 'node:fs';
+import {existsSync,mkdirSync,mkdtempSync,readFileSync,readdirSync,rmSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {dailyPolicy,observeResponse,depsFor,canonicalLedger,installPolicy,unresolvedManualAttempt,workspace} from './fixtures/daily.ts';
+import {dailyPolicy,observeResponse,depsFor,canonicalLedger,installPolicy,unresolvedManualAttempt,workspace,sha} from './fixtures/daily.ts';
+import {canonical} from '../src/contracts.ts';
 import {loadDailyState,enableExpert,disableExpert,expertStatus,refreshExpert,policyRenewalFailures,handleDailyCommand,dailyConsultApplicability} from '../src/consult/daily-host.ts';
 import {dailyContext} from './fixtures/daily.ts';
 import {authorityContinuityFailures,authorityFromPolicy,readExpertAuthority,EXPERT_AUTHORITY_FILE,prepareExpertEvidence} from '../src/consult/expert-availability.ts';
+import {prepareDailyPolicy} from '../scripts/prepare-daily-policy.ts';
 import {validateDailyPolicy} from '../src/consult/daily-policy.ts';
 import {apply as coopApply} from '../src/dsh/coop-tool.ts';
 import {TelemetryStore} from '../src/telemetry/store.ts';
@@ -155,12 +157,15 @@ test('evidence preparation preserves the latest retained registry observation',(
       attestations:policy.attestations};
     const windows=base.configuration.externalSources.find((source:any)=>source.kind==='windows-registry');
     windows.observedAt-=10000;
-    const observation={observedAt:now,remoteStatus:'reported_none_configured',organizationPolicy:'reported_loaded',
-      limitations:'Sanitized synthetic observation for evidence helper regression.'};
+    const observation={observedAt:now,diagnostic:'claude_doctor',remoteStatus:'reported_none_configured',
+      organizationPolicy:'reported_loaded',changeStatus:'no_known_change',compatibility:'no_known_incompatibility',
+      ownerAttested:true,limitations:'Sanitized synthetic observation for evidence helper regression.'};
     const prepared=prepareExpertEvidence(policy,base,JSON.stringify(observation),now);
     const currentWindows=policy.configuration.externalSources.find((source:any)=>source.kind==='windows-registry');
     assert.equal(prepared.registryObservedAt,currentWindows.observedAt);
     assert.ok(prepared.observedAt>=now-1);
+    const missingStatus={...observation,remoteStatus:undefined};
+    assert.throws(()=>prepareExpertEvidence(policy,base,JSON.stringify(missingStatus),now),/evidence status denied/);
   }finally{ws.cleanup();}
 });
 
@@ -264,6 +269,57 @@ test('repeated enable is idempotent and preserves generation',()=>{
     const again=enableExpert(ws.daily,{...deps,now});
     assert.match(again.text,/already enabled/);
     assert.equal(readExpertAuthority(ws.daily)?.generation,generation);
+  }finally{ws.cleanup();}
+});
+
+test('last-stage enable fault keeps the disabled fence and never falls back to legacy enabled',()=>{
+  const ws=workspace();try{
+    const now=Date.now(),policy=dailyPolicy(ws.folders,now);
+    installPolicy(ws.daily,policy,now,true);observeResponse(ws.folders,policy);
+    const deps={...depsFor(ws,canonicalLedger(ws.folders)),transitionFault:(stage:string)=>{
+      if(stage==='expert-before-fence-removal')throw Error('synthetic final fault');
+    }};
+    const result=enableExpert(ws.daily,{...deps,now});
+    assert.match(result.text,/failed closed/);
+    assert.equal(existsSync(join(ws.daily,'daily.disabled')),true);
+    assert.equal(readExpertAuthority(ws.daily),null);
+    const state=loadDailyState(ws.daily,{...deps,now});
+    assert.equal(state.disabled,true);assert.equal(state.enabled,false);
+  }finally{ws.cleanup();}
+});
+
+test('authority root ACL denial is HOLD, never READY',()=>{
+  const ws=workspace();try{
+    const now=Date.now(),policy=dailyPolicy(ws.folders,now);
+    installPolicy(ws.daily,policy,now,false);observeResponse(ws.folders,policy);
+    const deps=depsFor(ws,canonicalLedger(ws.folders));enableExpert(ws.daily,{...deps,verifyRoot:false,now});
+    const status=expertStatus(ws.daily,{...deps,verifyRoot:true,now});
+    assert.equal(status.text.includes('DCO expert: READY'),false);
+    assert.equal(status.text.includes('DCO expert: HOLD'),true);
+  }finally{ws.cleanup();}
+});
+
+test('evidence helper -> prepareDailyPolicy -> continuity preflight is complete offline',()=>{
+  const ws=workspace();try{
+    const now=Date.now(),policy=dailyPolicy(ws.folders,now);
+    policy.inputDigest=sha(canonical({scope:'daily-public-safe-text'}));
+    policy.sessionDigest=sha(canonical({scope:'daily-caller-session'}));
+    policy.dshConfigDigest=sha(canonical({scope:'daily-caller-context'}));
+    const base={approval:{policyAdopted:true,resourceAuthorized:true,nativeRoute:true,noTools:true,retentionApproved:true,
+      noMaterialConflict:true,residualRiskAuthorized:true,allocationAuthorized:true,manualApproved:true,implementationReviewed:true,
+      disclosureAuthorized:true,resourceDigest:policy.resourceDigest,executable:policy.executable,executableDigest:policy.executableDigest,
+      executableVersion:policy.executableVersion,model:policy.model,coverageDigest:policy.coverageDigest,
+      responseEvidenceDigest:policy.responseCompatibility.resultDigest,configurationDigest:policy.configurationDigest,
+      coordinatorProvider:policy.coordinatorProvider,coordinatorModel:policy.coordinatorModel,economicEvidence:policy.economicEvidence,
+      baseline:policy.baseline},configuration:structuredClone(policy.configuration),attestations:policy.attestations};
+    const observation={observedAt:now,diagnostic:'claude_doctor',remoteStatus:'reported_none_configured',
+      organizationPolicy:'reported_loaded',changeStatus:'no_known_change',compatibility:'no_known_incompatibility',
+      ownerAttested:true,limitations:'Sanitized synthetic observation for CLI helper offline regression.'};
+    const refreshed=prepareExpertEvidence(policy,base,JSON.stringify(observation),now);
+    const prepared=prepareDailyPolicy(refreshed.evidence,{folders:ws.folders,responseObservedAt:policy.responseCompatibility.observedAt,
+      implementationReview:policy.implementationReview.referenceDigest,reviewObservedAt:policy.implementationReview.observedAt,
+      now,cooperativeAuthorized:true});
+    assert.deepEqual(policyRenewalFailures(prepared.policy,policy,{refresh:true}),[]);
   }finally{ws.cleanup();}
 });
 

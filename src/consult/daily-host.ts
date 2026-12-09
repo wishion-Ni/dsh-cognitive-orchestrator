@@ -14,7 +14,7 @@ import {ManualAttemptRecord,inspectManualAttempts} from './manual-record.ts';
 import {manualArgv} from './manual-manifest.ts';
 import {verifyExecutable as verifyManualExecutable} from './manual-host.ts';
 import {resolveWindowsHostFolders,verifyDailyPrivateRoot,verifyWindowsPrivateRoot} from './windows-private-root.ts';
-import {EXPERT_AUTHORITY_FILE,EXPERT_REVOKED_FILE,authorityContinuityFailures,deriveExpertPolicy,readExpertAuthority,removeExpertAuthority,writeExpertAuthority,authorityFromPolicy} from './expert-availability.ts';
+import {EXPERT_AUTHORITY_FILE,EXPERT_REVOKED_FILE,authorityContinuityFailures,deriveExpertPolicy,readExpertAuthority,removeExpertAuthority,authorityFromPolicy} from './expert-availability.ts';
 import {observeConsultation} from '../telemetry/current.ts';
 
 const sha=(v:string|Buffer)=>createHash('sha256').update(v).digest('hex');
@@ -46,6 +46,7 @@ function readBounded(path:string,max:number){
 function writeNew(path:string,text:string){
   const fd=openSync(path,'wx');try{writeFileSync(fd,text,'utf8');fsyncSync(fd);}finally{closeSync(fd);}
 }
+function depsFault(options:DailyOptions,stage:string){options.transitionFault?.(stage);}
 
 export type DailyConsultInput={task:string;mode:'consult'|'review'|'solve'|'critique'|'investigate';dryRun:boolean;origin?:'daily'|'cooperative'};
 export type DailyState={
@@ -508,7 +509,7 @@ function writeVerifiedFile(path:string,text:string){
 
 function ensureTransitionFence(root:string,deps:DailyOptions){
   const path=join(root,'daily.disabled');
-  if(!existsSync(path))writeNew(path,'disabled');
+  if(!existsSync(path))writeVerifiedFile(path,'disabled');
   verifyDailyStateFiles(root,deps);
 }
 
@@ -711,7 +712,11 @@ export function expertStatus(root:string,options:DailyOptions={}){
   const impl=implementationDigest();
   if(historical.policy.implementationDigest!==impl)lines.push('BLOCKER: IMPLEMENTATION_MISMATCH');
   let authority:any=null,authorityFailure:string|null=null;
-  try{authority=readExpertAuthority(root);}catch(error){authorityFailure=String((error as Error)?.message??'authority invalid');}
+  if(existsSync(join(root,EXPERT_AUTHORITY_FILE))){
+    try{if(options.verifyRoot!==false)verifyDailyPrivateRoot(root,parse(root).root,[EXPERT_AUTHORITY_FILE]);}
+    catch{authorityFailure='authority ACL/path denied';}
+  }
+  if(!authorityFailure){try{authority=readExpertAuthority(root);}catch(error){authorityFailure=String((error as Error)?.message??'authority invalid');}}
   const official=historical.policy.configuration?.externalSources?.find((source:any)=>source?.kind==='server-managed');
   const doctorObserved=official?.observedAt;
   if(!Number.isSafeInteger(doctorObserved)||now-doctorObserved>=86400000)lines.push('BLOCKER: DOCTOR_EXPIRED');
@@ -779,25 +784,49 @@ export function enableExpert(root:string,options:DailyOptions={}){
       }catch(error){return {kind:'error' as const,text:'DCO expert: '+hostFailure(error)};}
     }
   }
-  try{
-    const host=verifyHostPolicy(state,{...options,now});
-    if(host.recordConflict)return {kind:'error' as const,text:'DCO expert: unresolved attempt blocked enable'};
-  }catch(error){return {kind:'error' as const,text:'DCO expert: '+hostFailure(error)};}
+  const authorityPath=join(root,EXPERT_AUTHORITY_FILE),disabledPath=join(root,'daily.disabled'),revokedPath=join(root,EXPERT_REVOKED_FILE);
+  const enabledPath=join(root,'daily.enabled');
+  const priorEnabled=existsSync(enabledPath)?readFileSync(enabledPath,'utf8'):null;
   const generation=existing&&!priorDisabled&&!priorRevoked?existing.generation:randomUUID();
+  let wroteAuthority=false,removedLegacy=false;
   try{
-    writeExpertAuthority(root,authorityFromPolicy(historical.policy,historical.policyDigest,now,generation));
-    if(priorDisabled)unlinkSync(join(root,'daily.disabled'));
-    if(priorRevoked)unlinkSync(join(root,EXPERT_REVOKED_FILE));
-    const final=loadDailyState(root,{...options,now});
-    if(!final.enabled||final.disabled||final.authorizationMode!=='persistent'||final.authorityGeneration!==generation)
-      throw Error('final host check failed');
+    // Fence first: no non-idempotent authority transition starts while legacy
+    // enablement can still be observed as active.
+    ensureTransitionFence(root,options);
+    depsFault(options,'expert-after-fence');
+    const host=verifyHostPolicy(state,{...options,now});
+    if(host.recordConflict)throw Error('unresolved attempt');
+    depsFault(options,'expert-after-host');
+    if(existsSync(authorityPath)){
+      const stat=lstatSync(authorityPath);
+      if(stat.isSymbolicLink()||!stat.isFile())throw Error('authority path denied');
+    }
+    writeVerifiedFile(authorityPath,JSON.stringify(authorityFromPolicy(historical.policy,historical.policyDigest,now,generation)));
+    wroteAuthority=true;
+    const verified=readExpertAuthority(root);
+    if(!verified||verified.generation!==generation)throw Error('authority readback failed');
+    if(options.verifyRoot!==false)verifyDailyPrivateRoot(root,parse(root).root,[EXPERT_AUTHORITY_FILE]);
+    depsFault(options,'expert-after-authority-write');
+    if(priorEnabled!==null){unlinkSync(enabledPath);removedLegacy=true;}
+    const finalHost=verifyHostPolicy({...state,authorityGeneration:generation},{...options,now});
+    if(finalHost.recordConflict)throw Error('record conflict');
+    depsFault(options,'expert-before-fence-removal');
+    if(existsSync(revokedPath))unlinkSync(revokedPath);
+    depsFault(options,'expert-before-final-fence');
+    // Final commit: all fallible checks are complete. Only the last fence
+    // removal remains; a failure here is rolled back below.
+    unlinkSync(disabledPath);
     return {kind:'success' as const,text:'DCO expert: persistent availability enabled; generation '+generation+
       '; policy '+historical.policyDigest+'; derived validity until '+isoTime(derived.expiresAt)};
-  }catch{
-    try{removeExpertAuthority(root);}catch{}
-    if(priorDisabled&&!existsSync(join(root,'daily.disabled'))){try{writeNew(join(root,'daily.disabled'),'disabled');}catch{}}
-    if(priorRevoked&&!existsSync(join(root,EXPERT_REVOKED_FILE))){try{writeNew(join(root,EXPERT_REVOKED_FILE),'revoked');}catch{}}
-    return {kind:'error' as const,text:'DCO expert: enable failed closed; disabled state retained'};
+  }catch(error){
+    // Keep/recreate the fence before any other recovery. The command must never
+    // report failure while an old legacy enablement remains usable.
+    if(!existsSync(disabledPath)){try{writeVerifiedFile(disabledPath,'disabled');}catch{try{unlinkSync(enabledPath);}catch{}}}
+    if(!existsSync(revokedPath)&&priorRevoked){try{writeVerifiedFile(revokedPath,'revoked');}catch{}}
+    if(wroteAuthority){try{unlinkSync(authorityPath);}catch{}}
+    if(removedLegacy&&priorEnabled!==null){try{writeVerifiedFile(enabledPath,priorEnabled);}catch{}}
+    if(!existsSync(disabledPath)){try{unlinkSync(enabledPath);}catch{}}
+    return {kind:'error' as const,text:'DCO expert: enable failed closed ('+String((error as Error)?.message??'transition')+'); disabled state retained'};
   }
 }
 
@@ -827,7 +856,7 @@ export function refreshExpert(root:string,options:DailyOptions={}){
     status.text.includes('ENVIRONMENT_DENIED')||status.text.includes('EVIDENCE_CONTINUITY_MISMATCH'))
     actions.push('re-inspect the changed environment/configuration and prepare/update policy');
   if(status.text.includes('UNRESOLVED_ATTEMPT'))actions.push('resolve the existing ledger attempt explicitly; do not retry');
-  if(status.text.includes('DOCTOR_EXPIRED'))actions.push('owner runs one official claude doctor; capture sanitized observation; prepare/update policy; run /dco expert enable');
+  if(status.text.includes('DOCTOR_EXPIRED'))actions.push('owner runs one official claude doctor; then: node --no-warnings scripts/prepare-expert-policy.ts --policy <installed-policy> --evidence <trusted-evidence> --observation <sanitized-observation> --evidence-output <new-evidence> --output <new-policy> --response-observed-at <original-response-epoch> --implementation-review <review-digest> --review-observed-at <review-epoch> --now <current-epoch>; then /dco policy update and /dco expert enable');
   if(actions.length===0)return {kind:'success' as const,text:status.text};
   return {kind:'success' as const,text:'DCO expert: required actions\n- '+actions.join('\n- ')+'\n\n'+status.text};
 }
