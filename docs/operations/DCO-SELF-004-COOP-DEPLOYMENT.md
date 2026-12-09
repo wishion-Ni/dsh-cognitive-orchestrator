@@ -103,17 +103,21 @@ The current native harness already proves:
 - candidate in the same Agent's next model request;
 - Fast Path remains one normal model call.
 
-For a later actual GUI inert acceptance in a disposable Profile:
+For a later actual GUI inert acceptance in a disposable Profile, split the
+checks so the production bundle never reaches a real backend:
 
-1. Install both bundles and a test-only inert backend only after owner
-   authorization of that test setup.
-2. Ask DeepSeek to invoke `dco_consult` for a public-safe task.
-3. Verify the native approval card displays the full exact task.
-4. Reject once and verify no backend invocation.
-5. Approve once in the inert profile and verify the candidate appears in the
-   same Agent's continuation; verify no real Claude process or Provider call.
-6. Confirm a second approval for the same call cannot dispatch.
-7. Restore the Profile to the v0.1 rollback state.
+1. Install both bundles in the disposable Profile only after owner
+   authorization, enable a current policy, and ask DeepSeek to invoke
+   `dco_consult` for a public-safe task.
+2. Verify the native approval card displays the complete exact task.
+3. Choose Reject and verify no backend invocation. Repeat with close/cancel.
+4. Confirm the native harness's Approve path (already implemented with an inert
+   backend) for candidate-in-loop continuation, duplicate-call rejection and
+   Fast Path.
+5. A full GUI Approve-and-continue inert test requires a separate test-only
+   bundle/Profile that injects a synthetic backend under the offline guard; it
+   is not part of the production bundle and is not authorized by this round.
+6. Restore the Profile to the v0.1 rollback state.
 
 Do not use a real Claude call for GUI inert acceptance. Any real live test is a
 separate owner authorization after this deployment review.
