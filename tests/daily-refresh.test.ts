@@ -79,7 +79,7 @@ test('refresh rejects a changed configuration inventory as material change',asyn
     const h={ctx:{} as any,agent:{session:{id:'refresh-material'}} as any};
     const r=await handleDailyCommand({ctx:h.ctx,agent:h.agent,line:'policy update '+path,signal:new AbortController().signal,root:ws.daily,
       deps:{...depsFor(ws,canonicalLedger(ws.folders)),verifyRoot:false,verifyExecutable:()=>{},verifyConfiguration:()=>{}}});
-    assert.equal(r.kind,'error');assert.match(r.text,/POLICY_STALE/);
+    assert.equal(r.kind,'error');assert.match(r.text,/POLICY_UPDATE_REJECTED: configuration.entries/);
   }finally{ws.cleanup();}
 });
 
@@ -97,7 +97,7 @@ test('refresh rejects an older doctor observation instead of fabricating freshne
     const h={ctx:{} as any,agent:{session:{id:'refresh-older'}} as any};
     const r=await handleDailyCommand({ctx:h.ctx,agent:h.agent,line:'policy update '+path,signal:new AbortController().signal,root:ws.daily,
       deps:{...depsFor(ws,canonicalLedger(ws.folders)),verifyRoot:false,verifyExecutable:()=>{},verifyConfiguration:()=>{}}});
-    assert.equal(r.kind,'error');assert.match(r.text,/POLICY_STALE/);
+    assert.equal(r.kind,'error');assert.match(r.text,/POLICY_UPDATE_REJECTED: source.server-managed.observedAt/);
   }finally{ws.cleanup();}
 });
 
@@ -111,6 +111,6 @@ test('refresh rejects a changed economic evidence kind without review',async()=>
     const h={ctx:{} as any,agent:{session:{id:'refresh-economic'}} as any};
     const r=await handleDailyCommand({ctx:h.ctx,agent:h.agent,line:'policy update '+path,signal:new AbortController().signal,root:ws.daily,
       deps:{...depsFor(ws,canonicalLedger(ws.folders)),verifyRoot:false,verifyExecutable:()=>{},verifyConfiguration:()=>{}}});
-    assert.equal(r.kind,'error');assert.match(r.text,/POLICY_STALE/);
+    assert.equal(r.kind,'error');assert.match(r.text,/POLICY_UPDATE_REJECTED: economic.kind, economic.source, economic.assertion/);
   }finally{ws.cleanup();}
 });

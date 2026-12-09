@@ -19,7 +19,7 @@ export function apply(ctx:any,testOptions?:{root?:string;deps?:any}){
   const dispose=ctx.commands.register({
     name:'dco',
     description:'DCO bounded Claude consultation (human-initiated; Daily is default-off).',
-    input:{hint:'ready | consult [--dry-run] [--mode review] <task> | status | enable | disable | policy template|validate|install|update|renew | stats [session|last|today|week] | stats clear | feedback <proposalId> <0-4>'},
+    input:{hint:'ready | consult [--dry-run] [--mode review] <task> | status | enable | disable | expert status|enable|disable|refresh | policy template|validate|install|update|renew | stats [session|last|today|week] | stats clear | feedback <proposalId> <0-4>'},
     async handler(invocation:any){
       const raw=String(invocation.rawInput??'').trim();
       if(/^(stats|feedback)(?:\s|$)/.test(raw)){

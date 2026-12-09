@@ -7,6 +7,7 @@ const files=['src/contracts.ts','src/evidence.ts','src/run.ts','src/providers/mo
  'src/providers/manual-process.ts','src/providers/manual-response.ts','src/providers/manual-inert.ts','src/consult/capture.ts',
  'src/consult/cancellation.ts','src/consult/file-integrity.ts','src/consult/code-integrity.ts','src/consult/operator.ts','src/consult/config-evidence.ts','src/consult/manual-host.ts','src/consult/manual-manifest.ts',
  'src/consult/manual-record.ts','src/consult/operator-evidence.ts','src/consult/windows-private-root.ts',
+ 'src/consult/expert-availability.ts',
  'src/providers/claude-launch.ts','src/providers/daily-backend.ts','src/consult/daily-policy.ts','src/consult/daily-process.ts',
  'src/consult/daily-host.ts','src/dsh/daily-plugin.ts','bundle/dco-daily/package.json','bundle/dco-daily/cordis.patch.yml',
  'bundle/dco-daily/index.js','bundle/dco-daily/client.js',
