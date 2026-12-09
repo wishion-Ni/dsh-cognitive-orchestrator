@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {canonical,digest} from '../src/contracts.ts';
-import {buildDailyBundle,dailyPolicyTemplate,validateDailyBundle,validateDailyPolicy} from '../src/consult/daily-policy.ts';
+import {DAILY_APPROVAL_WINDOW_MS,DAILY_PROCESS_DEADLINE_MS,buildDailyBundle,dailyPolicyTemplate,validateDailyBundle,validateDailyPolicy} from '../src/consult/daily-policy.ts';
 import {manualInputDigest} from '../src/consult/operator-evidence.ts';
 import {dailyContext,dailyPolicy,sha,workspace} from './fixtures/daily.ts';
 
@@ -37,6 +37,9 @@ test('daily builder derives exact empty-input scope, session, route and environm
     assert.equal(b.approval.dshConfigDigest,sha(ctx.config));
     assert.equal(b.approval.environmentDigest,p.environmentDigest);
     assert.equal(b.approval.policyConfigurationDigest,p.configurationDigest);
+    assert.equal(b.approval.expiresAt-b.approval.issuedAt,DAILY_APPROVAL_WINDOW_MS);
+    assert.ok(DAILY_PROCESS_DEADLINE_MS<DAILY_APPROVAL_WINDOW_MS);
+    assert.equal(b.controllerOptions.budget.deadline,new Date(now+DAILY_APPROVAL_WINDOW_MS).toISOString());
     const official=b.configuration.externalSources.find((s:any)=>s.kind==='server-managed');
     const stableOfficial=p.configuration.externalSources.find((s:any)=>s.kind==='server-managed');
     assert.equal(official.inputDigest,b.approval.inputDigest);
@@ -60,7 +63,7 @@ test('daily bundle rejects wrong session, route, expired approval and absent evi
     const wrong=structuredClone(ctx);wrong.selection={provider:'deepseek-account',model:'other'};
     wrong.expected={...wrong.expected,selection:wrong.selection};wrong.config=canonical(wrong.expected);
     assert.throws(()=>validateDailyBundle(b,p,wrong,now));
-    assert.throws(()=>validateDailyBundle(b,p,ctx,now+70000));
+    assert.throws(()=>validateDailyBundle(b,p,ctx,b.approval.expiresAt+1));
     const changedActual=structuredClone(b);changedActual.approval.inputDigest='0'.repeat(64);
     assert.throws(()=>validateDailyBundle(changedActual,p,ctx,now));
     const changedReview=structuredClone(b);changedReview.approval.implementationReviewDigest='0'.repeat(64);

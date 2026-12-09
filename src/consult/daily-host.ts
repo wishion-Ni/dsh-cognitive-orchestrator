@@ -7,7 +7,7 @@ import {createDcoProvider} from '../dsh/provider.ts';
 import {SyntheticReleaseAuthority} from '../dsh/release.ts';
 import {createDailyBackend} from '../providers/daily-backend.ts';
 import {implementationDigest} from './code-integrity.ts';
-import {buildDailyBundle,dailyContext,dailyPolicyTemplate,validateDailyBundle,validateDailyPolicy} from './daily-policy.ts';
+import {DAILY_APPROVAL_WINDOW_MS,DAILY_PROCESS_DEADLINE_MS,buildDailyBundle,dailyContext,dailyPolicyTemplate,validateDailyBundle,validateDailyPolicy} from './daily-policy.ts';
 import {manualExecutionEnvironment,manualEnvironmentDigest,verifyConfigurationEvidence} from './config-evidence.ts';
 import {ManualAttemptRecord} from './manual-record.ts';
 import {manualArgv} from './manual-manifest.ts';
@@ -201,7 +201,7 @@ function buildPlan(state:DailyState,bundle:any,deps:DailyDeps,revalidate:(attemp
   return {root:state.root,ledgerRoot:state.ledgerRoot,approval:bundle.approval,approvalJson:JSON.stringify(bundle.approval),
     executable:state.policy.executable,argv:deps.argv??manualArgv(state.policy.model),cwd:deps.cwd??state.cwd,
     env:deps.env??state.env,stdoutLimit:65536,stderrLimit:16384,
-    deadlineMs:deps.deadlineMs??60000,cleanupMs:1000,lastFailure:null,revalidateHost:revalidate,
+    deadlineMs:deps.deadlineMs??DAILY_PROCESS_DEADLINE_MS,cleanupMs:1000,lastFailure:null,revalidateHost:revalidate,
     verifyLedger:()=>{if(deps.verifyRoot!==false)verifyWindowsPrivateRoot(state.ledgerRoot,parse(state.ledgerRoot).root,['manual-execution.sqlite']);}};
 }
 
@@ -234,7 +234,7 @@ async function execute(ctx:any,agent:any,state:DailyState,bundle:any,context:any
       purpose:bundle.controllerOptions.host.purpose,audience:bundle.controllerOptions.host.audience,
       classification:bundle.controllerOptions.host.classification,grantId:bundle.controllerOptions.grant.id,
       baseline:bundle.controllerOptions.host.baseline,inputHashes:bundle.controllerOptions.grant.inputHashes,generation:0},
-    allowedTargets:['session-history','result-observer','coordinator'],pendingTtlMs:75000,trustedBackend:backend,
+    allowedTargets:['session-history','result-observer','coordinator'],pendingTtlMs:DAILY_APPROVAL_WINDOW_MS,trustedBackend:backend,
   });
   const controller=new OfflineController({...bundle.controllerOptions,trustedBackend:backend,clock:()=>Date.now()});
   const owned=createDcoProvider(()=>controller,{safeFailures:false});

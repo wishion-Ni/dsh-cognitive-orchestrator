@@ -16,6 +16,10 @@ export const DAILY_ATTESTATION_KINDS=Object.freeze([
 ]);
 
 export const DAILY_RECIPIENT_SCOPE='caller-session-public-safe-text';
+// A real Claude response can approach the old 60s process deadline; leave a
+// bounded publication margin so the release check is not raced by teardown.
+export const DAILY_APPROVAL_WINDOW_MS=90_000;
+export const DAILY_PROCESS_DEADLINE_MS=75_000;
 
 export type DailyPolicy={
   version:2;mode:'daily';resourceDigest:string;nativeRoute:'native_team_subscription';provider:'official-claude-code';
@@ -163,7 +167,7 @@ export function buildDailyBundle(policy:DailyPolicy,input:DailyRequestInput,cont
   const request=structuredClone({mode:input.mode,objective:input.task.slice(0,240),bottleneck:input.task,
     facts:[],inputRefs:[],requestedScope:[],acceptanceCriteria:['Return a bounded finding with assumptions and uncertainty.']});
   validateRequest(request);
-  const issuedAt=now,expiresAt=Math.min(p.expiresAt,now+60000);
+  const issuedAt=now,expiresAt=Math.min(p.expiresAt,now+DAILY_APPROVAL_WINDOW_MS);
   const host={taskId,baseline:p.baseline,resourceId:p.resourceDigest,provider:p.provider,adapterVersion:p.adapterVersion,
     purpose:'daily-consultation',audience:'private-host',classification:p.classification,depth:0,implementer:'deepseek'};
   const grant={id:grantId,taskId,resourceId:p.resourceDigest,ownerDomain:p.ownerDomain,purpose:host.purpose,
@@ -174,7 +178,7 @@ export function buildDailyBundle(policy:DailyPolicy,input:DailyRequestInput,cont
   const capability={provider:p.provider,adapterVersion:p.adapterVersion,evidence:'daily-policy',
     checkedAt:new Date(p.issuedAt).toISOString(),validUntil:new Date(p.expiresAt).toISOString(),mockOnly:false,scopes:[],disclosure:'verified'};
   const budget={maxDelegations:1,maxAttempts:1,maxDepth:0,maxContextBytes:32768,
-    deadline:new Date(issuedAt+60000).toISOString(),reviewReserve:0};
+    deadline:new Date(issuedAt+DAILY_APPROVAL_WINDOW_MS).toISOString(),reviewReserve:0};
   const argv=manualArgv(p.model),argvDigest=sha(JSON.stringify(argv));
   const controllerOptions={host,grant,capability,budget,inputs:{}};
   const inputDigest=manualInputDigest(controllerOptions,request);
@@ -217,7 +221,7 @@ export function validateDailyBundle(bundle:any,policy:DailyPolicy,context:any,no
     !hex(a.policyDigest)||!hex(a.attestationsDigest)||!text(a.grantId,1,256)||!text(a.taskId,1,256)||
     !text(a.coordinatorProvider,1,256)||!text(a.coordinatorModel,1,256)||typeof a.executable!=='string'||!hex(a.executableDigest)||
     a.executableVersion!=='2.1.334'||typeof a.model!=='string'||!Number.isSafeInteger(a.issuedAt)||!Number.isSafeInteger(a.expiresAt)||
-    a.issuedAt>now||now>=a.expiresAt||a.expiresAt-a.issuedAt>60000||a.resourceDigest!==p.resourceDigest||
+    a.issuedAt>now||now>=a.expiresAt||a.expiresAt-a.issuedAt>DAILY_APPROVAL_WINDOW_MS||a.resourceDigest!==p.resourceDigest||
     a.policyDigest!==sha(canonical(p))||a.executable!==p.executable||a.executableDigest!==p.executableDigest||a.model!==p.model||
     a.coordinatorProvider!==p.coordinatorProvider||a.coordinatorModel!==p.coordinatorModel||a.environmentDigest!==p.environmentDigest||
     a.policyConfigurationDigest!==p.configurationDigest||a.coverageDigest!==p.coverageDigest||a.implementationDigest!==p.implementationDigest||
