@@ -173,19 +173,18 @@ function exactTurn(events:readonly any[]):ExactTurn|undefined{
 }
 
 function collectSamples(events:readonly any[]):{samples:UsageValues[];ambiguous:boolean}{
-  const samples:UsageValues[]=[],seen=new Set<string>();
-  let ambiguous=false;
+  const samples:UsageValues[]=[],seenAttempts=new Set<number>();
+  let ambiguous=false,attempt=-1;
   for(const event of events){
+    if(event?.type==='step/start'||event?.type==='llm/retry-started'){attempt++;continue;}
     if(event?.type!=='assistant/attempt'&&event?.type!=='assistant/message')continue;
     const sample=usageOfEvent(event);
     if(!sample)continue;
-    let key:string|null=null;
-    if(Number.isSafeInteger(event.seq))key='seq:'+event.seq;
-    else if(Number.isSafeInteger(event.data?.turn)&&Number.isSafeInteger(event.data?.step))
-      key='attempt:'+event.data.turn+':'+event.data.step+':'+event.type;
-    if(key===null){ambiguous=true;continue;}
-    if(seen.has(key)){ambiguous=true;continue;}
-    seen.add(key);samples.push(sample);
+    if(attempt<0||!Number.isSafeInteger(event.data?.turn)||!Number.isSafeInteger(event.data?.step)){
+      ambiguous=true;continue;
+    }
+    if(seenAttempts.has(attempt)){ambiguous=true;continue;}
+    seenAttempts.add(attempt);samples.push(sample);
   }
   return {samples,ambiguous};
 }

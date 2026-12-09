@@ -79,9 +79,10 @@ test('attempt usage can be read from a stream when the message carries no direct
 
 test('duplicate or replayed settlements never become a complete exact total',()=>{
   const duplicate=foldTurnUsage([
-    {type:'turn/start',data:{turn:1}},{type:'step/start',data:{turn:1,step:1}},message(4,2),
-    {type:'assistant/message',data:{turn:1,step:1,message:{source:{provider:'deepseek-account',model:'deepseek-flash'}},usage:usage(4,2)}},
-    {type:'step/end',data:{turn:1,step:1}},{type:'turn/end',data:{turn:1,reason:{kind:'completed'}}},
+    {type:'turn/start',data:{turn:1},seq:1},{type:'step/start',data:{turn:1,step:1},seq:2},
+    {...message(4,2),seq:10},
+    {...message(4,2),seq:11},
+    {type:'step/end',data:{turn:1,step:1},seq:12},{type:'turn/end',data:{turn:1,reason:{kind:'completed'}},seq:13},
   ]);
   assert.equal(duplicate.coverage,'partial');assert.equal(duplicate.usage.totalTokens,null);
   assert.equal(duplicate.known.inputTokens,null);assert.equal(duplicate.known.totalTokens,null);

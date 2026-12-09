@@ -66,9 +66,10 @@ export function apply(ctx:any,testOptions?:{root?:string;deps?:any;proposalTtlMs
       const task=args.task;
       const startedWall=Date.now(),startedMono=performance.now();
       let decisionWall:number|null=null,decisionMono:number|null=null;
-      const observe=(status:'completed'|'unavailable'|'declined'|'expired'|'cancelled'|'unknown',extra:any={})=>{
+      const observe=(status:'completed'|'unavailable'|'declined'|'expired'|'cancelled'|'unknown',
+        extra:{dispatchStarted:boolean|null}&Record<string,any>)=>{
         observeConsultation({mode:'cooperative',sessionId:String(originalSession.id),proposalId,status,
-          dispatchStarted:extra.dispatchStarted===true?true:extra.dispatchStarted===false?false:null,
+          dispatchStarted:extra.dispatchStarted,
           proposedAt:startedWall,decisionAt:decisionWall,completedAt:Date.now(),
           proposalToDecisionMs:decisionMono===null?null:Math.max(0,decisionMono-startedMono),
           decisionToResultMs:decisionMono===null?null:Math.max(0,performance.now()-decisionMono),
@@ -81,15 +82,15 @@ export function apply(ctx:any,testOptions?:{root?:string;deps?:any;proposalTtlMs
         state=loadDailyState(consultRoot,{...deps,now});
         if(!state.configured||!state.enabled||state.disabled||state.policy.cooperativeAuthorized!==true||
           state.policy.implementationDigest!==implementationDigest()){
-          observe('unavailable',{code:'disabled'});
+          observe('unavailable',{code:'disabled',dispatchStarted:false});
           return {status:'unavailable',proposalId,dispatchStarted:false,reason:'Cooperative consultation is not authorized or is disabled.'};
         }
         context=dailyContext(ctx,originalAgent);
         if(context.selection.provider!==state.policy.coordinatorProvider||context.selection.model!==state.policy.coordinatorModel){
-          observe('unavailable',{code:'route_mismatch'});
+          observe('unavailable',{code:'route_mismatch',dispatchStarted:false});
           return {status:'unavailable',proposalId,dispatchStarted:false,reason:'The current route does not match the Daily policy.'};
         }
-      }catch{observe('unavailable',{code:'policy_stale'});return {status:'unavailable',proposalId,dispatchStarted:false,reason:'Daily is disabled or its policy is not current.'};}
+      }catch{observe('unavailable',{code:'policy_stale',dispatchStarted:false});return {status:'unavailable',proposalId,dispatchStarted:false,reason:'Daily is disabled or its policy is not current.'};}
       const input={task,mode:'consult' as const,dryRun:false,origin:'cooperative' as const};
       const expectedApplicability=dailyConsultApplicability(ctx,originalAgent,state,context,input,originalCallId);
       const answer=await ctx.userQuestions.ask({
@@ -107,16 +108,16 @@ export function apply(ctx:any,testOptions?:{root?:string;deps?:any;proposalTtlMs
       const selected=answer?.answers?.find((item:any)=>item.id==='dco-consult-approval')?.selected;
       decisionWall=Date.now();decisionMono=performance.now();
       if(!Array.isArray(selected)||selected.length!==1||selected[0]!=='Approve'){
-        observe('declined',{code:'declined'});
+        observe('declined',{code:'declined',dispatchStarted:false});
         return {status:'declined',proposalId,dispatchStarted:false,reason:'User did not approve this consultation.'};
       }
       if(exec.agent!==originalAgent||originalAgent.session!==originalSession||
         exec.callId!==originalCallId||exec.signal!==originalSignal){
-        observe('unavailable',{code:'identity_changed'});
+        observe('unavailable',{code:'identity_changed',dispatchStarted:false});
         return {status:'unavailable',proposalId,dispatchStarted:false,reason:'Caller identity changed during confirmation.'};
       }
-      if(originalSignal.aborted){observe('cancelled',{code:'cancelled'});return {status:'cancelled',proposalId,dispatchStarted:false,reason:'Consultation was cancelled before dispatch.'};}
-      if(Date.now()>=proposalExpiresAt){observe('expired',{code:'proposal_expired'});return {status:'expired',proposalId,dispatchStarted:false,reason:'Consultation proposal expired before execution.'};}
+      if(originalSignal.aborted){observe('cancelled',{code:'cancelled',dispatchStarted:false});return {status:'cancelled',proposalId,dispatchStarted:false,reason:'Consultation was cancelled before dispatch.'};}
+      if(Date.now()>=proposalExpiresAt){observe('expired',{code:'proposal_expired',dispatchStarted:false});return {status:'expired',proposalId,dispatchStarted:false,reason:'Consultation proposal expired before execution.'};}
       let result:any;
       try{
         result=await handleDailyConsult({ctx,agent:originalAgent,input,root,signal:originalSignal,
@@ -133,14 +134,14 @@ export function apply(ctx:any,testOptions?:{root?:string;deps?:any;proposalTtlMs
             reason:'Execution outcome is unknown; a dispatch may have occurred and no automatic retry is allowed. '+result.text};
         }
         if(result.code==='cancelled'){
-          observe('cancelled',{code:'cancelled'});
+          observe('cancelled',{code:'cancelled',dispatchStarted:false});
           return {status:'cancelled',proposalId,dispatchStarted:false,reason:'Consultation was cancelled before dispatch. '+result.text};
         }
         if(result.code==='timeout'){
-          observe('expired',{code:'approval_expired'});
+          observe('expired',{code:'approval_expired',dispatchStarted:false});
           return {status:'expired',proposalId,dispatchStarted:false,reason:'The approval window expired before dispatch; no execution occurred. '+result.text};
         }
-        observe('unavailable',{code:result.code??'unavailable'});
+        observe('unavailable',{code:result.code??'unavailable',dispatchStarted:false});
         return {status:'unavailable',proposalId,dispatchStarted:false,reason:result.text};
       }
       const parts=splitReceipt(result.text);
