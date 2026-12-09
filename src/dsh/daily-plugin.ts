@@ -4,8 +4,9 @@ import {dailyRoot,handleDailyCommand} from '../consult/daily-host.ts';
 // tool and creates no state until a human invokes /dco consult. Daily remains
 // off unless a validated policy and current enablement exist.
 // A Loader entry context exposes a service only when it is injected. dailyContext
-// reads all of these; omitting one made GUI dry-run fail as SESSION_MISMATCH.
-export const inject=['commands','tools','llm','workingDirectory','sessionPersistence','sessionQuery','sessionProjections','storage','attachments','agentDefaultModel'];
+// reads these core services; omitting one made GUI dry-run fail as SESSION_MISMATCH.
+// Optional retention services are probed with a guarded ctx.get below.
+export const inject=['commands','tools','llm','workingDirectory','agentDefaultModel'];
 
 export function apply(ctx:any,testOptions?:{root?:string;deps?:any}){
   if(!ctx||typeof ctx.commands?.register!=='function')throw Error('daily command host unavailable');
