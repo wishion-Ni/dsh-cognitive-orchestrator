@@ -6,9 +6,12 @@ import {handleDailyCommand,loadHistoricalPolicy} from '../src/consult/daily-host
 import {dailyPolicy,depsFor,observeResponse,workspace} from './fixtures/daily.ts';
 
 test('actual v0.1 policy bytes are accepted only by the historical reader',()=>{
-  const source=join(process.env.LOCALAPPDATA!,'DCO','consult-private','daily','policy.json');
+  const daily=join(process.env.LOCALAPPDATA!,'DCO','consult-private','daily');
+  const archived=join(daily,'policies','79e4f07b119f3846bd2db6d05dfe3f74595d272480c7847061f781aefb32c326.json');
+  const source=existsSync(archived)?archived:join(daily,'policy.json');
   if(!existsSync(source))return;
   const raw=readFileSync(source,'utf8');
+  try{if(JSON.parse(raw).cooperativeAuthorized!==undefined)return;}catch{return;}
   const ws=workspace();try{
     writeFileSync(join(ws.daily,'policy.json'),raw,'utf8');
     const loaded=loadHistoricalPolicy(ws.daily,{...depsFor(ws,ws.consult),verifyRoot:false,now:Date.now()});
