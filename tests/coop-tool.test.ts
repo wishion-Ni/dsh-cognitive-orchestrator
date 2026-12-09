@@ -2,6 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {ManualAttemptRecord} from '../src/consult/manual-record.ts';
 import {apply} from '../src/dsh/coop-tool.ts';
+import {handleDailyConsult} from '../src/consult/daily-host.ts';
 import {canonicalLedger,dailyPolicy,depsFor,installPolicy,observeResponse,workspace} from './fixtures/daily.ts';
 
 function harness(root:string,deps:any,answer:any,proposalTtlMs?:number){
@@ -99,6 +100,43 @@ test('cooperative tool rejects duplicate call identity before any second dispatc
     await assert.rejects(()=>h.tool.execute({task:'Review another public-safe task.'},exec),/already used/);
     const db=new ManualAttemptRecord(ws.consult,'open');const rows=db.snapshot();db.close();
     assert.equal(rows.filter(row=>row.purpose==='manual').length,1);
+  }finally{ws.cleanup();}
+});
+
+test('cooperative tool rejects same Session ID with a replaced Session object',async()=>{
+  const ws=workspace();try{
+    const now=Date.now(),policy=dailyPolicy(ws.folders,now);installPolicy(ws.daily,policy,now);observeResponse(ws.folders,policy);
+    let h:any;
+    h=harness(ws.daily,depsFor(ws,canonicalLedger(ws.folders)),()=>{
+      h.agent.session={id:'session-coop-test',snapshotEvents:()=>[]};
+      return {answers:[{id:'dco-consult-approval',selected:['Approve']}]};
+    });
+    const result=await h.tool.execute({task:'Review a public-safe concurrency tradeoff.'},
+      {agent:h.agent,callId:'call-session-object',signal:new AbortController().signal});
+    assert.equal(result.status,'unavailable');
+    assert.match(result.reason,/Caller identity changed/);
+    const db=new ManualAttemptRecord(ws.consult,'open');const rows=db.snapshot();db.close();
+    assert.equal(rows.filter(row=>row.purpose==='manual').length,0);
+  }finally{ws.cleanup();}
+});
+
+test('cooperative structured entry rejects missing applicability binding',async()=>{
+  const ws=workspace();try{
+    const now=Date.now(),policy=dailyPolicy(ws.folders,now);installPolicy(ws.daily,policy,now);observeResponse(ws.folders,policy);
+    const h=harness(ws.daily,depsFor(ws,canonicalLedger(ws.folders)),()=>({answers:[]}));
+    const input={task:'Review a public-safe concurrency tradeoff.',mode:'consult' as const,dryRun:false};
+    const deps=depsFor(ws,canonicalLedger(ws.folders));
+    const missingBoth=await handleDailyConsult({ctx:h.ctx,agent:h.agent,input,root:ws.daily,
+      signal:new AbortController().signal,deps});
+    assert.equal(missingBoth.kind,'error');assert.match(missingBoth.text,/SESSION_MISMATCH/);
+    const missingExpected=await handleDailyConsult({ctx:h.ctx,agent:h.agent,input,root:ws.daily,
+      signal:new AbortController().signal,callId:'call-direct',deps});
+    assert.equal(missingExpected.kind,'error');assert.match(missingExpected.text,/SESSION_MISMATCH/);
+    const missingCallId=await handleDailyConsult({ctx:h.ctx,agent:h.agent,input,root:ws.daily,
+      signal:new AbortController().signal,expectedApplicability:'a'.repeat(64),deps});
+    assert.equal(missingCallId.kind,'error');assert.match(missingCallId.text,/SESSION_MISMATCH/);
+    const db=new ManualAttemptRecord(ws.consult,'open');const rows=db.snapshot();db.close();
+    assert.equal(rows.filter(row=>row.purpose==='manual').length,0);
   }finally{ws.cleanup();}
 });
 

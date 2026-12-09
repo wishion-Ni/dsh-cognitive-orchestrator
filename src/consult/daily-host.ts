@@ -362,15 +362,15 @@ export async function handleDailyConsult({ctx,agent,input,root:rootInput,signal,
   if(!state.configured)return {kind:'error' as const,text:outcomeText('policy_missing')};
   if(state.disabled||!state.enabled)return {kind:'error' as const,text:outcomeText(state.disabled?'disabled':'not_configured')};
   if(state.policy?.cooperativeAuthorized!==true)return {kind:'error' as const,text:outcomeText('authority_denied')};
+  if(typeof callId!=='string'||!callId||typeof expectedApplicability!=='string'||!expectedApplicability)
+    return {kind:'error' as const,text:outcomeText('session_mismatch')};
   let host:any;
   try{host=verifyHostPolicy(state,{...deps,now});}catch(error){return {kind:'error' as const,text:outcomeText(hostFailure(error))};}
   if(host.recordConflict)return {kind:'error' as const,text:outcomeText('record_conflict')};
   let context:any;
   try{context=dailyContext(ctx,agent);}catch{return {kind:'error' as const,text:outcomeText('session_mismatch')};}
-  if(callId!==undefined&&expectedApplicability!==undefined){
-    if(dailyConsultApplicability(ctx,agent,state,context,input,callId)!==expectedApplicability)
-      return {kind:'error' as const,text:outcomeText('session_mismatch')};
-  }
+  if(dailyConsultApplicability(ctx,agent,state,context,input,callId)!==expectedApplicability)
+    return {kind:'error' as const,text:outcomeText('session_mismatch')};
   return runDailyConsult(ctx,agent,state,host,context,input,root,deps,signal,now);
 }
 

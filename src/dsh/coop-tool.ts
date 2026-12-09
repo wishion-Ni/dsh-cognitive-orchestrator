@@ -58,7 +58,8 @@ export function apply(ctx:any,testOptions?:{root?:string;deps?:any;proposalTtlMs
       if(!exec?.agent?.session||!exec.signal||exec.signal.aborted)throw Error('cooperative caller unavailable');
       if(typeof args?.task!=='string'||!publicTask(args.task))throw Error('public-safe task required');
       if(typeof exec.callId!=='string'||!exec.callId||usedCallIds.has(exec.callId))throw Error('consultation call already used');
-      usedCallIds.add(exec.callId);
+      const originalAgent=exec.agent,originalSession=exec.agent.session,originalCallId=exec.callId,originalSignal=exec.signal;
+      usedCallIds.add(originalCallId);
       const proposalId='dco-coop-'+randomUUID();
       const task=args.task;
       const now=Date.now(),proposalExpiresAt=now+proposalTtlMs,consultRoot=root??dailyRoot();
@@ -68,12 +69,12 @@ export function apply(ctx:any,testOptions?:{root?:string;deps?:any;proposalTtlMs
         if(!state.configured||!state.enabled||state.disabled||state.policy.cooperativeAuthorized!==true||
           state.policy.implementationDigest!==implementationDigest())
           return {status:'unavailable',proposalId,reason:'Cooperative consultation is not authorized or is disabled.'};
-        context=dailyContext(ctx,exec.agent);
+        context=dailyContext(ctx,originalAgent);
         if(context.selection.provider!==state.policy.coordinatorProvider||context.selection.model!==state.policy.coordinatorModel)
           return {status:'unavailable',proposalId,reason:'The current route does not match the Daily policy.'};
       }catch{return {status:'unavailable',proposalId,reason:'Daily is disabled or its policy is not current.'};}
       const input={task,mode:'consult' as const,dryRun:false};
-      const expectedApplicability=dailyConsultApplicability(ctx,exec.agent,state,context,input,exec.callId);
+      const expectedApplicability=dailyConsultApplicability(ctx,originalAgent,state,context,input,originalCallId);
       const answer=await ctx.userQuestions.ask({
         questions:[{
           id:'dco-consult-approval',header:'DCO consultation',
@@ -84,16 +85,19 @@ export function apply(ctx:any,testOptions?:{root?:string;deps?:any;proposalTtlMs
             display:{question:{en:'Approve one Claude consultation?'},
               detail:{en:'Proposal '+proposalId+'\n\n'+task+'\n\nScope: public-safe plain text, no tools, no file inputs.'}}},
         }],
-        agent:exec.agent,signal:exec.signal,
+        agent:originalAgent,signal:originalSignal,
       });
       const selected=answer?.answers?.find((item:any)=>item.id==='dco-consult-approval')?.selected;
       if(!Array.isArray(selected)||selected.length!==1||selected[0]!=='Approve'){
         return {status:'declined',proposalId,reason:'User did not approve this consultation.'};
       }
-      if(exec.signal.aborted)return {status:'cancelled',proposalId,reason:'Consultation was cancelled after approval.'};
+      if(exec.agent!==originalAgent||originalAgent.session!==originalSession||
+        exec.callId!==originalCallId||exec.signal!==originalSignal)
+        return {status:'unavailable',proposalId,reason:'Caller identity changed during confirmation.'};
+      if(originalSignal.aborted)return {status:'cancelled',proposalId,reason:'Consultation was cancelled after approval.'};
       if(Date.now()>=proposalExpiresAt)return {status:'expired',proposalId,reason:'Consultation proposal expired before execution.'};
-      const result=await handleDailyConsult({ctx,agent:exec.agent,input,root,signal:exec.signal,
-        expectedApplicability,callId:exec.callId,deps});
+      const result=await handleDailyConsult({ctx,agent:originalAgent,input,root,signal:originalSignal,
+        expectedApplicability,callId:originalCallId,deps});
       if(result.kind!=='success')return {status:'unavailable',proposalId,reason:result.text};
       const parts=splitReceipt(result.text);
       return {status:'completed',proposalId,candidate:parts.candidate,...parts.receipt?{receipt:parts.receipt}:{}};
