@@ -45,10 +45,13 @@ const configurationKeys=['version','entries','externalSources'];
 const reviewKeys=['referenceDigest','observedAt'];
 
 export function validateDailyPolicy(value:any,now=Date.now(),options:{historical?:boolean}={}){
+  const historical=options.historical===true;
+  const legacyKeys=policyKeys.filter(key=>key!=='cooperativeAuthorized');
+  const keysMatch=exact(value,policyKeys)||(historical&&exact(value,legacyKeys));
   const configurationDigestMatches=exact(value?.configuration,configurationKeys)&&
     (sha(JSON.stringify(value.configuration))===value?.configurationDigest||
-      (options.historical===true&&sha(canonical(value.configuration))===value?.configurationDigest));
-  if(!exact(value,policyKeys)||value.version!==2||value.mode!=='daily'||!hex(value.resourceDigest)||
+      (historical&&sha(canonical(value.configuration))===value?.configurationDigest));
+  if(!keysMatch||value.version!==2||value.mode!=='daily'||!hex(value.resourceDigest)||
     value.nativeRoute!=='native_team_subscription'||value.provider!=='official-claude-code'||
     value.adapterVersion!=='official-cli-2.1.334'||typeof value.executable!=='string'||!isAbsolute(value.executable)||
     !hex(value.executableDigest)||value.executableVersion!=='2.1.334'||typeof value.model!=='string'||
@@ -59,7 +62,7 @@ export function validateDailyPolicy(value:any,now=Date.now(),options:{historical
     value.configuration.entries.length<1||value.configuration.entries.length>64||!Array.isArray(value.configuration.externalSources)||
     value.configuration.externalSources.length!==2||value.configuration.externalSources.some((s:any)=>!s||!hex(s.evidenceDigest)||s.evidenceDigest!==value.coverageDigest)||
     !hex(value.configurationDigest)||!configurationDigestMatches||!hex(value.coverageDigest)||
-    !hex(value.implementationDigest)||(options.historical!==true&&value.implementationDigest!==implementationDigest())||
+    !hex(value.implementationDigest)||(!historical&&value.implementationDigest!==implementationDigest())||
     !exact(value.implementationReview,reviewKeys)||!hex(value.implementationReview.referenceDigest)||
     !Number.isSafeInteger(value.implementationReview.observedAt)||value.implementationReview.observedAt<1||
     !hex(value.implementationReviewDigest)||
@@ -69,9 +72,10 @@ export function validateDailyPolicy(value:any,now=Date.now(),options:{historical
     !['personal','organization'].includes(value.ownerDomain)||!Array.isArray(value.scopes)||value.scopes.length!==0||
     !text(value.baseline,1,128)||!hex(value.inputDigest)||!hex(value.sessionDigest)||!hex(value.dshConfigDigest)||
     value.resourceAuthorized!==true||value.residualRiskAuthorized!==true||value.disclosureAuthorized!==true||value.noTools!==true||
-    typeof value.cooperativeAuthorized!=='boolean'||
+    (!historical&&typeof value.cooperativeAuthorized!=='boolean')||
+    (historical&&value.cooperativeAuthorized!==undefined&&typeof value.cooperativeAuthorized!=='boolean')||
     !Number.isSafeInteger(value.issuedAt)||!Number.isSafeInteger(value.expiresAt)||value.expiresAt<=value.issuedAt||
-    (options.historical!==true&&(value.issuedAt>now||now>=value.expiresAt))||value.expiresAt-value.issuedAt>3600000)throw Error('daily policy denied');
+    (!historical&&(value.issuedAt>now||now>=value.expiresAt))||value.expiresAt-value.issuedAt>3600000)throw Error('daily policy denied');
   const r=value.responseCompatibility;
   if(!exact(r,responseKeys)||r.verified!==true||r.state!=='current'||r.scope!=='ordinary_public_safe_p0'||
     !hex(r.resultDigest)||!hex(r.executableDigest)||!hex(r.resourceDigest)||r.executableDigest!==value.executableDigest||

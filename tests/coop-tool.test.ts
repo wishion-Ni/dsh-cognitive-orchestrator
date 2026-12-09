@@ -4,7 +4,7 @@ import {ManualAttemptRecord} from '../src/consult/manual-record.ts';
 import {apply} from '../src/dsh/coop-tool.ts';
 import {canonicalLedger,dailyPolicy,depsFor,installPolicy,observeResponse,workspace} from './fixtures/daily.ts';
 
-function harness(root:string,deps:any,answer:any){
+function harness(root:string,deps:any,answer:any,proposalTtlMs?:number){
   let tool:any;const asked:any[]=[];
   const session={id:'session-coop-test',snapshotEvents:()=>[]};
   const agent={session,model:{current:()=>({provider:'deepseek-account',model:'deepseek-flash'})}};
@@ -15,7 +15,7 @@ function harness(root:string,deps:any,answer:any){
     get:(name:string)=>retention[name as keyof typeof retention]??false,effect:(fn:any)=>fn(),
     userQuestions:{ask:async(request:any)=>{asked.push(request);return answer(request);}},
     agentDefaultModel:{currentSelection:()=>({provider:'deepseek-account',model:'deepseek-flash'})}};
-  apply(ctx,{root,deps});
+  apply(ctx,{root,deps,...proposalTtlMs===undefined?{}:{proposalTtlMs}});
   return {tool,agent,asked,ctx};
 }
 
@@ -79,6 +79,7 @@ test('cooperative tool preserves exact task text without slash parsing',async()=
     const task='Explain "quoted" input.\nline two\n--mode review\n--dry-run\nKeep these as task text.';
     const h=harness(ws.daily,depsFor(ws,canonicalLedger(ws.folders)),(request:any)=>{
       assert.ok(request.questions[0].detail.includes(task));
+      assert.ok(request.questions[0].intent.display.detail.en.includes(task));
       return {answers:[{id:'dco-consult-approval',selected:['Approve']}]};
     });
     const result=await h.tool.execute({task},{agent:h.agent,callId:'call-exact',signal:new AbortController().signal});
@@ -143,6 +144,37 @@ test('cooperative tool revalidates policy after approval',async()=>{
     const result=await h.tool.execute({task:'Review a public-safe concurrency tradeoff.'},
       {agent:h.agent,callId:'call-policy',signal:new AbortController().signal});
     assert.equal(result.status,'unavailable');
+    const db=new ManualAttemptRecord(ws.consult,'open');const rows=db.snapshot();db.close();
+    assert.equal(rows.filter(row=>row.purpose==='manual').length,0);
+  }finally{ws.cleanup();}
+});
+
+test('cooperative tool rejects cancellation after approval',async()=>{
+  const ws=workspace();try{
+    const now=Date.now(),policy=dailyPolicy(ws.folders,now);installPolicy(ws.daily,policy,now);observeResponse(ws.folders,policy);
+    const controller=new AbortController();
+    const h=harness(ws.daily,depsFor(ws,canonicalLedger(ws.folders)),()=>{
+      controller.abort();
+      return {answers:[{id:'dco-consult-approval',selected:['Approve']}]};
+    });
+    const result=await h.tool.execute({task:'Review a public-safe concurrency tradeoff.'},
+      {agent:h.agent,callId:'call-cancel-after',signal:controller.signal});
+    assert.equal(result.status,'cancelled');
+    const db=new ManualAttemptRecord(ws.consult,'open');const rows=db.snapshot();db.close();
+    assert.equal(rows.filter(row=>row.purpose==='manual').length,0);
+  }finally{ws.cleanup();}
+});
+
+test('cooperative tool rejects proposal expiry after approval',async()=>{
+  const ws=workspace();try{
+    const now=Date.now(),policy=dailyPolicy(ws.folders,now);installPolicy(ws.daily,policy,now);observeResponse(ws.folders,policy);
+    const h=harness(ws.daily,depsFor(ws,canonicalLedger(ws.folders)),async()=>{
+      await new Promise(resolve=>setTimeout(resolve,5));
+      return {answers:[{id:'dco-consult-approval',selected:['Approve']}]};
+    },1);
+    const result=await h.tool.execute({task:'Review a public-safe concurrency tradeoff.'},
+      {agent:h.agent,callId:'call-expired',signal:new AbortController().signal});
+    assert.equal(result.status,'expired');
     const db=new ManualAttemptRecord(ws.consult,'open');const rows=db.snapshot();db.close();
     assert.equal(rows.filter(row=>row.purpose==='manual').length,0);
   }finally{ws.cleanup();}

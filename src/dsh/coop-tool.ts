@@ -26,14 +26,17 @@ function splitReceipt(text:string){
   return {candidate:text.slice(0,at),receipt:attempt&&sha256?{attemptId:attempt,sha256}:null};
 }
 
-export function apply(ctx:any,testOptions?:{root?:string;deps?:any}){
+const PROPOSAL_TTL_MS=120_000;
+export function apply(ctx:any,testOptions?:{root?:string;deps?:any;proposalTtlMs?:number}){
   if(!ctx||typeof ctx.tools?.register!=='function'||typeof ctx.userQuestions?.ask!=='function')
     throw Error('cooperative consultation host unavailable');
   const guard=!!(globalThis as any).__DCO_OFFLINE_GUARD__?.r7SyntheticChild;
-  const hasTestOptions=!!testOptions&&(Object.hasOwn(testOptions,'root')||Object.hasOwn(testOptions,'deps'));
+  const hasTestOptions=!!testOptions&&(Object.hasOwn(testOptions,'root')||Object.hasOwn(testOptions,'deps')||Object.hasOwn(testOptions,'proposalTtlMs'));
   if(hasTestOptions&&!guard)throw Error('cooperative test options denied');
   const root=hasTestOptions?testOptions.root:undefined;
   const deps=hasTestOptions?testOptions.deps:undefined;
+  const proposalTtlMs=hasTestOptions&&testOptions.proposalTtlMs!==undefined?testOptions.proposalTtlMs:PROPOSAL_TTL_MS;
+  if(!Number.isSafeInteger(proposalTtlMs)||proposalTtlMs<1||proposalTtlMs>PROPOSAL_TTL_MS)throw Error('proposal ttl invalid');
   const usedCallIds=new Set<string>();
   const dispose=ctx.tools.register({
     name:'dco_consult',
@@ -58,7 +61,7 @@ export function apply(ctx:any,testOptions?:{root?:string;deps?:any}){
       usedCallIds.add(exec.callId);
       const proposalId='dco-coop-'+randomUUID();
       const task=args.task;
-      const now=Date.now(),consultRoot=root??dailyRoot();
+      const now=Date.now(),proposalExpiresAt=now+proposalTtlMs,consultRoot=root??dailyRoot();
       let state:any,context:any;
       try{
         state=loadDailyState(consultRoot,{...deps,now});
@@ -78,7 +81,8 @@ export function apply(ctx:any,testOptions?:{root?:string;deps?:any}){
           detail:'Proposal '+proposalId+'\n\n'+task+'\n\nScope: public-safe plain text, no tools, no file inputs.',
           options:[{label:'Approve',description:'Run exactly one bounded consultation.'},{label:'Reject',description:'Do not call Claude.'}],
           intent:{kind:'approval',approve:'Approve',reject:'Reject',subject:{name:'Claude consultation'},
-            display:{question:{en:'Approve one Claude consultation?'},detail:{en:'One bounded public-safe consultation; no tools or file inputs.'}}},
+            display:{question:{en:'Approve one Claude consultation?'},
+              detail:{en:'Proposal '+proposalId+'\n\n'+task+'\n\nScope: public-safe plain text, no tools, no file inputs.'}}},
         }],
         agent:exec.agent,signal:exec.signal,
       });
@@ -86,6 +90,8 @@ export function apply(ctx:any,testOptions?:{root?:string;deps?:any}){
       if(!Array.isArray(selected)||selected.length!==1||selected[0]!=='Approve'){
         return {status:'declined',proposalId,reason:'User did not approve this consultation.'};
       }
+      if(exec.signal.aborted)return {status:'cancelled',proposalId,reason:'Consultation was cancelled after approval.'};
+      if(Date.now()>=proposalExpiresAt)return {status:'expired',proposalId,reason:'Consultation proposal expired before execution.'};
       const result=await handleDailyConsult({ctx,agent:exec.agent,input,root,signal:exec.signal,
         expectedApplicability,callId:exec.callId,deps});
       if(result.kind!=='success')return {status:'unavailable',proposalId,reason:result.text};
