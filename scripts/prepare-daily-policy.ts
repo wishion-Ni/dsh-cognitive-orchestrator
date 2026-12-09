@@ -8,7 +8,7 @@ import {implementationDigest} from '../src/consult/code-integrity.ts';
 import {
   DAILY_ATTESTATION_KINDS,DAILY_RECIPIENT_SCOPE,dailyPolicyTemplate,validateDailyPolicy,
 } from '../src/consult/daily-policy.ts';
-import {manualExecutionEnvironment,manualEnvironmentDigest} from '../src/consult/config-evidence.ts';
+import {manualExecutionEnvironment,manualEnvironmentDigest,validateConfigurationSources} from '../src/consult/config-evidence.ts';
 import {manualArgv} from '../src/consult/manual-manifest.ts';
 import {resolveWindowsHostFolders} from '../src/consult/windows-private-root.ts';
 
@@ -60,7 +60,8 @@ export function prepareDailyPolicy(evidence:any,options:PrepareOptions){
     throw Error('configuration validity timestamps missing');
   if(official.evidenceDigest!==coverageDigest||windows.evidenceDigest!==coverageDigest)throw Error('configuration coverage mismatch');
   official.inputDigest=inputDigest;official.recipientSessionDigest=sessionDigest;official.recipientContextDigest=dshConfigDigest;
-  official.applicableAt=now;windows.observedAt=now;
+  official.implementationDigest=impl;official.argvDigest=sha(JSON.stringify(manualArgv(model)));
+  official.environmentDigest=manualEnvironmentDigest(cwd,env);official.applicableAt=now;windows.observedAt=now;
   const configurationDigest=sha(JSON.stringify(configuration));
   const reviewDigest=sha(canonical({implementationDigest:impl,referenceDigest:reviewReference,observedAt:reviewObservedAt}));
   const oldAttestations=Array.isArray(evidence.attestations)?evidence.attestations:[];
@@ -93,6 +94,7 @@ export function prepareDailyPolicy(evidence:any,options:PrepareOptions){
     baseline:options.baseline??a.baseline??evidence.controllerOptions?.host?.baseline??'e4bf60fd5ff8ad93a4b2c02d2c72dce53027ad18',
     inputDigest,sessionDigest,dshConfigDigest,resourceAuthorized:true,residualRiskAuthorized:true,disclosureAuthorized:true,
     noTools:true,attestations,issuedAt:now,expiresAt};
+  validateConfigurationSources(configuration.externalSources,policy,now);
   const v=validateDailyPolicy(policy,now);
   return Object.freeze({policy:v.policy,policyDigest:v.policyDigest,expiresAt,
     doctorRemainingMs:Math.max(0,official.observedAt+86400000-now)});
