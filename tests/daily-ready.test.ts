@@ -202,16 +202,59 @@ test('ready leaves the fence after an interruption between enable and fence remo
   }finally{ws.cleanup();}
 });
 
-test('ready restores the fence if the process fault happens after fence removal',async()=>{
+test('ready leaves the fence after a late pre-commit fault',async()=>{
   const ws=workspace();try{
     const now=Date.now(),old=dailyPolicy(ws.folders,now-7200000),policyPath=join(ws.daily,'policy.json');
     writeFileSync(policyPath,JSON.stringify(old),'utf8');observeResponse(ws.folders,old);
     const before=readFileSync(policyPath,'utf8');
-    const h=harness(),r=await ready(ws,h,now,{transitionFault:(stage:string)=>{if(stage==='after-fence-removal')throw Error('interrupted');}});
+    const h=harness(),r=await ready(ws,h,now,{transitionFault:(stage:string)=>{if(stage==='after-verify')throw Error('interrupted');}});
     assert.equal(r.kind,'error');
     assert.equal(readFileSync(policyPath,'utf8'),before);
     assert.equal(existsSync(join(ws.daily,'daily.enabled')),false);
-    assert.equal(existsSync(join(ws.daily,'daily.disabled')),true,'fence must be restored after a late fault');
+    assert.equal(existsSync(join(ws.daily,'daily.disabled')),true,'pre-commit fault must leave the fence');
+  }finally{ws.cleanup();}
+});
+
+test('ready refuses a valid disabled policy with an unresolved ledger attempt',async()=>{
+  const ws=workspace();try{
+    const now=Date.now(),policy=dailyPolicy(ws.folders,now),policyPath=join(ws.daily,'policy.json');
+    installPolicy(ws.daily,policy,now,false);writeFileSync(join(ws.daily,'daily.disabled'),'disabled','utf8');
+    observeResponse(ws.folders,policy);unresolvedManualAttempt(ws.folders,policy);
+    const before=readFileSync(policyPath,'utf8');
+    const h=harness(),r=await ready(ws,h,now);
+    assert.equal(r.kind,'error');assert.match(r.text,/RECORD_CONFLICT/);
+    assert.equal(readFileSync(policyPath,'utf8'),before);
+    assert.equal(existsSync(join(ws.daily,'daily.enabled')),false);
+    assert.equal(existsSync(join(ws.daily,'daily.disabled')),true);
+  }finally{ws.cleanup();}
+});
+
+test('ready refuses an expired renewable policy with an unresolved ledger attempt',async()=>{
+  const ws=workspace();try{
+    const now=Date.now(),old=dailyPolicy(ws.folders,now-7200000),policyPath=join(ws.daily,'policy.json');
+    writeFileSync(policyPath,JSON.stringify(old),'utf8');observeResponse(ws.folders,old);
+    unresolvedManualAttempt(ws.folders,old);
+    const before=readFileSync(policyPath,'utf8');
+    const h=harness(),r=await ready(ws,h,now);
+    assert.equal(r.kind,'error');assert.match(r.text,/RECORD_CONFLICT/);
+    assert.equal(readFileSync(policyPath,'utf8'),before,'conflict must reject before policy renewal');
+    assert.equal(existsSync(join(ws.daily,'daily.enabled')),false);
+    assert.equal(existsSync(join(ws.daily,'daily.disabled')),true);
+  }finally{ws.cleanup();}
+});
+
+test('a conflict appearing during final host revalidation refuses readiness',async()=>{
+  const ws=workspace();try{
+    const now=Date.now(),policy=dailyPolicy(ws.folders,now),policyPath=join(ws.daily,'policy.json');
+    installPolicy(ws.daily,policy,now,false);observeResponse(ws.folders,policy);
+    const before=readFileSync(policyPath,'utf8');
+    const h=harness(),r=await ready(ws,h,now,{transitionFault:(stage:string)=>{
+      if(stage==='after-enabled-write')unresolvedManualAttempt(ws.folders,policy);
+    }});
+    assert.equal(r.kind,'error');assert.match(r.text,/RECORD_CONFLICT/);
+    assert.equal(readFileSync(policyPath,'utf8'),before);
+    assert.equal(existsSync(join(ws.daily,'daily.enabled')),false,'final conflict must remove the new enablement');
+    assert.equal(existsSync(join(ws.daily,'daily.disabled')),true,'final conflict must leave the fence');
   }finally{ws.cleanup();}
 });
 

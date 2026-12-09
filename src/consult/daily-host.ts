@@ -448,16 +448,14 @@ function verifyDailyStateFiles(root:string,deps:DailyOptions){
 
 // Small local write helper, not a general transaction framework. The caller
 // keeps the disabled fence present across this write and removes it only after
-// the new files have been verified.
+// the new files have been verified. Replacement is a single rename: if it
+// fails, the existing target is left untouched and the transition fails closed.
 function writeVerifiedFile(path:string,text:string){
   const temp=path+'.tmp-'+randomUUID();
   try{
     const fd=openSync(temp,'wx');
     try{writeFileSync(fd,text,'utf8');fsyncSync(fd);}finally{closeSync(fd);}
-    try{renameSync(temp,path);}catch(error){
-      if(!existsSync(path))throw error;
-      unlinkSync(path);renameSync(temp,path);
-    }
+    renameSync(temp,path);
     if(readFileSync(path,'utf8')!==text)throw Error('state write unverified');
   }catch(error){try{unlinkSync(temp);}catch{}throw error;}
 }
@@ -472,11 +470,12 @@ function transitionReady(root:string,current:any,renewed:any,deps:DailyDeps,now:
   const policy=renewed??current.policy,policyDigest=sha(canonical(policy));
   const policyPath=join(root,'policy.json'),enabledPath=join(root,'daily.enabled'),disabledPath=join(root,'daily.disabled');
   const priorEnabled=existsSync(enabledPath)?readFileSync(enabledPath,'utf8'):null;
-  let wrotePolicy=false,wroteEnabled=false,fenceRemoved=false;
+  let wrotePolicy=false,wroteEnabled=false;
   try{
     ensureTransitionFence(root,deps);
     deps.transitionFault?.('after-fence');
-    verifyHostPolicy(stateForPolicy(root,policy,deps),{...deps,now});
+    const initialHost=verifyHostPolicy(stateForPolicy(root,policy,deps),{...deps,now});
+    if(initialHost.recordConflict)throw Error('record conflict');
     deps.transitionFault?.('after-host-verify');
     if(renewed){
       validatePolicyRenewal(renewed,current.policy,{refresh:false});
@@ -495,20 +494,19 @@ function transitionReady(root:string,current:any,renewed:any,deps:DailyDeps,now:
       !Number.isSafeInteger(enabled.enabledAt)||!Number.isSafeInteger(enabled.expiresAt)||enabled.enabledAt>now||now>=enabled.expiresAt||
       enabled.expiresAt>policy.expiresAt)throw Error('ready enablement unverified');
     verifyDailyStateFiles(root,deps);
-    verifyHostPolicy(stateForPolicy(root,policy,deps),{...deps,now});
+    const finalHost=verifyHostPolicy(stateForPolicy(root,policy,deps),{...deps,now});
+    if(finalHost.recordConflict)throw Error('record conflict');
     deps.transitionFault?.('after-verify');
-    unlinkSync(disabledPath);fenceRemoved=true;
-    deps.transitionFault?.('after-fence-removal');
-    let final:any;
-    try{final=loadDailyState(root,{...deps,now});}catch{throw Error('ready state unverified');}
-    if(!final.configured||!final.enabled||final.disabled||final.policyDigest!==policyDigest)throw Error('ready state unverified');
+    // Commit point: all fallible validation is complete. No failure handling
+    // may run after this fence removal.
+    unlinkSync(disabledPath);
     return {expiresAt,policyDigest};
   }catch(error){
     // Fail closed. Keep or restore the fence; if even the fence cannot be
     // restored, remove the enabled marker rather than leave an accidental
     // enablement behind.
-    if(fenceRemoved||!existsSync(disabledPath)){
-      try{if(!existsSync(disabledPath))writeNew(disabledPath,'disabled');}catch{}
+    if(!existsSync(disabledPath)){
+      try{writeNew(disabledPath,'disabled');}catch{}
       if(!existsSync(disabledPath)){try{unlinkSync(enabledPath);}catch{}}
     }
     if(wroteEnabled){try{if(priorEnabled===null)unlinkSync(enabledPath);else writeVerifiedFile(enabledPath,priorEnabled);}catch{}}
