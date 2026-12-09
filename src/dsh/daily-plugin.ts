@@ -1,4 +1,5 @@
 import {dailyRoot,handleDailyCommand} from '../consult/daily-host.ts';
+import {getTelemetryStore} from '../telemetry/current.ts';
 
 // Host-only Daily entry. It registers one human command; it exposes no model
 // tool and creates no state until a human invokes /dco consult. Daily remains
@@ -18,8 +19,14 @@ export function apply(ctx:any,testOptions?:{root?:string;deps?:any}){
   const dispose=ctx.commands.register({
     name:'dco',
     description:'DCO bounded Claude consultation (human-initiated; Daily is default-off).',
-    input:{hint:'ready | consult [--dry-run] [--mode review] <task> | status | enable | disable | policy template|validate|install|update|renew'},
+    input:{hint:'ready | consult [--dry-run] [--mode review] <task> | status | enable | disable | policy template|validate|install|update|renew | stats [session|last|today|week] | stats clear | feedback <proposalId> <0-4>'},
     async handler(invocation:any){
+      const raw=String(invocation.rawInput??'').trim();
+      if(/^(stats|feedback)(?:\s|$)/.test(raw)){
+        const telemetry=getTelemetryStore();
+        if(!telemetry)return {kind:'error' as const,text:'DCO telemetry is not loaded. Install the independent @dco/dsh-telemetry bundle.'};
+        return telemetry.command(raw, invocation.agent?.session?.id);
+      }
       const root=configuredRoot??dailyRoot();
       const result=await handleDailyCommand({ctx,agent:invocation.agent,line:invocation.rawInput,signal:invocation.signal,root,deps});
       return result.kind==='success'?{kind:'success' as const,text:result.text}:{kind:'error' as const,text:result.text};

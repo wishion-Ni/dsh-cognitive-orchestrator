@@ -1,4 +1,5 @@
 import {createHash,randomUUID} from 'node:crypto';
+import {performance} from 'node:perf_hooks';
 import {closeSync,existsSync,fsyncSync,lstatSync,mkdirSync,openSync,readFileSync,realpathSync,renameSync,unlinkSync,writeFileSync} from 'node:fs';
 import {isAbsolute,join,parse,resolve} from 'node:path';
 import {canonical} from '../contracts.ts';
@@ -13,6 +14,7 @@ import {ManualAttemptRecord} from './manual-record.ts';
 import {manualArgv} from './manual-manifest.ts';
 import {verifyExecutable as verifyManualExecutable} from './manual-host.ts';
 import {resolveWindowsHostFolders,verifyDailyPrivateRoot,verifyWindowsPrivateRoot} from './windows-private-root.ts';
+import {observeConsultation} from '../telemetry/current.ts';
 
 const sha=(v:string|Buffer)=>createHash('sha256').update(v).digest('hex');
 const exact=(v:any,keys:string[])=>!!v&&typeof v==='object'&&!Array.isArray(v)&&Object.keys(v).sort().join(',')===[...keys].sort().join(',');
@@ -43,7 +45,7 @@ function writeNew(path:string,text:string){
   const fd=openSync(path,'wx');try{writeFileSync(fd,text,'utf8');fsyncSync(fd);}finally{closeSync(fd);}
 }
 
-export type DailyConsultInput={task:string;mode:'consult'|'review'|'solve'|'critique'|'investigate';dryRun:boolean};
+export type DailyConsultInput={task:string;mode:'consult'|'review'|'solve'|'critique'|'investigate';dryRun:boolean;origin?:'daily'|'cooperative'};
 export type DailyState={
   root:string;ledgerRoot:string;folders:any;cwd:string;temp:string;env:NodeJS.ProcessEnv;
   configured:boolean;policy?:any;policyDigest?:string;policyRaw?:string;enabled:boolean;enabledState?:any;disabled:boolean;
@@ -264,7 +266,7 @@ async function execute(ctx:any,agent:any,state:DailyState,bundle:any,context:any
     run.stage();
     const publication=authority.publish({agent,session:agent.session,token});
     const parsed=JSON.parse(publication.json);
-    return {status:'completed',text:parsed.text,receipt:{attemptId:publication.receipt.attemptId,sha256:publication.receipt.sha256,bytes:publication.receipt.bytes}};
+    return {status:'completed',dispatchStarted:true,text:parsed.text,receipt:{attemptId:publication.receipt.attemptId,sha256:publication.receipt.sha256,bytes:publication.receipt.bytes}};
   }catch{
     if(signal.aborted)return {status:'unknown',code:'cancelled',dispatchStarted:plan.dispatchStarted===true};
     return {status:'unknown',code:plan.lastFailure??'release_denied',dispatchStarted:plan.dispatchStarted===true};
@@ -590,8 +592,19 @@ async function runDailyConsult(ctx:any,agent:any,state:DailyState,host:any,conte
       'policy: '+bundle.approval.policyDigest.slice(0,12)+'...','request: '+bundle.requestId].join('\n')};
   }
   persistRequest(root,bundle,deps.verifyRoot!==false);
+  const consultationId='daily-'+randomUUID(),startedWall=Date.now(),startedMono=performance.now();
   const result=await execute(ctx,agent,state,bundle,context,deps,signal);
-  if(result.status!=='completed')return consultError(result.code??'process_error',outcomeText(result.code??'process_error'),result.dispatchStarted===true);
+  const dispatchStarted=result.dispatchStarted===true;
+  const status=result.status==='completed'?'completed':
+    result.code==='cancelled'&&!dispatchStarted?'cancelled':
+      result.code==='timeout'&&!dispatchStarted?'expired':
+        dispatchStarted?'unknown':'unavailable';
+  if(input.origin!=='cooperative')observeConsultation({mode:'daily',sessionId:String(agent.session.id),proposalId:consultationId,status,
+    dispatchStarted,proposedAt:startedWall,decisionAt:startedWall,completedAt:Date.now(),proposalToDecisionMs:0,
+    postDecisionMs:Math.max(0,performance.now()-startedMono),totalMs:Math.max(0,performance.now()-startedMono),
+    attemptId:result.receipt?.attemptId??null,receiptSha256:result.receipt?.sha256??null,
+    code:result.status==='completed'?'completed':String(result.code??'unknown'),taskBytes:Buffer.byteLength(input.task,'utf8')});
+  if(result.status!=='completed')return consultError(result.code??'process_error',outcomeText(result.code??'process_error'),dispatchStarted);
   const receipt=result.receipt??{};
   return {kind:'success' as const,text:result.text+'\n\n--- DCO receipt ---\nstatus: completed\nattempt: '+String(receipt.attemptId??'')+'\nsha256: '+String(receipt.sha256??'')+'\nusage/billing/remote effects: unknown'};
 }
