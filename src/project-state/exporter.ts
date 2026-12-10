@@ -25,6 +25,7 @@ export type Projection = {
   links: any[];
   mandatoryHidden: string[];
   optionalHidden: string[];
+  missingDependencies: string[];
 };
 
 const rank: Record<string, number> = {public: 0, internal: 1, private: 2, restricted: 3};
@@ -40,13 +41,13 @@ const allowed = (value: string, maxRank: number): boolean => disclosureRank(valu
 function linkEvidenceRole(link: any, recordId: string): {role: string; evidenceId: string} | null {
   if (link.from === recordId && link.to?.startsWith?.('EV-')) {
     if (link.relation === 'derived_from' || link.relation === 'reproduces') return {role: 'derivedFrom', evidenceId: link.to};
-    if (link.relation === 'references') return {role: 'references', evidenceId: link.to};
     return null;
   }
   if (link.to === recordId && link.from?.startsWith?.('EV-')) {
     if (link.relation === 'supports') return {role: 'supports', evidenceId: link.from};
     if (link.relation === 'contradicts') return {role: 'contradicts', evidenceId: link.from};
     if (link.relation === 'constrains') return {role: 'constrains', evidenceId: link.from};
+    if (link.relation === 'references') return {role: 'references', evidenceId: link.from};
   }
   return null;
 }
@@ -58,16 +59,21 @@ export function recordView(record: any, projection: Projection): any {
   for (const link of projection.links) {
     const role = linkEvidenceRole(link, record.id);
     if (role && !evidenceRoles[role.role].includes(role.evidenceId)) evidenceRoles[role.role].push(role.evidenceId);
-    if ((link.from === record.id || link.to === record.id) && link.from?.startsWith?.('EV-') === false && link.to?.startsWith?.('EV-') === false) {
+    if ((link.from === record.id || link.to === record.id) && !link.from?.startsWith?.('EV-') && !link.to?.startsWith?.('EV-')) {
       const other = link.from === record.id ? link.to : link.from;
-      if (projection.records.some(item => item.id === other)) relations.push({to: other, relation: link.relation});
+      if (projection.records.some(item => item.id === other))
+        relations.push({from: link.from, to: link.to, relation: link.relation});
     }
   }
   const review: any = {
     status: record.review?.status ?? 'unreviewed',
     kind: record.review?.kind ?? 'none',
     attestation: record.review?.attestation ?? 'self_declared',
+    forContentVersion: record.updatedAt,
   };
+  if (record.review?.scope) review.scope = record.review.scope;
+  if (record.review?.at) review.at = record.review.at;
+  if (record.review?.notes) review.notes = record.review.notes;
   if (record.review?.evidenceId && projection.evidence.some((item: any) => item.id === record.review.evidenceId))
     review.evidenceId = record.review.evidenceId;
   return {
@@ -97,7 +103,7 @@ function resumeRecords(state: any): any[] {
   return state.records.filter((record: any) => record.lifecycle === 'active' && (
     record.kind === 'objective' ||
     (record.kind === 'question' && record.details?.status === 'open') ||
-    ['hypothesis', 'proposition', 'assumption', 'observation', 'calculation', 'decision', 'next_action'].includes(record.kind) ||
+    ['hypothesis', 'proposition', 'assumption', 'decision', 'next_action'].includes(record.kind) ||
     (record.kind === 'task' && ['pending', 'in_progress', 'blocked'].includes(record.details?.workStatus))
   ));
 }
@@ -129,12 +135,21 @@ export function buildProjection(state: any, mode: ExportMode, maxDisclosure: str
   const optionalHidden: string[] = [];
   let records: any[] = [];
   if (mode === 'resume') {
-    const allResume = resumeRecords(state);
-    records = allResume.filter((record: any) => allowed(record.disclosure, maxRank));
-    for (const record of allResume) if (!allowed(record.disclosure, maxRank)) mandatoryHidden.push(record.id);
+    if (recordIds.length) {
+      const expanded = taskRecords(state, recordIds, maxRank);
+      records = expanded.records;
+      mandatoryHidden.push(...expanded.missingDependencies);
+    } else {
+      const allResume = resumeRecords(state);
+      const base = allResume.filter((record: any) => allowed(record.disclosure, maxRank));
+      for (const record of allResume) if (!allowed(record.disclosure, maxRank)) mandatoryHidden.push(record.id);
+      const expanded = taskRecords(state, base.map((record: any) => record.id), maxRank);
+      records = expanded.records;
+      mandatoryHidden.push(...expanded.missingDependencies);
+    }
     const objective = objectiveRecord(state);
     if (!objective || !allowed(objective.disclosure, maxRank)) mandatoryHidden.push('objective');
-    if (!objective || !records.some(record => record.id === objective.id)) records = objective ? [objective, ...records.filter(record => record.id !== objective.id)] : records;
+    else if (!records.some(record => record.id === objective.id)) records = [objective, ...records];
   } else if (mode === 'task') {
     const expanded = taskRecords(state, recordIds, maxRank);
     records = expanded.records;
@@ -160,6 +175,7 @@ export function buildProjection(state: any, mode: ExportMode, maxDisclosure: str
     const item = state.evidence.find((entry: any) => entry.id === id);
     if (item && !allowed(item.disclosure, maxRank)) optionalHidden.push(id);
   }
+  for (const record of records) if (record.review?.evidenceId && !evidenceSet.has(record.review.evidenceId)) optionalHidden.push(record.review.evidenceId);
   const links = state.links.filter((link: any) => {
     const fromRecord = recordSet.has(link.from) || recordSet.has(link.to);
     const endpointAllowed = (id: string): boolean => recordSet.has(id) || evidenceSet.has(id);
@@ -186,9 +202,18 @@ export function buildProjection(state: any, mode: ExportMode, maxDisclosure: str
     records = [];
     const selected = new Set(evidenceIds);
     for (const item of state.evidence) if (selected.has(item.id) && !allowed(item.disclosure, maxRank)) mandatoryHidden.push(item.id);
-    return {mode, maxDisclosure, records, evidence: state.evidence.filter((item: any) => selected.has(item.id) && allowed(item.disclosure, maxRank)), conflicts: [], links: [], mandatoryHidden, optionalHidden};
+    return {mode, maxDisclosure, records, evidence: state.evidence.filter((item: any) => selected.has(item.id) && allowed(item.disclosure, maxRank)), conflicts: [], links: [], mandatoryHidden, optionalHidden, missingDependencies: []};
   }
-  return {mode, maxDisclosure, records, evidence: evidenceAllowed, conflicts, links, mandatoryHidden, optionalHidden};
+  const missingDependencies: string[] = [];
+  for (const link of state.links) {
+    if (!recordSet.has(link.from) || String(link.to).startsWith('EV-')) continue;
+    if (!['derived_from', 'reproduces'].includes(link.relation) || recordSet.has(link.to)) continue;
+    const target = state.records.find((record: any) => record.id === link.to);
+    if (!target) continue;
+    if (!allowed(target.disclosure, maxRank)) mandatoryHidden.push(link.to);
+    else missingDependencies.push(link.to);
+  }
+  return {mode, maxDisclosure, records, evidence: evidenceAllowed, conflicts, links, mandatoryHidden, optionalHidden, missingDependencies};
 }
 
 export function evidenceIdsForProjection(projection: Projection): string[] {
@@ -243,9 +268,19 @@ function buildHandoff(state: any, projection: Projection, options: ExportOptions
   const nextStep = projection.records.find(record => record.kind === 'next_action')?.statement ?? 'Review the project state before proceeding.';
   const handoff: any = {
     schemaVersion: '1.0.0',
-    handoffId: 'HO-' + sha256Canonical({mode, state: options.statePath, revision: options.maxBytes, taskId: options.taskId, records: projection.records.map(record => record.id), evidence: evidence.map(item => item.id)}).slice(0, 16),
+    handoffId: 'HO-' + sha256Canonical({
+      projectId: state.project.id,
+      revision: state.revision,
+      digest: state.digest.value,
+      mode,
+      taskId: options.taskId,
+      records: projection.records.map(record => record.id),
+      evidence: evidence.map(item => item.id),
+      maxDisclosure: projection.maxDisclosure,
+    }).slice(0, 16),
     kind: mode === 'evidence' ? 'evidence_request' : 'resume_capsule',
     exportMode: mode,
+    selection: {explicit: mode === 'resume' ? (options.records?.length ?? 0) > 0 : true, recordIds: projection.records.map(record => record.id), evidenceIds: evidence.map(item => item.id)},
     projectId: state.project.id,
     taskId: options.taskId,
     ...(objective ? {objective} : {}),
@@ -259,7 +294,8 @@ function buildHandoff(state: any, projection: Projection, options: ExportOptions
     taskContext: projection.records.map(record => recordView(record, projection)),
     conflicts: projection.conflicts.map(conflict => ({id: conflict.id, summary: conflict.summary, status: conflict.status, disclosure: conflict.disclosure})),
     evidenceRefs: evidence.map(item => structuredClone(item)),
-    omitted: [],
+    omitted: projection.missingDependencies.map(id => ({id, category: 'not_selected', reason: 'derived_from dependency is not included in this bounded selection'})),
+    completeness: projection.missingDependencies.length ? 'bounded' : 'complete',
     permissions: {grants: false, description: 'This handoff describes context only. It grants no execution, disclosure, or resource authority.'},
     contextRequirements: {mustRead: [], mayRead: [], doNotSend: ['private research data', 'credentials', 'raw session dumps', 'external provider without separate authorization']},
     nextStep,
@@ -288,7 +324,9 @@ export function exportResume(state: any, options: ExportOptions): ExportResult {
   const maxRank = disclosureRank(options.maxDisclosure ?? state.project.disclosure);
   if (maxRank > projectRank) return fail('DISCLOSURE_ESCALATION', '$.maxDisclosure', 'requested disclosure is broader than the project disclosure');
   if (maxRank < projectRank) return fail('PROJECT_DISCLOSURE_EXCEEDED', '$.maxDisclosure', 'project metadata cannot be exported below its disclosure class');
-  const projection = buildProjection(state, 'resume', options.maxDisclosure ?? state.project.disclosure);
+  if ((options.records ?? []).some(id => !state.records.some((record: any) => record.id === id)))
+    return fail('UNKNOWN_RECORD', '$.records', 'a selected record does not exist');
+  const projection = buildProjection(state, 'resume', options.maxDisclosure ?? state.project.disclosure, options.records ?? []);
   if (projection.mandatoryHidden.length) return fail('MUST_READ_DISCLOSURE_BLOCKED', '$', 'a required resume record or conflict is above the export disclosure class');
   const handoff = buildHandoff(state, projection, options, 'resume');
   if (projection.optionalHidden.length || projection.records.some(record => record.review?.evidenceId && !projection.evidence.some((item: any) => item.id === record.review.evidenceId))) {
@@ -328,4 +366,10 @@ export function exportEvidence(state: any, options: ExportOptions): ExportResult
   if (projection.mandatoryHidden.length) return fail('SELECTED_DISCLOSURE_BLOCKED', '$.evidence', 'a selected evidence reference is above the export disclosure class');
   const handoff = buildHandoff(state, projection, options, 'evidence');
   return finalize(handoff, options);
+}
+
+export function regenerateHandoff(state: any, mode: ExportMode, options: ExportOptions): ExportResult {
+  if (mode === 'resume') return exportResume(state, options);
+  if (mode === 'task') return exportTask(state, options);
+  return exportEvidence(state, options);
 }

@@ -94,6 +94,29 @@ const SUPPORTED_KEYWORDS = new Set([
   'allOf', 'oneOf', 'if', 'then',
 ]);
 
+export function auditSchemaKeywords(schema: any, path = '$'): ValidationIssue[] {
+  const issues: ValidationIssue[] = [];
+  const visit = (node: any, at: string): void => {
+    if (node === true || node === false || !node || typeof node !== 'object') return;
+    for (const keyword of Object.keys(node)) {
+      if (!SUPPORTED_KEYWORDS.has(keyword))
+        issues.push({code: 'SCHEMA_UNSUPPORTED_KEYWORD', path: at, message: 'unsupported schema keyword: ' + keyword});
+    }
+    if (node.properties && typeof node.properties === 'object')
+      for (const [key, child] of Object.entries(node.properties)) visit(child, at + '.properties.' + key);
+    if (node.items) visit(node.items, at + '.items');
+    if (node.additionalProperties && typeof node.additionalProperties === 'object') visit(node.additionalProperties, at + '.additionalProperties');
+    for (const keyword of ['allOf', 'oneOf']) if (Array.isArray(node[keyword]))
+      node[keyword].forEach((child: any, index: number) => visit(child, at + '.' + keyword + '[' + index + ']'));
+    if (node.if) visit(node.if, at + '.if');
+    if (node.then) visit(node.then, at + '.then');
+    if (node.$defs && typeof node.$defs === 'object')
+      for (const [key, child] of Object.entries(node.$defs)) visit(child, at + '.$defs.' + key);
+  };
+  visit(schema, path);
+  return issues;
+}
+
 export function validateSchemaValue(
   value: unknown,
   schema: any,

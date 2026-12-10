@@ -12,7 +12,7 @@ type Parsed = {command: string; positional: string[]; options: Map<string, strin
 const usage = `Usage:
   project-state validate <state.json>
   project-state verify-digest <state.json>
-  project-state export-resume <state.json> [--out <file>] [--max-bytes N] [--max-disclosure LEVEL] [--task-id ID]
+  project-state export-resume <state.json> [--record <id> ...] [--out <file>] [--max-bytes N] [--max-disclosure LEVEL] [--task-id ID]
   project-state export-task <state.json> --record <id> [--record <id> ...] [--out <file>] [--max-bytes N] [--max-disclosure LEVEL] [--task-id ID]
   project-state export-evidence <state.json> --evidence <id> [--evidence <id> ...] [--out <file>] [--max-bytes N] [--max-disclosure LEVEL] [--task-id ID]
 
@@ -118,7 +118,7 @@ function main(): void {
 
   if (parsed.command === 'export-resume') {
     common.maxBytes = byteLimit(parsed, 16384);
-    const result = exportResume(state, common);
+    const result = exportResume(state, {...common, records: all(parsed, 'record')});
     if (!result.ok) fail(result.issues);
     const handoffIssues = validateHandoff(result.handoff, state, loadSchemas());
     if (handoffIssues.length) fail(handoffIssues);

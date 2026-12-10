@@ -2,8 +2,8 @@ import {readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import {canonicalize} from './jcs.ts';
 import {decodeUtf8Strict, parseJsonStrict, JsonSyntaxError} from './json.ts';
-import {loadSchemas, validateSchemaValue, type ValidationIssue} from './schema.ts';
-import {buildProjection, evidenceIdsForProjection, recordView, resumeCoreOf} from './exporter.ts';
+import {auditSchemaKeywords, loadSchemas, validateSchemaValue, type ValidationIssue} from './schema.ts';
+import {buildProjection, evidenceIdsForProjection, recordView, regenerateHandoff, resumeCoreOf} from './exporter.ts';
 
 export type ValidationResult = {
   ok: boolean;
@@ -75,6 +75,23 @@ function push(issues: ValidationIssue[], code: string, path: string, message: st
   issues.push(severity({code, path, message}));
 }
 
+function checkDerivationCycles(state: any, issues: ValidationIssue[]): void {
+  const recordIds = new Set(state.records.map((record: any) => record.id));
+  const edges = new Map<string, string[]>();
+  for (const link of state.links) {
+    if (!['derived_from', 'reproduces'].includes(link.relation)) continue;
+    if (!recordIds.has(link.from) || !recordIds.has(link.to)) continue;
+    if (link.from === link.to) {
+      push(issues, 'DERIVATION_CYCLE', '$.links', 'derivation self-link: ' + link.from);
+      continue;
+    }
+    const list = edges.get(link.from) ?? [];
+    list.push(link.to);
+    edges.set(link.from, list);
+  }
+  checkCycles(edges, issues, 'derivation', 'DERIVATION_CYCLE');
+}
+
 function checkCycles(edges: Map<string, string[]>, issues: ValidationIssue[], label: string, code: string): void {
   const visiting = new Set<string>();
   const done = new Set<string>();
@@ -100,7 +117,9 @@ export function validateProjectState(value: any, schemas = loadSchemas()): Valid
   }
 
   validateSchemaValue(value, schemas.project, schemas.project, schemas, '$', issues);
-  if (issues.some(issue => issue.code.startsWith('SCHEMA_'))) return issues;
+  for (const audit of auditSchemaKeywords(schemas.project, '$')) issues.push(audit);
+  for (const audit of auditSchemaKeywords(schemas.evidence, '$')) issues.push(audit);
+  if (issues.length) return issues;
   if (!Array.isArray(value.records) || !Array.isArray(value.evidence) || !Array.isArray(value.links) || !Array.isArray(value.conflicts))
     return issues;
 
@@ -212,6 +231,8 @@ export function validateProjectState(value: any, schemas = loadSchemas()): Valid
   if (activeObjectives.length !== 1)
     push(issues, 'OBJECTIVE_INVARIANT', '$.records', 'exactly one active objective is required');
 
+  checkDerivationCycles(value, issues);
+
   // Link contract.
   const relationContract: Record<string, (from: any, to: any) => string | null> = {
     supports: (from, to) => to && to.kind ? null : 'target must be a record',
@@ -235,7 +256,9 @@ export function validateProjectState(value: any, schemas = loadSchemas()): Valid
     if (!fromRecord && !fromEvidence) push(issues, 'DANGLING_REFERENCE', path + '.from', 'unknown source id: ' + link.from);
     if (!toRecord && !toEvidence) push(issues, 'DANGLING_REFERENCE', path + '.to', 'unknown target id: ' + link.to);
     const check = relationContract[link.relation];
-    if (check) {
+    if (link.relation === 'references') {
+      if (!fromEvidence || !toRecord) push(issues, 'INVALID_RELATION_ENDPOINT', path, 'references must point from evidence to a record');
+    } else if (check) {
       if (['supports', 'contradicts', 'constrains', 'references'].includes(link.relation) && fromEvidence) {
         if (!toRecord) push(issues, 'INVALID_RELATION_ENDPOINT', path, 'evidence relation must target a record');
       } else if (fromRecord || fromEvidence) {
@@ -316,7 +339,7 @@ export function validateProjectState(value: any, schemas = loadSchemas()): Valid
     push(issues, 'INVALID_DIGEST_DECLARATION', '$.digest', 'digest declaration is not supported');
   else {
     try {
-      const clone = JSON.parse(JSON.stringify(value));
+      const clone = {...value};
       delete clone.digest;
       const digest = createHash('sha256').update(canonicalize(clone), 'utf8').digest('hex');
       if (digest !== value.digest.value) push(issues, 'DIGEST_MISMATCH', '$.digest.value', 'canonical digest does not match');
@@ -349,31 +372,41 @@ export function validateStateFile(path: string, schemas = loadSchemas()): Valida
 }
 
 export function digestOf(state: any): string {
-  const clone = JSON.parse(JSON.stringify(state));
+  const clone = {...state};
   delete clone.digest;
   return createHash('sha256').update(canonicalize(clone), 'utf8').digest('hex');
 }
 
 export function validateHandoff(value: any, state: any, schemas = loadSchemas()): ValidationIssue[] {
   const issues: ValidationIssue[] = [];
+  for (const audit of auditSchemaKeywords(schemas.project, '$')) issues.push(audit);
+  for (const audit of auditSchemaKeywords(schemas.evidence, '$')) issues.push(audit);
+  for (const audit of auditSchemaKeywords(schemas.handoff, '$')) issues.push(audit);
+  if (issues.length) return issues;
   validateSchemaValue(value, schemas.handoff, schemas.handoff, schemas, '$', issues);
   if (issues.some(issue => issue.code.startsWith('SCHEMA_'))) return issues;
   if (!value || typeof value !== 'object') return issues;
-  if (!state) return issues;
+  if (!state) {
+    issues.push({code: 'HANDOFF_STRUCTURE_ONLY', path: '$', message: 'structure-only validation; no source state supplied'});
+    return issues;
+  }
 
   const same = (a: any, b: any): boolean => {
     try { return canonicalize(a) === canonicalize(b); } catch { return false; }
   };
   const mode = value.exportMode;
-  const maxDisclosure = state.project.disclosure;
-  let projection: any = null;
-  if (mode === 'resume') projection = buildProjection(state, 'resume', maxDisclosure);
-  else if (mode === 'task') projection = buildProjection(state, 'task', maxDisclosure, (value.taskContext ?? []).map((entry: any) => entry.id));
-  else if (mode === 'evidence') projection = buildProjection(state, 'evidence', maxDisclosure, [], (value.evidenceRequests ?? []).map((entry: any) => entry.evidenceId));
-  else if (mode === 'delta') {
+  if (value.projectId !== state.project.id) push(issues, 'HANDOFF_PROJECT_MISMATCH', '$.projectId', 'project id does not match');
+  if (value.maxDisclosure !== state.project.disclosure) push(issues, 'HANDOFF_DISCLOSURE_MISMATCH', '$.maxDisclosure', 'disclosure declaration changed');
+  if (value.stateRef?.path !== 'project-state.json' || value.stateRef?.revision !== state.revision || value.stateRef?.sha256 !== state.digest?.value)
+    push(issues, 'HANDOFF_STATE_MISMATCH', '$.stateRef', 'verification reference does not bind the supplied state');
+
+  const actualBytes = Buffer.byteLength(canonicalize(value), 'utf8');
+  if (value.budget?.usedBytes !== actualBytes) push(issues, 'HANDOFF_BUDGET_MISMATCH', '$.budget.usedBytes', 'declared usedBytes does not equal canonical output bytes');
+  if (value.budget?.maxBytes < actualBytes) push(issues, 'HANDOFF_BUDGET_EXCEEDED', '$.budget.maxBytes', 'canonical output exceeds declared budget');
+  if (value.budget?.estimatedTokens !== Math.ceil(actualBytes / 4)) push(issues, 'HANDOFF_BUDGET_MISMATCH', '$.budget.estimatedTokens', 'estimatedTokens is not ceil(bytes/4)');
+
+  if (mode === 'delta') {
     if (value.kind !== 'state_delta') push(issues, 'HANDOFF_KIND_MISMATCH', '$.kind', 'delta export must use kind state_delta');
-    if (value.stateRef?.revision !== state.revision || value.stateRef?.sha256 !== state.digest?.value)
-      push(issues, 'HANDOFF_STATE_MISMATCH', '$.stateRef', 'handoff does not bind the supplied state');
     if (value.target?.revision !== value.stateRef?.revision || value.target?.sha256 !== value.stateRef?.sha256)
       push(issues, 'HANDOFF_TARGET_MISMATCH', '$.target', 'delta target must equal stateRef');
     if (!value.base || !value.target || !value.delta)
@@ -385,69 +418,24 @@ export function validateHandoff(value: any, state: any, schemas = loadSchemas())
         push(issues, 'HANDOFF_DELTA_BINDING', '$.delta', 'delta base/target do not match the handoff');
     }
     return issues;
-  } else {
+  }
+  if (value.kind !== (mode === 'evidence' ? 'evidence_request' : 'resume_capsule'))
+    push(issues, 'HANDOFF_KIND_MISMATCH', '$.kind', 'kind does not match exportMode');
+  if (!['resume', 'task', 'evidence'].includes(mode)) return issues;
+
+  const options = {
+    statePath: '',
+    taskId: value.taskId,
+    maxBytes: value.budget.maxBytes,
+    maxDisclosure: value.maxDisclosure,
+    records: value.selection?.explicit ? value.selection.recordIds : [],
+    evidence: value.selection?.evidenceIds ?? [],
+  };
+  const expected = regenerateHandoff(state, mode, options);
+  if (!expected.ok) {
+    push(issues, 'HANDOFF_EXPECTED_EXPORT_FAILED', '$', 'the source projection cannot produce this handoff: ' + expected.issues.map(issue => issue.code).join(', '));
     return issues;
   }
-
-  if (value.projectId !== state.project.id) push(issues, 'HANDOFF_PROJECT_MISMATCH', '$.projectId', 'project id does not match');
-  if (value.maxDisclosure !== maxDisclosure) push(issues, 'HANDOFF_DISCLOSURE_MISMATCH', '$.maxDisclosure', 'disclosure declaration changed');
-  if (value.stateRef?.path !== 'project-state.json' || value.stateRef?.revision !== state.revision || value.stateRef?.sha256 !== state.digest?.value)
-    push(issues, 'HANDOFF_STATE_MISMATCH', '$.stateRef', 'verification reference does not bind the supplied state');
-  if (value.exportMode === 'resume' && value.kind !== 'resume_capsule') push(issues, 'HANDOFF_KIND_MISMATCH', '$.kind', 'resume export must use resume_capsule');
-  if (value.exportMode === 'task' && value.kind !== 'resume_capsule') push(issues, 'HANDOFF_KIND_MISMATCH', '$.kind', 'task export must use resume_capsule');
-  if (value.exportMode === 'evidence' && value.kind !== 'evidence_request') push(issues, 'HANDOFF_KIND_MISMATCH', '$.kind', 'evidence export must use evidence_request');
-  if (value.exportMode !== 'evidence' && value.kind === 'evidence_request') push(issues, 'HANDOFF_KIND_MISMATCH', '$.kind', 'evidence_request requires exportMode evidence');
-
-  const expectedRecords = projection.records.map((record: any) => recordView(record, projection));
-  if (!same(value.taskContext, expectedRecords)) push(issues, 'HANDOFF_CONTENT_MISMATCH', '$.taskContext', 'record content, conditions, review or relation roles do not match the source projection');
-  const expectedConflicts = projection.conflicts.map((conflict: any) => ({id: conflict.id, summary: conflict.summary, status: conflict.status, disclosure: conflict.disclosure}));
-  if (!same(value.conflicts, expectedConflicts)) push(issues, 'HANDOFF_CONFLICT_MISMATCH', '$.conflicts', 'conflict content does not match the source projection');
-
-  if (value.exportMode !== 'evidence') {
-    const expectedCore = resumeCoreOf(projection);
-    if (!same(value.resumeCore, expectedCore)) push(issues, 'HANDOFF_RESUME_CORE_MISMATCH', '$.resumeCore', 'resume core IDs or summary do not match the source projection');
-    const coreIds = Object.entries(value.resumeCore ?? {})
-      .filter(([key]) => !['summary', 'evidenceIds', 'conflictIds'].includes(key))
-      .flatMap(([, entries]: [string, any]) => Array.isArray(entries) ? entries : [])
-      .filter((entry: any) => typeof entry === 'string');
-    const contextIds = new Set((value.taskContext ?? []).map((entry: any) => entry.id));
-    for (const id of coreIds) if (!contextIds.has(id)) push(issues, 'HANDOFF_CORE_NOT_IN_CONTEXT', '$.resumeCore', 'resume core id is not present in taskContext');
-  }
-
-  const expectedEvidenceIds = value.exportMode === 'evidence'
-    ? (value.evidenceRequests ?? []).map((entry: any) => entry.evidenceId)
-    : evidenceIdsForProjection(projection);
-  const expectedEvidence = projection.evidence.filter((item: any) => expectedEvidenceIds.includes(item.id));
-  const actualEvidence = value.evidenceRefs ?? [];
-  for (const item of actualEvidence) {
-    const expected = expectedEvidence.find((entry: any) => entry.id === item.id);
-    if (!expected) push(issues, 'HANDOFF_EVIDENCE_EXTRA', '$.evidenceRefs', 'evidence is not in the expected projection: ' + item.id);
-    else if (!same(item, expected)) push(issues, 'HANDOFF_EVIDENCE_MISMATCH', '$.evidenceRefs', 'evidence locator, integrity or disclosure changed: ' + item.id);
-  }
-  const actualIds = new Set(actualEvidence.map((item: any) => item.id));
-  const missingEvidence = expectedEvidence.filter((item: any) => !actualIds.has(item.id));
-  if (missingEvidence.length && value.exportMode === 'evidence')
-    push(issues, 'HANDOFF_EVIDENCE_MISSING', '$.evidenceRefs', 'selected evidence is missing');
-  if (missingEvidence.length && value.exportMode !== 'evidence' && !(value.omitted ?? []).some((entry: any) => entry.category === 'budget' || entry.category === 'disclosure'))
-    push(issues, 'HANDOFF_EVIDENCE_MISSING', '$.evidenceRefs', 'optional evidence is missing without an omission declaration');
-
-  if (value.completeness === 'complete' && (value.omitted ?? []).length > 0)
-    push(issues, 'HANDOFF_COMPLETENESS_MISMATCH', '$.completeness', 'complete cannot carry omissions');
-  if (value.completeness !== 'complete' && (value.omitted ?? []).length === 0)
-    push(issues, 'HANDOFF_COMPLETENESS_MISMATCH', '$.completeness', 'non-complete needs an explicit omission');
-  if (value.exportMode !== 'evidence' && (projection.optionalHidden.length > 0 || missingEvidence.length > 0) && value.completeness === 'complete')
-    push(issues, 'HANDOFF_COMPLETENESS_MISMATCH', '$.completeness', 'hidden optional context must not report complete');
-
-  const actualBytes = Buffer.byteLength(canonicalize(value), 'utf8');
-  if (value.budget?.usedBytes !== actualBytes) push(issues, 'HANDOFF_BUDGET_MISMATCH', '$.budget.usedBytes', 'declared usedBytes does not equal canonical output bytes');
-  if (value.budget?.maxBytes < actualBytes) push(issues, 'HANDOFF_BUDGET_EXCEEDED', '$.budget.maxBytes', 'canonical output exceeds declared budget');
-  if (value.budget?.estimatedTokens !== Math.ceil(actualBytes / 4)) push(issues, 'HANDOFF_BUDGET_MISMATCH', '$.budget.estimatedTokens', 'estimatedTokens is not ceil(bytes/4)');
-
-  const expectedObjective = projection.records.find((record: any) => record.kind === 'objective')?.statement;
-  if (value.objective !== expectedObjective) push(issues, 'HANDOFF_OBJECTIVE_MISMATCH', '$.objective', 'objective changed or was reintroduced from unfiltered state');
-  const expectedNext = projection.records.find((record: any) => record.kind === 'next_action')?.statement ?? 'Review the project state before proceeding.';
-  if (value.nextStep !== expectedNext) push(issues, 'HANDOFF_NEXT_STEP_MISMATCH', '$.nextStep', 'next step changed or was reintroduced from unfiltered state');
-  for (const entry of value.omitted ?? []) if (entry.category === 'disclosure' && entry.id !== undefined)
-    push(issues, 'HANDOFF_DISCLOSURE_ID_LEAK', '$.omitted', 'disclosure omission must not carry an id');
+  if (!same(value, expected.handoff)) push(issues, 'HANDOFF_CONTENT_MISMATCH', '$', 'handoff does not equal the deterministic source projection');
   return issues;
 }

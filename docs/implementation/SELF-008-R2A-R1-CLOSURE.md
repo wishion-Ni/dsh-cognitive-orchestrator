@@ -103,19 +103,57 @@ treated as a complete resume state or applied automatically.
   `Date.parse` normalization.
 - The restricted schema engine rejects unsupported keywords explicitly.
 - Final output is canonical UTF-8; `budget.usedBytes` equals the canonical
-  bytes and is checked by `validateHandoff`.
+  bytes and is checked by `validateHandoff`. File output has no trailing
+  newline; stdout adds one framing newline that is not counted in the payload
+  budget.
 - Exact decimal values should use strings or explicitly documented rounded
   numbers; IEEE-754 precision is not hidden. This is documented as a
   limitation rather than silently normalized.
 
 ## Focused tests
 
-`node --no-warnings --test tests/project-state.test.ts` — **27 pass / 0 fail**
+`node --no-warnings --test tests/project-state.test.ts` — **34 pass / 0 fail**
 with synthetic data only. It covers the required A–M regressions: restricted
 objective/task evidence/conflict, locator/ID leakage, parameters/units/scope/
 review/task progress, content tampering, contradiction-only support, review
 independence, structural fail-fast, numeric/calendar edges, byte boundary,
 delta manifest, and the valid fixture.
+
+## R2 final corrections
+
+- `validateHandoff` now regenerates the complete deterministic handoff from
+  the source state and compares canonical equality, after rejecting any
+  projection with `mandatoryHidden`. Field-by-field reassembly is no longer the
+  acceptance path.
+- Handoff identity hashes project/revision/digest, mode, task, selection and
+  disclosure; it does not depend on the local source path. Selection is an
+  explicit bounded `selection` object (`explicit`, record IDs, evidence IDs).
+- Resume uses a minimal default core or an explicit `--record` selection;
+  task and resume both expand `uses_method` / `depends_on` dependencies.
+  Missing derivation dependencies are reported as `not_selected` omissions
+  rather than silently disappearing.
+- Record views preserve review scope and `forContentVersion`; relations carry
+  unambiguous `from`/`to`/`relation`; `references` direction is
+  evidence-to-record.
+- Derived-from self-links and cycles are rejected even when an external
+  supporting-evidence anchor exists.
+- Digest and validator entry points no longer normalize through
+  `JSON.stringify`/`JSON.parse`; cyclic/non-finite values are rejected.
+- Shipped schemas are audited for unsupported keywords across all definitions,
+  not only visited instance branches.
+- Delta validation runs common project/disclosure/state/budget checks first;
+  it remains an unverified change manifest, never an apply operation.
+
+Current CLI metrics on the 24-record fixture:
+
+- `validate`: revision 3, digest `a2637fe3…63a7`.
+- `export-resume` default: 13,835 bytes, bounded, with `CALC-001` reported as
+  a `not_selected` derivation dependency.
+- `export-resume --record OBS-001 --record TASK-001`: 5,201 bytes, complete,
+  includes `METH-001` parameters.
+- `export-task --record OBS-001 --record TASK-001 --record NEXT-001`:
+  5,902 bytes, includes the explicit `NEXT-001 → TASK-001 depends_on` edge.
+- `export-evidence --evidence EV-006`: 1,585 bytes, integrity `unknown`.
 
 ## Remaining limitations
 

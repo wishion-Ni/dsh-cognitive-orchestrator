@@ -36,6 +36,10 @@ function canonicalNumber(value: number): string {
  * Object keys are sorted by UTF-16 code units, as required by RFC 8785.
  */
 export function canonicalize(value: JsonValue): string {
+  return canon(value, new WeakSet<object>());
+}
+
+function canon(value: JsonValue, stack: WeakSet<object>): string {
   if (value === null) return 'null';
   switch (typeof value) {
     case 'boolean': return value ? 'true' : 'false';
@@ -44,14 +48,22 @@ export function canonicalize(value: JsonValue): string {
     case 'object': break;
     default: throw new CanonicalizationError('UNSUPPORTED_VALUE', 'unsupported JSON value type');
   }
-  if (Array.isArray(value)) return '[' + value.map(canonicalize).join(',') + ']';
-  const prototype = Object.getPrototypeOf(value);
-  if (prototype !== Object.prototype && prototype !== null)
-    throw new CanonicalizationError('UNSUPPORTED_VALUE', 'only plain objects are canonicalized');
-  const keys = Object.keys(value).sort();
-  return '{' + keys.map(key => canonicalString(key) + ':' + canonicalize((value as {[key: string]: JsonValue})[key])).join(',') + '}';
+  if (typeof value === 'object' && value !== null) {
+    if (stack.has(value)) throw new CanonicalizationError('CYCLIC_VALUE', 'cyclic object graph is not JSON');
+    stack.add(value);
+    try {
+      if (Array.isArray(value)) return '[' + value.map(entry => canon(entry, stack)).join(',') + ']';
+      const prototype = Object.getPrototypeOf(value);
+      if (prototype !== Object.prototype && prototype !== null)
+        throw new CanonicalizationError('UNSUPPORTED_VALUE', 'only plain objects are canonicalized');
+      const keys = Object.keys(value).sort();
+      return '{' + keys.map(key => canonicalString(key) + ':' + canon((value as {[key: string]: JsonValue})[key], stack)).join(',') + '}';
+    } finally {
+      stack.delete(value);
+    }
+  }
+  throw new CanonicalizationError('UNSUPPORTED_VALUE', 'unsupported JSON value');
 }
-
 export function canonicalBytes(value: JsonValue): Buffer {
   return Buffer.from(canonicalize(value), 'utf8');
 }

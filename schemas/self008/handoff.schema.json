@@ -4,12 +4,22 @@
   "description": "A bounded, provider-independent derived view. It is not authority and grants no permission. A state_delta is a change manifest and cannot reconstruct state without its base.",
   "type": "object",
   "additionalProperties": false,
-  "required": ["schemaVersion", "handoffId", "kind", "exportMode", "projectId", "taskId", "createdAt", "author", "review", "maxDisclosure", "stateRef", "completeness", "budget", "permissions", "contextRequirements"],
+  "required": ["schemaVersion", "handoffId", "kind", "exportMode", "selection", "projectId", "taskId", "createdAt", "author", "review", "maxDisclosure", "stateRef", "completeness", "budget", "permissions", "contextRequirements"],
   "properties": {
     "schemaVersion": {"const": "1.0.0"},
     "handoffId": {"type": "string", "pattern": "^HO-[A-Za-z0-9-]{1,64}$"},
     "kind": {"enum": ["resume_capsule", "state_delta", "evidence_request"]},
     "exportMode": {"enum": ["resume", "task", "evidence", "delta"]},
+    "selection": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["explicit", "recordIds", "evidenceIds"],
+      "properties": {
+        "explicit": {"type": "boolean"},
+        "recordIds": {"type": "array", "maxItems": 100, "uniqueItems": true, "items": {"type": "string"}},
+        "evidenceIds": {"type": "array", "maxItems": 100, "uniqueItems": true, "items": {"type": "string"}}
+      }
+    },
     "projectId": {"type": "string"},
     "taskId": {"type": "string", "minLength": 1, "maxLength": 200},
     "objective": {"type": "string", "maxLength": 4000},
@@ -88,12 +98,16 @@
           "review": {
             "type": "object",
             "additionalProperties": false,
-            "required": ["status", "kind", "attestation"],
+            "required": ["status", "kind", "attestation", "forContentVersion"],
             "properties": {
               "status": {"enum": ["unreviewed", "pending", "reviewed", "rejected"]},
               "kind": {"enum": ["none", "deterministic", "human"]},
               "attestation": {"enum": ["self_declared", "evidence_backed"]},
-              "evidenceId": {"type": "string"}
+              "forContentVersion": {"type": "string", "format": "date-time"},
+              "evidenceId": {"type": "string"},
+              "scope": {"type": "string", "maxLength": 500},
+              "at": {"type": "string", "format": "date-time"},
+              "notes": {"type": "string", "maxLength": 2000}
             }
           },
           "scope": {
@@ -138,8 +152,8 @@
             "items": {
               "type": "object",
               "additionalProperties": false,
-              "required": ["to", "relation"],
-              "properties": {"to": {"type": "string"}, "relation": {"type": "string"}}
+              "required": ["from", "to", "relation"],
+              "properties": {"from": {"type": "string"}, "to": {"type": "string"}, "relation": {"type": "string"}}
             }
           },
           "negativeResult": {"type": "boolean"},

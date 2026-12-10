@@ -87,11 +87,13 @@ credential, ledger, telemetry, or evidence-locator command is executed.
 
 ## Exporter
 
-- Resume Core default 16 KiB; Task Context default 32 KiB; evidence export
-  default 16 KiB. Byte limits are measured on canonical UTF-8 output.
-- Resume Core includes objective, open questions, active hypotheses/claims,
-  active observations/calculations/methods, assumptions, decisions, blocked
-  tasks, next actions, open conflicts, and evidence IDs.
+- Resume Core is a minimal default: objective, open questions, active
+  hypotheses/claims, assumptions, decisions, pending/in-progress/blocked tasks,
+  next actions, and `uses_method` / `depends_on` dependencies. Explicit
+  `--record` selection adds task-relevant observations/calculations and their
+  required methods; missing derivation dependencies are reported as omissions.
+  Task Context includes the selected records and their dependencies. The
+  16 KiB and 32 KiB defaults are measured on canonical UTF-8 output.
 - Task Context includes the explicitly selected records and related open
   conflicts/evidence.
 - Selected records preserve statement, kind, status, lifecycle, review
@@ -121,7 +123,7 @@ field, duplicate ID, dangling link, missing conditions, missing evidence,
 unsupported verification, digest mismatch, supersession cycle, dependency
 cycle, disclosure block, budget overflow). Tests execute the validator,
 exporter and CLI; they do not only inspect documentation. The focused test
-file currently contains 27 executing tests, including RFC 8785 vectors, CLI
+file currently contains 34 executing tests, including RFC 8785 vectors, CLI
 read-only/overwrite checks, disclosure and budget failures.
 
 ## Not implemented (R2B)
