@@ -121,12 +121,22 @@ apply('d-assess', proposal(s, 'UP-D-ASSESS-001', [
   {op: 'transition_record', recordId: 'P-001', toEpistemicStatus: 'supported', rationale: 'Derived from the reviewed calculation and evidence.'},
 ]), 'MR-001');
 
-// Demonstrate that a bare verified label is rejected.
-s = state();
-const bareVerify = proposal(s, 'UP-D-BARE-VERIFY-001', [{op: 'transition_record', recordId: 'P-001', toEpistemicStatus: 'verified', rationale: 'Attempt invalid label-only promotion.'}]);
-const barePath = writeProposal('d-bare-verify', bareVerify);
-try { run(['apply-proposal', root, barePath]); throw new Error('bare verification unexpectedly accepted'); }
-catch { /* expected rejection; run() already counted the failed CLI operation */ }
+const bareBefore = state();
+const barePath = writeProposal('d-bare-verify', proposal(bareBefore, 'UP-D-BARE-VERIFY-001', [{op: 'transition_record', recordId: 'P-001', toEpistemicStatus: 'verified', rationale: 'Attempt invalid label-only promotion.'}]));
+let bareRejection;
+commands++;
+commandsByPhase[phase] = (commandsByPhase[phase] ?? 0) + 1;
+try {
+  execFileSync(process.execPath, ['--no-warnings', cli, 'apply-proposal', root, barePath], {encoding: 'utf8'});
+  throw new Error('bare verification unexpectedly accepted');
+} catch (error) {
+  if (String(error.message).includes('unexpectedly accepted')) throw error;
+  failed++;
+  bareRejection = JSON.parse(error.stdout);
+}
+if (!bareRejection || bareRejection.outcome !== 'rejected_before_commit') throw new Error('bare verification did not return rejected_before_commit');
+if (!bareRejection.issues?.some(entry => ['MATERIAL_REVIEW_REQUIRED', 'UNSUPPORTED_VERIFICATION'].includes(entry.code))) throw new Error('bare verification lacked expected rejection code');
+if (state().digest.value !== bareBefore.digest.value || state().revision !== bareBefore.revision) throw new Error('bare verification changed authoritative state');
 
 // Phase E: changed calculation, explicit supersession
 phase = 'E';

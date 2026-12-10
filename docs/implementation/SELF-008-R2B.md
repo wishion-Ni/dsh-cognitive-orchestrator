@@ -183,7 +183,7 @@ command and no import path that silently accepts a directly edited state.
 
 `node --no-warnings scripts/project-state.ts module-digest` computes a
 SHA-256 over the explicit project-state implementation/schema/skill manifest.
-Current candidate: `ff2ca5468931cfac3520dd575fe8f0d451fe3f75e9679b249fb4018cfcf1f51f`.
+Current candidate: `93df38f6c8982ca988ac31ba5c0114a134f629b24a6203a6906aa9bef808894b`.
 It is separate from the production consultation `implementationDigest` and
 does not claim integrity of the DSH installation.
 
@@ -196,7 +196,7 @@ explicit target project.
 ## Tests
 
 - R2A read-only suite: 35 pass.
-- R2B writer suite: 32 pass, including create-only init, routine/material
+- R2B writer suite: 33 pass, including create-only init, routine/material
   proposals, review reuse rejection, two actual child processes with one
   commit, history conflict, injected pre-commit failure, post-commit cleanup
   warning, uncertain outcome without retry, actual child-process termination,

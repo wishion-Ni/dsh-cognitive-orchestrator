@@ -216,7 +216,7 @@ function validateProvenance(paths: ProjectPaths, current: any, byRevision: Map<n
   const reviewDir = join(paths.historyDir, 'reviews');
   const files = existsSync(provenanceDir) ? readdirSync(provenanceDir) : [];
   for (let revision = baseline.revision + 1; revision <= current.revision; revision++) {
-    const state = revision === current.revision ? current : byRevision.get(revision)?.state;
+    const state = revision === current.revision ? current : byRevision.get(revision);
     if (!state) continue;
     const file = 'revision-' + String(revision).padStart(6, '0') + '-' + state.digest.value + '.json';
     if (!files.includes(file)) {
@@ -229,6 +229,8 @@ function validateProvenance(paths: ProjectPaths, current: any, byRevision: Map<n
         issues.push(issue('PROVENANCE_BINDING_MISMATCH', file, 'provenance does not bind the committed revision'));
       if (!state.previous || provenance.base?.revision !== state.previous.revision || provenance.base?.digest !== state.previous.digest)
         issues.push(issue('PROVENANCE_BASE_MISMATCH', file, 'provenance base does not match the committed previous revision'));
+      if (provenance.classification === 'material' && !provenance.review)
+        issues.push(issue('PROVENANCE_REVIEW_REQUIRED', file, 'material provenance is missing its review binding'));
       const proposalFile = provenance.proposalId + '-' + provenance.proposalDigest + '.json';
       if (!existsSync(join(proposalDir, proposalFile))) issues.push(issue('PROVENANCE_PROPOSAL_MISSING', proposalFile, 'proposal artifact is missing'));
       else {
@@ -241,6 +243,10 @@ function validateProvenance(paths: ProjectPaths, current: any, byRevision: Map<n
         else {
           const review = parseJsonStrict(decodeUtf8Strict(readFileSync(join(reviewDir, reviewFile))));
           if (sha256Canonical(review) !== provenance.review.digest) issues.push(issue('PROVENANCE_REVIEW_MISMATCH', reviewFile, 'review artifact digest does not match'));
+          if (review.projectId !== provenance.projectId || review.proposalId !== provenance.proposalId ||
+            review.proposalDigest !== provenance.proposalDigest || review.base?.revision !== provenance.base.revision ||
+            review.base?.digest !== provenance.base.digest)
+            issues.push(issue('PROVENANCE_REVIEW_BINDING', reviewFile, 'review artifact does not bind the proposal/base in provenance'));
         }
       }
     } catch (error) {

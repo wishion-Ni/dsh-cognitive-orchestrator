@@ -198,6 +198,41 @@ test('B2: baseline declaration cannot normalize existing committed history', () 
 });
 
 
+test('B2: historical provenance is validated even when current provenance is intact', () => {
+  const {project} = init('historical-prov');
+  let state = load(project);
+  const materialValue = material(state);
+  const review = reviewFor(project, materialValue);
+  assert.equal(applyProposal(project, materialValue, {review}).outcome, 'committed');
+  state = load(project);
+  assert.equal(applyProposal(project, proposal(state, 'UP-HIST-ROUTINE', [{op: 'add_record', record: record('HYP-003')}])).outcome, 'committed');
+  state = load(project);
+  const directory = join(project, 'history', 'provenance');
+  const revision2 = readdirSync(directory).find(file => file.includes('revision-000002'))!;
+  rmSync(join(directory, revision2));
+  const missing = applyProposal(project, proposal(state, 'UP-HIST-NEXT', [{op: 'add_record', record: record('HYP-004')}]));
+  assert.equal(missing.outcome, 'rejected_before_commit');
+  assert.ok(missing.issues?.some(entry => entry.code === 'PROVENANCE_MISSING'));
+
+  const second = init('historical-review');
+  let secondState = load(second.project);
+  const secondMaterial = material(secondState);
+  const secondReview = reviewFor(second.project, secondMaterial);
+  assert.equal(applyProposal(second.project, secondMaterial, {review: secondReview}).outcome, 'committed');
+  secondState = load(second.project);
+  assert.equal(applyProposal(second.project, proposal(secondState, 'UP-HIST-R2', [{op: 'add_record', record: record('HYP-003')}])).outcome, 'committed');
+  secondState = load(second.project);
+  const secondDir = join(second.project, 'history', 'provenance');
+  const secondRevision2 = readdirSync(secondDir).find(file => file.includes('revision-000002'))!;
+  const provenance = JSON.parse(readFileSync(join(secondDir, secondRevision2), 'utf8'));
+  delete provenance.review;
+  writeFileSync(join(secondDir, secondRevision2), canonicalize(provenance));
+  const reviewMissing = applyProposal(second.project, proposal(secondState, 'UP-HIST-R3', [{op: 'add_record', record: record('HYP-004')}]));
+  assert.equal(reviewMissing.outcome, 'rejected_before_commit');
+  assert.ok(reviewMissing.issues?.some(entry => entry.code === 'PROVENANCE_REVIEW_REQUIRED' || entry.code === 'PROVENANCE_BINDING_MISMATCH'));
+});
+
+
 test('B2: history validation runs while the cooperating lock is held', () => {
   const {project} = init('lock-history');
   let lockSeen = false;
