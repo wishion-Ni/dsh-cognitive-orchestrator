@@ -9,6 +9,13 @@ Baseline: accepted SELF-007 commit
 `c7963e3b423d4adf9cea87aed11d92fa1c45394390c70ad3b3e0b9a334f0809b`,
 production worktree `E:\Development\DCO-SELF-007`.
 
+> **R1 metric correction.** Section 4's "peak context pressure" is a turn-end
+> observed value, not a verified maximum; DCO telemetry samples context once at
+> `turn/end`. The historical tasks' compaction status is therefore unknown, not
+> proven "not triggered". Cache-read share is observed usage, not cost. See
+> [`SELF-008/DCO-SELF-008-R1-SCIENTIFIC-STATE.md`](SELF-008/DCO-SELF-008-R1-SCIENTIFIC-STATE.md)
+> §1 for the corrected definitions.
+
 ## 1. Scope and method
 
 The audit answers four questions:
@@ -211,7 +218,7 @@ reported observations exactly:
 | Cache-read tokens | 5,777,664 | 16,324,736 |
 | Output tokens | 77,612 | 94,070 |
 | `totalTokens` | 5,973,344 | 16,527,841 |
-| Peak context pressure | 191,580 | 389,196 |
+| Turn-end observed context pressure (not peak) | 191,580 | 389,196 |
 | Context window | 1,048,576 | 1,048,576 |
 | Tool calls | 95 | 83 |
 | Wall duration | ~892 s | ~606 s |
@@ -221,19 +228,23 @@ Derived mechanics (arithmetic, not a cost claim):
 - Task 1 total prompt = 5,895,732; average prompt per request = 109,180.
 - Task 2 total prompt = 16,433,771; average prompt per request = 322,231.
 - Cache reads are 98.0% and 99.3% of prompt tokens respectively.
-- Peak context is 18% and 37% of the 1M window, far below the 727k compaction
-  trigger. The cumulative totals are **request count × repeated context**, not
-  one context window and not one prompt.
+- Turn-end observed context is 18% and 37% of the 1M window. The true maximum
+  inside each turn is not sampled and remains unknown. The cumulative totals
+  are **request count × repeated context**, not one context window and not one
+  prompt.
 - Across the 12 retained turns in telemetry: 430,838 uncached input, 99,087,232
   cache read, 373,186 output. These are raw counters from mixed tasks, not a
   benchmark.
 
 What this does **not** show:
 
-- not the context-window length at any single moment (that is the pressure
-  field: 191k / 389k);
+- not the context-window length at any single moment (the recorded values are
+  turn-end observed pressure: 191k / 389k; the true maximum is unknown);
 - not actual compute cost, subscription quota, or billing;
 - not proven waste or a savings percentage;
+- not that compaction was never triggered. Telemetry records no compaction
+  events, and a lower turn-end value could follow an earlier compaction or
+  manual `/compact`; historical compaction status remains unknown;
 - not that compaction would have reduced cost. A cache read may be cheap or
   expensive depending on provider pricing, and compaction adds one model
   request and invalidates the cached prefix from the replacement boundary.
@@ -584,7 +595,7 @@ Run the same task under four conditions:
 Measure with existing telemetry, numeric only:
 
 - turns, requests/attempts, uncached input, cache read/write, output;
-- peak context pressure and window;
+- turn-end observed context pressure and window (maximum not instrumented);
 - tool calls and wall time;
 - compaction count (must be added to telemetry if needed; currently absent);
 - handoff bytes and number of evidence references;
@@ -592,7 +603,7 @@ Measure with existing telemetry, numeric only:
 
 Interpretation rules:
 
-- report raw counters and peak pressure, never "cost saved";
+- report raw counters and turn-end observed pressure, never "cost saved";
 - compare cache-read share only within the same route and prefix shape;
 - require quality non-regression before claiming efficiency;
 - separate mechanism validation from real research quality.
@@ -602,7 +613,7 @@ Interpretation rules:
 Use ordinary public-safe research tasks; record task outcome and telemetry
 aggregates; no session content export. Acceptance should require: no loss of
 planted constraints/negations, no unverified fact promoted, and a measurable
-reduction in peak pressure or repeated context before any broader deployment.
+reduction in observed pressure or repeated context before any broader deployment.
 
 ## 11. Risks and unresolved questions
 
@@ -650,7 +661,7 @@ reduction in peak pressure or repeated context before any broader deployment.
 |---|---|---|
 | R0 (this round) | Audit and architecture report | Independent architecture review accepts or redirects |
 | R1 | Schemas, validator, skill, `PROJECT.md`/`project-state.json` conventions, handoff template; no runtime integration | Offline schema/handoff tests pass; no unverified promotion |
-| R2 | Synthetic context-economics benchmark and planted-fact resume tests | Quality non-regression; measured peak-pressure/request effect |
+| R2 | Synthetic context-economics benchmark and planted-fact resume tests | Quality non-regression; measured observed-pressure/request effect |
 | R3 | Optional read-only retrieval tool or projection; only if R2 shows a real need | Tool adds measured value; no new DB unless justified |
 | R4 | Real-task pilot under separate authorization | Human review of correctness and privacy |
 
@@ -713,9 +724,10 @@ output:           373,186
 ```
 
 Task 1 and Task 2 reproduce the reported 54-request and 51-request turns; the
-per-request averages are 109,180 and 322,231 prompt tokens, with peak context
-191,580 and 389,196 tokens. These are aggregates, not a per-request
-distribution and not a cost measurement.
+per-request averages are 109,180 and 322,231 prompt tokens, with turn-end
+observed context pressure of 191,580 and 389,196 tokens. These are aggregates,
+not a per-request distribution, not a verified maximum and not a cost
+measurement.
 
 ## 14. Conclusion
 
@@ -731,7 +743,8 @@ execution, add a small git-tracked structured project state with explicit
 provenance and evidence references, and generate incremental handoffs on
 demand. Do not add a memory database, automatic context injector, or new
 summarizer in the MVP. Treat prompt caching as a prefix-stability property,
-not as a proven cost-saving lever, and evaluate any change with peak context
-pressure, request counts, and quality rather than cumulative cache reads.
+not as a proven cost-saving lever, and evaluate any change with turn-end
+observed context pressure, request counts, and quality rather than cumulative
+cache reads.
 
 This round does not implement or deploy any part of that direction.

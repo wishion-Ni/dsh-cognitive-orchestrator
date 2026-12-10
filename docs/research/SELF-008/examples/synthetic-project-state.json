@@ -1,0 +1,1065 @@
+{
+  "schemaVersion": "1.0.0-draft",
+  "project": {
+    "id": "synthetic-perovskite-stability",
+    "title": "Synthetic project: humidity-dependent carrier lifetime",
+    "description": "Fully synthetic data for SELF-008 schema and resume tests. It is not a real scientific result.",
+    "createdAt": "2026-12-01T09:00:00+09:00",
+    "disclosure": "internal"
+  },
+  "revision": 3,
+  "updatedAt": "2026-12-05T18:00:00+09:00",
+  "digest": {
+    "algorithm": "sha256",
+    "canonicalization": "rfc8785",
+    "scope": "state-excluding-digest",
+    "value": "14e93aeb90d672881d81496622cfed84b7e430798703baf739a71dc4336b49c0"
+  },
+  "records": [
+    {
+      "id": "OBJ-001",
+      "kind": "objective",
+      "statement": "Determine whether surface treatment Y increases the TRPL lifetime of synthetic material X at 40% relative humidity, and whether the effect persists at 70% relative humidity.",
+      "epistemicStatus": "not_applicable",
+      "lifecycle": "active",
+      "origin": {
+        "kind": "human",
+        "actor": "owner",
+        "at": "2026-12-01T09:00:00+09:00"
+      },
+      "review": {
+        "status": "reviewed",
+        "kind": "human",
+        "by": "owner",
+        "at": "2026-12-01T09:05:00+09:00",
+        "scope": "objective accepted"
+      },
+      "scope": {
+        "level": "project"
+      },
+      "disclosure": "internal",
+      "details": {
+        "status": "active"
+      },
+      "createdAt": "2026-12-01T09:00:00+09:00",
+      "updatedAt": "2026-12-01T09:05:00+09:00"
+    },
+    {
+      "id": "Q-001",
+      "kind": "question",
+      "statement": "Does treatment Y increase TRPL lifetime by more than 20% at 40% RH?",
+      "epistemicStatus": "unknown",
+      "lifecycle": "active",
+      "origin": {
+        "kind": "human",
+        "actor": "owner",
+        "at": "2026-12-01T09:10:00+09:00"
+      },
+      "review": {
+        "status": "unreviewed",
+        "kind": "none"
+      },
+      "scope": {
+        "level": "project"
+      },
+      "disclosure": "internal",
+      "details": {
+        "status": "open"
+      },
+      "createdAt": "2026-12-01T09:10:00+09:00",
+      "updatedAt": "2026-12-01T09:10:00+09:00"
+    },
+    {
+      "id": "Q-002",
+      "kind": "question",
+      "statement": "Does treatment Y change TRPL lifetime at 70% RH after 1 h equilibration?",
+      "epistemicStatus": "contested",
+      "lifecycle": "active",
+      "origin": {
+        "kind": "human",
+        "actor": "owner",
+        "at": "2026-12-01T09:11:00+09:00"
+      },
+      "review": {
+        "status": "pending",
+        "kind": "none"
+      },
+      "scope": {
+        "level": "project"
+      },
+      "disclosure": "internal",
+      "details": {
+        "status": "open"
+      },
+      "createdAt": "2026-12-01T09:11:00+09:00",
+      "updatedAt": "2026-12-04T12:00:00+09:00"
+    },
+    {
+      "id": "Q-003",
+      "kind": "question",
+      "statement": "What is the TRPL lifetime at 70% RH after 24 h continuous illumination?",
+      "epistemicStatus": "unknown",
+      "lifecycle": "active",
+      "origin": {
+        "kind": "human",
+        "actor": "owner",
+        "at": "2026-12-05T17:00:00+09:00"
+      },
+      "review": {
+        "status": "unreviewed",
+        "kind": "none"
+      },
+      "scope": {
+        "level": "project"
+      },
+      "disclosure": "internal",
+      "details": {
+        "status": "open"
+      },
+      "createdAt": "2026-12-05T17:00:00+09:00",
+      "updatedAt": "2026-12-05T17:00:00+09:00"
+    },
+    {
+      "id": "H-001",
+      "kind": "hypothesis",
+      "statement": "Treatment Y increases TRPL lifetime by more than 20% at 40% RH.",
+      "epistemicStatus": "proposed",
+      "lifecycle": "active",
+      "origin": {
+        "kind": "model",
+        "actor": "coordinator",
+        "at": "2026-12-02T09:00:00+09:00"
+      },
+      "review": {
+        "status": "unreviewed",
+        "kind": "none"
+      },
+      "scope": {
+        "level": "project"
+      },
+      "disclosure": "internal",
+      "details": {
+        "predictions": [
+          "treated/control lifetime ratio > 1.20"
+        ],
+        "testMethod": "TRPL at 40% RH, 298 K"
+      },
+      "createdAt": "2026-12-02T09:00:00+09:00",
+      "updatedAt": "2026-12-02T09:00:00+09:00"
+    },
+    {
+      "id": "H-002",
+      "kind": "hypothesis",
+      "statement": "The observed lifetime difference is caused by sample heating during the treated measurement.",
+      "epistemicStatus": "refuted",
+      "lifecycle": "active",
+      "origin": {
+        "kind": "model",
+        "actor": "coordinator",
+        "at": "2026-12-02T09:05:00+09:00"
+      },
+      "review": {
+        "status": "reviewed",
+        "kind": "deterministic",
+        "by": "thermocouple-check",
+        "at": "2026-12-03T10:00:00+09:00",
+        "scope": "measured temperature rise below 0.5 K"
+      },
+      "scope": {
+        "level": "project"
+      },
+      "disclosure": "internal",
+      "details": {
+        "predictions": [
+          "treated sample temperature rise > 1 K"
+        ],
+        "testMethod": "thermocouple during TRPL"
+      },
+      "createdAt": "2026-12-02T09:05:00+09:00",
+      "updatedAt": "2026-12-03T10:00:00+09:00"
+    },
+    {
+      "id": "H-003",
+      "kind": "hypothesis",
+      "statement": "The measured 4% lifetime difference is an artifact of run-to-run measurement drift.",
+      "epistemicStatus": "refuted",
+      "lifecycle": "active",
+      "origin": {
+        "kind": "model",
+        "actor": "coordinator",
+        "at": "2026-12-03T11:00:00+09:00"
+      },
+      "review": {
+        "status": "reviewed",
+        "kind": "human",
+        "by": "owner",
+        "at": "2026-12-04T09:00:00+09:00",
+        "scope": "repeated controls agree within 0.4 ns"
+      },
+      "scope": {
+        "level": "project"
+      },
+      "disclosure": "internal",
+      "details": {
+        "predictions": [
+          "repeated control lifetimes differ by > 1 ns"
+        ],
+        "testMethod": "three repeated control runs"
+      },
+      "createdAt": "2026-12-03T11:00:00+09:00",
+      "updatedAt": "2026-12-04T09:00:00+09:00"
+    },
+    {
+      "id": "OBS-001",
+      "kind": "observation",
+      "statement": "Control sample TRPL lifetime is 12.4 +/- 0.6 ns at 40% RH and 298 K (n=5).",
+      "epistemicStatus": "verified",
+      "lifecycle": "active",
+      "origin": {
+        "kind": "tool",
+        "actor": "trpl-analyzer",
+        "at": "2026-12-02T14:00:00+09:00"
+      },
+      "review": {
+        "status": "reviewed",
+        "kind": "human",
+        "by": "owner",
+        "at": "2026-12-02T16:00:00+09:00",
+        "scope": "raw trace and fit checked"
+      },
+      "scope": {
+        "level": "project"
+      },
+      "disclosure": "internal",
+      "conditions": {
+        "text": "40% RH, 298 K, 470 nm excitation, 1.0 uJ/cm2, 1 h equilibration",
+        "units": "ns",
+        "environment": "synthetic lab A"
+      },
+      "details": {
+        "polarity": "positive",
+        "methodId": "METH-001"
+      },
+      "createdAt": "2026-12-02T14:00:00+09:00",
+      "updatedAt": "2026-12-02T16:00:00+09:00"
+    },
+    {
+      "id": "OBS-002",
+      "kind": "observation",
+      "statement": "Treated sample TRPL lifetime is 12.9 +/- 0.7 ns at 40% RH and 298 K (n=5).",
+      "epistemicStatus": "verified",
+      "lifecycle": "active",
+      "origin": {
+        "kind": "tool",
+        "actor": "trpl-analyzer",
+        "at": "2026-12-02T15:00:00+09:00"
+      },
+      "review": {
+        "status": "reviewed",
+        "kind": "human",
+        "by": "owner",
+        "at": "2026-12-02T16:00:00+09:00",
+        "scope": "raw trace and fit checked"
+      },
+      "scope": {
+        "level": "project"
+      },
+      "disclosure": "internal",
+      "conditions": {
+        "text": "40% RH, 298 K, 470 nm excitation, 1.0 uJ/cm2, 1 h equilibration",
+        "units": "ns",
+        "environment": "synthetic lab A"
+      },
+      "details": {
+        "polarity": "positive",
+        "methodId": "METH-001"
+      },
+      "createdAt": "2026-12-02T15:00:00+09:00",
+      "updatedAt": "2026-12-02T16:00:00+09:00"
+    },
+    {
+      "id": "OBS-003",
+      "kind": "observation",
+      "statement": "No significant TRPL lifetime increase was observed at 70% RH: 12.2 +/- 0.5 ns control versus 12.3 +/- 0.5 ns treated (n=5).",
+      "epistemicStatus": "supported",
+      "lifecycle": "active",
+      "origin": {
+        "kind": "tool",
+        "actor": "trpl-analyzer",
+        "at": "2026-12-03T15:00:00+09:00"
+      },
+      "review": {
+        "status": "reviewed",
+        "kind": "human",
+        "by": "owner",
+        "at": "2026-12-03T17:00:00+09:00",
+        "scope": "negative result accepted into the record"
+      },
+      "scope": {
+        "level": "project"
+      },
+      "disclosure": "internal",
+      "conditions": {
+        "text": "70% RH, 298 K, 470 nm excitation, 1.0 uJ/cm2, 1 h equilibration",
+        "units": "ns",
+        "environment": "synthetic lab A"
+      },
+      "details": {
+        "polarity": "negative",
+        "methodId": "METH-001"
+      },
+      "createdAt": "2026-12-03T15:00:00+09:00",
+      "updatedAt": "2026-12-03T17:00:00+09:00"
+    },
+    {
+      "id": "OBS-004",
+      "kind": "observation",
+      "statement": "Treated sample temperature rise during TRPL was 0.3 +/- 0.1 K, below the 1 K threshold.",
+      "epistemicStatus": "verified",
+      "lifecycle": "active",
+      "origin": {
+        "kind": "tool",
+        "actor": "thermocouple",
+        "at": "2026-12-03T09:30:00+09:00"
+      },
+      "review": {
+        "status": "reviewed",
+        "kind": "deterministic",
+        "by": "thermocouple-check",
+        "at": "2026-12-03T10:00:00+09:00",
+        "scope": "calibrated thermocouple, 0.1 K resolution"
+      },
+      "scope": {
+        "level": "project"
+      },
+      "disclosure": "internal",
+      "conditions": {
+        "text": "40% RH, 298 K, 1.0 uJ/cm2",
+        "units": "K",
+        "environment": "synthetic lab A"
+      },
+      "details": {
+        "polarity": "negative",
+        "methodId": "METH-003"
+      },
+      "createdAt": "2026-12-03T09:30:00+09:00",
+      "updatedAt": "2026-12-03T10:00:00+09:00"
+    },
+    {
+      "id": "OBS-005",
+      "kind": "observation",
+      "statement": "An independent 70% RH run measured 15.1 +/- 0.8 ns treated versus 12.2 +/- 0.5 ns control (n=4), suggesting a positive effect.",
+      "epistemicStatus": "supported",
+      "lifecycle": "active",
+      "origin": {
+        "kind": "tool",
+        "actor": "trpl-analyzer-b",
+        "at": "2026-12-04T11:00:00+09:00"
+      },
+      "review": {
+        "status": "unreviewed",
+        "kind": "none"
+      },
+      "scope": {
+        "level": "project"
+      },
+      "disclosure": "internal",
+      "conditions": {
+        "text": "70% RH, 298 K, 470 nm excitation, 1.2 uJ/cm2, 0.5 h equilibration",
+        "units": "ns",
+        "environment": "synthetic lab B"
+      },
+      "details": {
+        "polarity": "positive",
+        "methodId": "METH-001"
+      },
+      "createdAt": "2026-12-04T11:00:00+09:00",
+      "updatedAt": "2026-12-04T11:00:00+09:00"
+    },
+    {
+      "id": "OBS-006",
+      "kind": "observation",
+      "statement": "Three repeated control measurements at 40% RH agreed within 0.4 ns.",
+      "epistemicStatus": "verified",
+      "lifecycle": "active",
+      "origin": {
+        "kind": "tool",
+        "actor": "trpl-analyzer",
+        "at": "2026-12-04T08:00:00+09:00"
+      },
+      "review": {
+        "status": "reviewed",
+        "kind": "human",
+        "by": "owner",
+        "at": "2026-12-04T09:00:00+09:00",
+        "scope": "repeatability check"
+      },
+      "scope": {
+        "level": "project"
+      },
+      "disclosure": "internal",
+      "conditions": {
+        "text": "40% RH, 298 K, three independent mounts",
+        "units": "ns",
+        "environment": "synthetic lab A"
+      },
+      "details": {
+        "polarity": "positive",
+        "methodId": "METH-001"
+      },
+      "createdAt": "2026-12-04T08:00:00+09:00",
+      "updatedAt": "2026-12-04T09:00:00+09:00"
+    },
+    {
+      "id": "CALC-001",
+      "kind": "calculation",
+      "statement": "Relative lifetime change at 40% RH is +4.0% (95% CI -2.1% to +10.3%), below the 20% threshold.",
+      "epistemicStatus": "verified",
+      "lifecycle": "active",
+      "origin": {
+        "kind": "derived",
+        "actor": "bootstrap-analysis",
+        "at": "2026-12-04T13:00:00+09:00"
+      },
+      "review": {
+        "status": "reviewed",
+        "kind": "deterministic",
+        "by": "reproduce-command",
+        "at": "2026-12-04T13:05:00+09:00",
+        "scope": "script output reproduced twice"
+      },
+      "scope": {
+        "level": "project"
+      },
+      "disclosure": "internal",
+      "conditions": {
+        "text": "paired by sample mount; 10,000 bootstrap resamples; 95% percentile interval",
+        "units": "%"
+      },
+      "details": {
+        "reproduce": "python analysis/lifetime_delta.py --control data/trpl/control-40rh.csv --treated data/trpl/treated-40rh.csv",
+        "methodId": "METH-002",
+        "tolerance": "0.1 percentage point"
+      },
+      "createdAt": "2026-12-04T13:00:00+09:00",
+      "updatedAt": "2026-12-04T13:05:00+09:00"
+    },
+    {
+      "id": "CALC-002",
+      "kind": "calculation",
+      "statement": "Earlier calculation with n=3 reported +8.2% relative lifetime change at 40% RH.",
+      "epistemicStatus": "verified",
+      "lifecycle": "superseded",
+      "origin": {
+        "kind": "derived",
+        "actor": "coordinator",
+        "at": "2026-12-03T18:00:00+09:00"
+      },
+      "review": {
+        "status": "reviewed",
+        "kind": "deterministic",
+        "by": "reproduce-command",
+        "at": "2026-12-03T18:05:00+09:00",
+        "scope": "superseded by CALC-001 after n increased"
+      },
+      "scope": {
+        "level": "project"
+      },
+      "disclosure": "internal",
+      "conditions": {
+        "text": "unpaired comparison; n=3; no bootstrap interval",
+        "units": "%"
+      },
+      "details": {
+        "reproduce": "python analysis/legacy_delta.py --n 3",
+        "methodId": "METH-002",
+        "tolerance": "not specified"
+      },
+      "createdAt": "2026-12-03T18:00:00+09:00",
+      "updatedAt": "2026-12-04T13:05:00+09:00"
+    },
+    {
+      "id": "METH-001",
+      "kind": "method",
+      "statement": "Time-resolved photoluminescence (TRPL) measurement protocol for synthetic material X.",
+      "epistemicStatus": "verified",
+      "lifecycle": "active",
+      "origin": {
+        "kind": "human",
+        "actor": "owner",
+        "at": "2026-12-01T10:00:00+09:00"
+      },
+      "review": {
+        "status": "reviewed",
+        "kind": "human",
+        "by": "owner",
+        "at": "2026-12-01T10:00:00+09:00",
+        "scope": "protocol adopted"
+      },
+      "scope": {
+        "level": "project"
+      },
+      "disclosure": "internal",
+      "details": {
+        "procedure": "Excite at 470 nm, 1.0 uJ/cm2, collect decay, fit bi-exponential, report intensity-weighted lifetime.",
+        "parameters": {
+          "excitationNm": 470,
+          "fluenceUjCm2": 1,
+          "temperatureK": 298,
+          "equilibrationMinutes": 60
+        }
+      },
+      "createdAt": "2026-12-01T10:00:00+09:00",
+      "updatedAt": "2026-12-01T10:00:00+09:00"
+    },
+    {
+      "id": "METH-002",
+      "kind": "method",
+      "statement": "Bootstrap analysis of paired lifetime differences.",
+      "epistemicStatus": "verified",
+      "lifecycle": "active",
+      "origin": {
+        "kind": "human",
+        "actor": "owner",
+        "at": "2026-12-04T12:00:00+09:00"
+      },
+      "review": {
+        "status": "reviewed",
+        "kind": "human",
+        "by": "owner",
+        "at": "2026-12-04T12:00:00+09:00",
+        "scope": "statistical method adopted"
+      },
+      "scope": {
+        "level": "project"
+      },
+      "disclosure": "internal",
+      "details": {
+        "procedure": "Paired bootstrap over sample mounts; 10,000 resamples; percentile 95% interval.",
+        "parameters": {
+          "resamples": 10000,
+          "confidence": 0.95,
+          "pairing": "sample mount"
+        }
+      },
+      "createdAt": "2026-12-04T12:00:00+09:00",
+      "updatedAt": "2026-12-04T12:00:00+09:00"
+    },
+    {
+      "id": "METH-003",
+      "kind": "method",
+      "statement": "Thermocouple temperature-rise check during TRPL.",
+      "epistemicStatus": "verified",
+      "lifecycle": "active",
+      "origin": {
+        "kind": "human",
+        "actor": "owner",
+        "at": "2026-12-03T09:00:00+09:00"
+      },
+      "review": {
+        "status": "reviewed",
+        "kind": "human",
+        "by": "owner",
+        "at": "2026-12-03T09:00:00+09:00",
+        "scope": "protocol adopted"
+      },
+      "scope": {
+        "level": "project"
+      },
+      "disclosure": "internal",
+      "details": {
+        "procedure": "Attach calibrated thermocouple to sample holder; record temperature before and after TRPL.",
+        "parameters": {
+          "resolutionK": 0.1
+        }
+      },
+      "createdAt": "2026-12-03T09:00:00+09:00",
+      "updatedAt": "2026-12-03T09:00:00+09:00"
+    },
+    {
+      "id": "ASM-001",
+      "kind": "assumption",
+      "statement": "TRPL lifetimes measured in synthetic lab A and lab B are comparable after the stated equilibration.",
+      "epistemicStatus": "supported",
+      "lifecycle": "active",
+      "origin": {
+        "kind": "human",
+        "actor": "owner",
+        "at": "2026-12-01T10:30:00+09:00"
+      },
+      "review": {
+        "status": "reviewed",
+        "kind": "human",
+        "by": "owner",
+        "at": "2026-12-01T10:30:00+09:00",
+        "scope": "cross-lab assumption accepted with caveat"
+      },
+      "scope": {
+        "level": "project"
+      },
+      "disclosure": "internal",
+      "details": {
+        "basis": "Both labs use the same excitation wavelength and fit procedure; no cross-calibration was performed.",
+        "impactIfWrong": "Cross-lab comparison OBS-003 versus OBS-005 would not be interpretable as a humidity effect."
+      },
+      "createdAt": "2026-12-01T10:30:00+09:00",
+      "updatedAt": "2026-12-01T10:30:00+09:00"
+    },
+    {
+      "id": "DEC-001",
+      "kind": "decision",
+      "statement": "Use 40% RH as the primary condition and keep 70% RH as a boundary condition; do not pool lab A and lab B data without cross-calibration.",
+      "epistemicStatus": "not_applicable",
+      "lifecycle": "active",
+      "origin": {
+        "kind": "human",
+        "actor": "owner",
+        "at": "2026-12-04T14:00:00+09:00"
+      },
+      "review": {
+        "status": "reviewed",
+        "kind": "human",
+        "by": "owner",
+        "at": "2026-12-04T14:00:00+09:00",
+        "scope": "research decision"
+      },
+      "scope": {
+        "level": "project"
+      },
+      "disclosure": "internal",
+      "details": {
+        "status": "decided",
+        "alternatives": [
+          "Use only 40% RH",
+          "Pool all humidity data",
+          "Use 40% RH primary and 70% boundary"
+        ],
+        "decidedBy": "owner",
+        "decidedAt": "2026-12-04T14:00:00+09:00"
+      },
+      "createdAt": "2026-12-04T14:00:00+09:00",
+      "updatedAt": "2026-12-04T14:00:00+09:00"
+    },
+    {
+      "id": "P-001",
+      "kind": "proposition",
+      "statement": "At 40% RH, the treatment effect is smaller than the 20% threshold stated in H-001.",
+      "epistemicStatus": "supported",
+      "lifecycle": "active",
+      "origin": {
+        "kind": "derived",
+        "actor": "coordinator",
+        "at": "2026-12-04T14:10:00+09:00"
+      },
+      "review": {
+        "status": "reviewed",
+        "kind": "human",
+        "by": "owner",
+        "at": "2026-12-04T15:00:00+09:00",
+        "scope": "calculation and conditions checked"
+      },
+      "scope": {
+        "level": "project"
+      },
+      "disclosure": "internal",
+      "details": {},
+      "createdAt": "2026-12-04T14:10:00+09:00",
+      "updatedAt": "2026-12-04T15:00:00+09:00"
+    },
+    {
+      "id": "P-002",
+      "kind": "proposition",
+      "statement": "The effect of treatment Y on lifetime is humidity-dependent.",
+      "epistemicStatus": "contested",
+      "lifecycle": "active",
+      "origin": {
+        "kind": "model",
+        "actor": "coordinator",
+        "at": "2026-12-04T14:20:00+09:00"
+      },
+      "review": {
+        "status": "pending",
+        "kind": "none"
+      },
+      "scope": {
+        "level": "project"
+      },
+      "disclosure": "internal",
+      "details": {},
+      "createdAt": "2026-12-04T14:20:00+09:00",
+      "updatedAt": "2026-12-04T14:20:00+09:00"
+    },
+    {
+      "id": "TASK-001",
+      "kind": "task",
+      "statement": "Repeat the 40% RH TRPL measurement in an independent laboratory.",
+      "epistemicStatus": "not_applicable",
+      "lifecycle": "active",
+      "origin": {
+        "kind": "human",
+        "actor": "owner",
+        "at": "2026-12-04T15:30:00+09:00"
+      },
+      "review": {
+        "status": "reviewed",
+        "kind": "human",
+        "by": "owner",
+        "at": "2026-12-04T15:30:00+09:00",
+        "scope": "task accepted"
+      },
+      "scope": {
+        "level": "project"
+      },
+      "disclosure": "internal",
+      "details": {
+        "workStatus": "blocked",
+        "owner": "owner",
+        "dependsOn": [],
+        "blocker": "Independent lab access has not been granted; no data may be fabricated."
+      },
+      "createdAt": "2026-12-04T15:30:00+09:00",
+      "updatedAt": "2026-12-05T10:00:00+09:00"
+    },
+    {
+      "id": "NEXT-001",
+      "kind": "next_action",
+      "statement": "Request independent-lab access and repeat the 40% RH control/treated TRPL measurement.",
+      "epistemicStatus": "not_applicable",
+      "lifecycle": "active",
+      "origin": {
+        "kind": "human",
+        "actor": "owner",
+        "at": "2026-12-05T10:05:00+09:00"
+      },
+      "review": {
+        "status": "reviewed",
+        "kind": "human",
+        "by": "owner",
+        "at": "2026-12-05T10:05:00+09:00",
+        "scope": "next action accepted"
+      },
+      "scope": {
+        "level": "task",
+        "taskId": "TASK-001"
+      },
+      "disclosure": "internal",
+      "details": {
+        "prerequisite": "TASK-001 access grant",
+        "priority": "high"
+      },
+      "createdAt": "2026-12-05T10:05:00+09:00",
+      "updatedAt": "2026-12-05T10:05:00+09:00"
+    }
+  ],
+  "evidence": [
+    {
+      "id": "EV-001",
+      "type": "file",
+      "title": "Raw TRPL control trace at 40% RH",
+      "locator": {
+        "path": "data/trpl/control-40rh.csv",
+        "root": "project",
+        "mediaType": "text/csv"
+      },
+      "integrity": {
+        "status": "sha256",
+        "algorithm": "sha256",
+        "sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+        "sizeBytes": 18240
+      },
+      "capturedAt": "2026-12-02T14:00:00+09:00",
+      "capturedBy": "tool",
+      "disclosure": "internal"
+    },
+    {
+      "id": "EV-002",
+      "type": "dataset",
+      "title": "Synthetic public reference dataset for material X",
+      "locator": {
+        "datasetId": "synthetic-material-x-reference",
+        "version": "2",
+        "doi": "10.0000/synthetic.dataset"
+      },
+      "integrity": {
+        "status": "unknown",
+        "reason": "Public dataset landing page has no immutable manifest; DOI version may change."
+      },
+      "capturedAt": "2026-12-01T12:00:00+09:00",
+      "capturedBy": "external",
+      "disclosure": "public"
+    },
+    {
+      "id": "EV-003",
+      "type": "publication",
+      "title": "Synthetic protocol paper for TRPL lifetime comparison",
+      "locator": {
+        "citation": "Synthetic Author et al., Synthetic Journal 1, 1-10 (2026)",
+        "doi": "10.0000/synthetic.paper"
+      },
+      "integrity": {
+        "status": "unknown",
+        "reason": "Publisher version of record may be updated; DOI is the stable locator."
+      },
+      "capturedAt": "2026-12-01T12:10:00+09:00",
+      "capturedBy": "external",
+      "disclosure": "public"
+    },
+    {
+      "id": "EV-004",
+      "type": "file",
+      "title": "Raw 70% RH treated trace on instrument PC",
+      "locator": {
+        "path": "D:/instrument/export/treated-70rh.csv",
+        "root": "external"
+      },
+      "integrity": {
+        "status": "unknown",
+        "reason": "Raw trace remains on the instrument PC; no hash was captured and the file is not accessible from this workspace."
+      },
+      "capturedAt": "2026-12-03T15:00:00+09:00",
+      "capturedBy": "human",
+      "disclosure": "internal"
+    },
+    {
+      "id": "EV-005",
+      "type": "session",
+      "title": "Analysis session for the 40% RH comparison",
+      "locator": {
+        "sessionId": "synthetic-session-001",
+        "fromSeq": 10,
+        "toSeq": 42,
+        "title": "Synthetic analysis session"
+      },
+      "integrity": {
+        "status": "unknown",
+        "reason": "Session is referenced by id; it is mutable and not a frozen artifact."
+      },
+      "capturedAt": "2026-12-04T13:10:00+09:00",
+      "capturedBy": "tool",
+      "disclosure": "internal"
+    },
+    {
+      "id": "EV-006",
+      "type": "external",
+      "title": "Electronic lab notebook entry for the decision",
+      "locator": {
+        "system": "SyntheticELN",
+        "recordId": "ELN-2026-0142",
+        "version": "3",
+        "url": "https://example.invalid/eln/ELN-2026-0142"
+      },
+      "integrity": {
+        "status": "unknown",
+        "reason": "Remote version was not frozen; external system is the authority."
+      },
+      "capturedAt": "2026-12-04T14:05:00+09:00",
+      "capturedBy": "external",
+      "disclosure": "internal"
+    },
+    {
+      "id": "EV-007",
+      "type": "file",
+      "title": "Repeated control traces for drift check",
+      "locator": {
+        "path": "data/trpl/control-repeat-40rh.csv",
+        "root": "project",
+        "mediaType": "text/csv"
+      },
+      "integrity": {
+        "status": "sha256",
+        "algorithm": "sha256",
+        "sha256": "2222222222222222222222222222222222222222222222222222222222222222",
+        "sizeBytes": 22110
+      },
+      "capturedAt": "2026-12-04T08:00:00+09:00",
+      "capturedBy": "tool",
+      "disclosure": "internal"
+    }
+  ],
+  "links": [
+    {
+      "id": "L-001",
+      "from": "EV-001",
+      "to": "OBS-001",
+      "relation": "supports",
+      "createdAt": "2026-12-02T16:00:00+09:00"
+    },
+    {
+      "id": "L-002",
+      "from": "EV-002",
+      "to": "METH-001",
+      "relation": "references",
+      "createdAt": "2026-12-01T12:00:00+09:00"
+    },
+    {
+      "id": "L-003",
+      "from": "EV-003",
+      "to": "METH-001",
+      "relation": "supports",
+      "createdAt": "2026-12-01T12:10:00+09:00"
+    },
+    {
+      "id": "L-004",
+      "from": "EV-004",
+      "to": "OBS-003",
+      "relation": "supports",
+      "createdAt": "2026-12-03T17:00:00+09:00"
+    },
+    {
+      "id": "L-005",
+      "from": "EV-005",
+      "to": "OBS-002",
+      "relation": "references",
+      "createdAt": "2026-12-04T13:10:00+09:00"
+    },
+    {
+      "id": "L-006",
+      "from": "EV-006",
+      "to": "DEC-001",
+      "relation": "references",
+      "createdAt": "2026-12-04T14:05:00+09:00"
+    },
+    {
+      "id": "L-007",
+      "from": "EV-007",
+      "to": "OBS-006",
+      "relation": "supports",
+      "createdAt": "2026-12-04T09:00:00+09:00"
+    },
+    {
+      "id": "L-008",
+      "from": "CALC-001",
+      "to": "OBS-001",
+      "relation": "derived_from",
+      "createdAt": "2026-12-04T13:00:00+09:00"
+    },
+    {
+      "id": "L-009",
+      "from": "CALC-001",
+      "to": "OBS-002",
+      "relation": "derived_from",
+      "createdAt": "2026-12-04T13:00:00+09:00"
+    },
+    {
+      "id": "L-010",
+      "from": "CALC-001",
+      "to": "METH-002",
+      "relation": "derived_from",
+      "createdAt": "2026-12-04T13:00:00+09:00"
+    },
+    {
+      "id": "L-011",
+      "from": "CALC-001",
+      "to": "H-001",
+      "relation": "contradicts",
+      "createdAt": "2026-12-04T13:05:00+09:00"
+    },
+    {
+      "id": "L-012",
+      "from": "CALC-001",
+      "to": "CALC-002",
+      "relation": "supersedes",
+      "createdAt": "2026-12-04T13:05:00+09:00"
+    },
+    {
+      "id": "L-013",
+      "from": "OBS-004",
+      "to": "H-002",
+      "relation": "contradicts",
+      "createdAt": "2026-12-03T10:00:00+09:00"
+    },
+    {
+      "id": "L-014",
+      "from": "OBS-006",
+      "to": "H-003",
+      "relation": "contradicts",
+      "createdAt": "2026-12-04T09:00:00+09:00"
+    },
+    {
+      "id": "L-015",
+      "from": "OBS-003",
+      "to": "OBS-005",
+      "relation": "contradicts",
+      "createdAt": "2026-12-04T12:00:00+09:00"
+    },
+    {
+      "id": "L-016",
+      "from": "P-001",
+      "to": "CALC-001",
+      "relation": "derived_from",
+      "createdAt": "2026-12-04T14:10:00+09:00"
+    },
+    {
+      "id": "L-017",
+      "from": "P-001",
+      "to": "Q-001",
+      "relation": "addresses",
+      "createdAt": "2026-12-04T14:10:00+09:00"
+    },
+    {
+      "id": "L-018",
+      "from": "P-002",
+      "to": "Q-002",
+      "relation": "addresses",
+      "createdAt": "2026-12-04T14:20:00+09:00"
+    },
+    {
+      "id": "L-019",
+      "from": "DEC-001",
+      "to": "Q-001",
+      "relation": "addresses",
+      "createdAt": "2026-12-04T14:00:00+09:00"
+    },
+    {
+      "id": "L-020",
+      "from": "NEXT-001",
+      "to": "TASK-001",
+      "relation": "depends_on",
+      "createdAt": "2026-12-05T10:05:00+09:00"
+    },
+    {
+      "id": "L-021",
+      "from": "H-001",
+      "to": "Q-001",
+      "relation": "addresses",
+      "createdAt": "2026-12-02T09:00:00+09:00"
+    },
+    {
+      "id": "L-022",
+      "from": "H-002",
+      "to": "Q-001",
+      "relation": "addresses",
+      "createdAt": "2026-12-02T09:05:00+09:00"
+    },
+    {
+      "id": "L-023",
+      "from": "H-003",
+      "to": "Q-001",
+      "relation": "addresses",
+      "createdAt": "2026-12-03T11:00:00+09:00"
+    },
+    {
+      "id": "L-024",
+      "from": "ASM-001",
+      "to": "OBS-005",
+      "relation": "constrains",
+      "createdAt": "2026-12-04T11:30:00+09:00"
+    }
+  ],
+  "conflicts": [
+    {
+      "id": "CF-001",
+      "summary": "OBS-003 (70% RH, lab A: no increase) and OBS-005 (70% RH, lab B: +2.9 ns) disagree on the sign of the 70% RH effect. The cross-lab assumption ASM-001 is not independently verified.",
+      "recordIds": [
+        "OBS-003",
+        "OBS-005",
+        "ASM-001"
+      ],
+      "evidenceIds": [
+        "EV-004"
+      ],
+      "status": "open",
+      "createdAt": "2026-12-04T12:00:00+09:00"
+    }
+  ]
+}

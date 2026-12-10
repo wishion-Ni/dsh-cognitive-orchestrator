@@ -1,0 +1,193 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "DCO Scientific Handoff (draft 1.0.0)",
+  "description": "A bounded, provider-independent handoff. It is a derived view, not an authority. A delta is meaningless without its base state; a resume capsule is a bounded excerpt, not a full state transfer. Permission fields describe constraints only and grant nothing.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "handoffId", "kind", "projectId", "taskId", "createdAt", "author", "review", "maxDisclosure", "stateRef", "permissions", "contextRequirements"],
+  "properties": {
+    "schemaVersion": {"const": "1.0.0-draft"},
+    "handoffId": {"type": "string", "pattern": "^HO-[0-9]{3,6}$"},
+    "kind": {"enum": ["resume_capsule", "state_delta", "evidence_request"]},
+    "projectId": {"type": "string"},
+    "taskId": {"type": "string", "minLength": 1, "maxLength": 200},
+    "objective": {"type": "string", "maxLength": 4000},
+    "createdAt": {"type": "string", "format": "date-time"},
+    "author": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind"],
+      "properties": {
+        "kind": {"enum": ["human", "model", "tool"]},
+        "actor": {"type": "string", "maxLength": 200}
+      }
+    },
+    "review": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["status", "kind"],
+      "properties": {
+        "status": {"enum": ["unreviewed", "pending", "reviewed", "rejected"]},
+        "kind": {"enum": ["none", "human"]},
+        "by": {"type": "string"},
+        "at": {"type": "string", "format": "date-time"}
+      }
+    },
+    "maxDisclosure": {"enum": ["public", "internal", "private", "restricted"]},
+    "stateRef": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "revision", "sha256"],
+      "properties": {
+        "path": {"type": "string", "minLength": 1},
+        "revision": {"type": "integer", "minimum": 1},
+        "sha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"}
+      }
+    },
+    "base": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["revision", "sha256"],
+      "properties": {
+        "revision": {"type": "integer", "minimum": 1},
+        "sha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"}
+      }
+    },
+    "target": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["revision", "sha256"],
+      "properties": {
+        "revision": {"type": "integer", "minimum": 1},
+        "sha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"}
+      }
+    },
+    "resumeCore": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["summary", "activeQuestionIds", "activeHypothesisIds", "constraintIds", "decisionIds", "blockerIds", "nextActionIds", "evidenceIds"],
+      "properties": {
+        "summary": {"type": "string", "minLength": 1, "maxLength": 4000},
+        "activeQuestionIds": {"type": "array", "items": {"type": "string"}},
+        "activeHypothesisIds": {"type": "array", "items": {"type": "string"}},
+        "constraintIds": {"type": "array", "items": {"type": "string"}},
+        "decisionIds": {"type": "array", "items": {"type": "string"}},
+        "blockerIds": {"type": "array", "items": {"type": "string"}},
+        "nextActionIds": {"type": "array", "items": {"type": "string"}},
+        "evidenceIds": {"type": "array", "items": {"type": "string"}}
+      }
+    },
+    "taskContext": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "kind", "statement", "epistemicStatus", "disclosure"],
+        "properties": {
+          "id": {"type": "string"},
+          "kind": {"type": "string"},
+          "statement": {"type": "string", "minLength": 1, "maxLength": 4000},
+          "epistemicStatus": {"type": "string"},
+          "disclosure": {"enum": ["public", "internal", "private", "restricted"]}
+        }
+      }
+    },
+    "evidenceRefs": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "type", "locator", "integrity", "disclosure"],
+        "properties": {
+          "id": {"type": "string"},
+          "type": {"type": "string"},
+          "locator": {"type": "object"},
+          "integrity": {"type": "object"},
+          "disclosure": {"enum": ["public", "internal", "private", "restricted"]}
+        }
+      }
+    },
+    "delta": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["base", "target", "addedRecordIds", "addedEvidenceIds", "addedLinkIds", "updatedRecordIds", "supersededRecordIds", "conflictIds"],
+      "properties": {
+        "base": {
+          "type": "object", "additionalProperties": false, "required": ["revision", "sha256"],
+          "properties": {"revision": {"type": "integer", "minimum": 1}, "sha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"}}
+        },
+        "target": {
+          "type": "object", "additionalProperties": false, "required": ["revision", "sha256"],
+          "properties": {"revision": {"type": "integer", "minimum": 1}, "sha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"}}
+        },
+        "addedRecordIds": {"type": "array", "items": {"type": "string"}},
+        "addedEvidenceIds": {"type": "array", "items": {"type": "string"}},
+        "addedLinkIds": {"type": "array", "items": {"type": "string"}},
+        "updatedRecordIds": {"type": "array", "items": {"type": "string"}},
+        "supersededRecordIds": {"type": "array", "items": {"type": "string"}},
+        "conflictIds": {"type": "array", "items": {"type": "string"}}
+      }
+    },
+    "evidenceRequests": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["evidenceId", "reason"],
+        "properties": {
+          "evidenceId": {"type": "string"},
+          "reason": {"type": "string", "minLength": 1, "maxLength": 1000}
+        }
+      }
+    },
+    "nextStep": {"type": "string", "maxLength": 4000},
+    "completedWork": {"type": "array", "items": {"type": "string", "maxLength": 1000}},
+    "knownFailures": {"type": "array", "items": {"type": "string", "maxLength": 1000}},
+    "omitted": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "reason"],
+        "properties": {
+          "id": {"type": "string"},
+          "reason": {"type": "string", "minLength": 1, "maxLength": 500}
+        }
+      }
+    },
+    "permissions": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["grants", "description"],
+      "properties": {
+        "grants": {"const": false},
+        "description": {"type": "string", "minLength": 1, "maxLength": 1000}
+      }
+    },
+    "contextRequirements": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["mustRead", "mayRead", "doNotSend"],
+      "properties": {
+        "mustRead": {"type": "array", "items": {"type": "string"}},
+        "mayRead": {"type": "array", "items": {"type": "string"}},
+        "doNotSend": {"type": "array", "items": {"type": "string"}}
+      }
+    },
+    "staleAfter": {"type": "string", "format": "date-time"}
+  },
+  "allOf": [
+    {
+      "if": {"properties": {"kind": {"const": "resume_capsule"}}, "required": ["kind"]},
+      "then": {"required": ["resumeCore"]}
+    },
+    {
+      "if": {"properties": {"kind": {"const": "state_delta"}}, "required": ["kind"]},
+      "then": {"required": ["base", "target", "delta"]}
+    },
+    {
+      "if": {"properties": {"kind": {"const": "evidence_request"}}, "required": ["kind"]},
+      "then": {"required": ["evidenceRequests"]}
+    }
+  ]
+}

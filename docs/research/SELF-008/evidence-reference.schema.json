@@ -1,0 +1,174 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "DCO Evidence Reference (draft 1.0.0)",
+  "description": "A reference to evidence. It records where evidence lives and how it can be checked; it does not assert that any scientific claim is true. Missing integrity is explicit, never fabricated.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["id", "type", "title", "locator", "integrity", "capturedAt", "capturedBy", "disclosure"],
+  "properties": {
+    "id": {"type": "string", "pattern": "^EV-[0-9]{3,6}$"},
+    "type": {
+      "enum": ["file", "dataset", "experiment", "calculation", "publication", "session", "external"]
+    },
+    "title": {"type": "string", "minLength": 1, "maxLength": 500},
+    "locator": {"type": "object"},
+    "integrity": {"$ref": "#/$defs/integrity"},
+    "capturedAt": {"type": "string", "format": "date-time"},
+    "capturedBy": {"enum": ["human", "tool", "external"]},
+    "disclosure": {"enum": ["public", "internal", "private", "restricted"]},
+    "notes": {"type": "string", "maxLength": 2000}
+  },
+  "allOf": [
+    {
+      "if": {"properties": {"type": {"const": "file"}}, "required": ["type"]},
+      "then": {
+        "properties": {
+          "locator": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["path", "root"],
+            "properties": {
+              "path": {"type": "string", "minLength": 1},
+              "root": {"enum": ["project", "workspace", "external"]},
+              "mediaType": {"type": "string"}
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {"properties": {"type": {"const": "dataset"}}, "required": ["type"]},
+      "then": {
+        "properties": {
+          "locator": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["datasetId"],
+            "properties": {
+              "datasetId": {"type": "string", "minLength": 1},
+              "version": {"type": "string"},
+              "query": {"type": "string"},
+              "doi": {"type": "string"}
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {"properties": {"type": {"const": "experiment"}}, "required": ["type"]},
+      "then": {
+        "properties": {
+          "locator": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["experimentId"],
+            "properties": {
+              "experimentId": {"type": "string", "minLength": 1},
+              "runId": {"type": "string"},
+              "protocolId": {"type": "string"},
+              "instrumentId": {"type": "string"}
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {"properties": {"type": {"const": "calculation"}}, "required": ["type"]},
+      "then": {
+        "properties": {
+          "locator": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["methodRecordId", "reproduction"],
+            "properties": {
+              "methodRecordId": {"type": "string"},
+              "reproduction": {"type": "string", "minLength": 1},
+              "environment": {"type": "string"},
+              "resultRecordId": {"type": "string"}
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {"properties": {"type": {"const": "publication"}}, "required": ["type"]},
+      "then": {
+        "properties": {
+          "locator": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["citation"],
+            "properties": {
+              "citation": {"type": "string", "minLength": 1},
+              "doi": {"type": "string"},
+              "url": {"type": "string", "format": "uri"},
+              "version": {"type": "string"}
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {"properties": {"type": {"const": "session"}}, "required": ["type"]},
+      "then": {
+        "properties": {
+          "locator": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["sessionId"],
+            "properties": {
+              "sessionId": {"type": "string", "minLength": 1},
+              "fromSeq": {"type": "integer", "minimum": 0},
+              "toSeq": {"type": "integer", "minimum": 0},
+              "title": {"type": "string"}
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {"properties": {"type": {"const": "external"}}, "required": ["type"]},
+      "then": {
+        "properties": {
+          "locator": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["system", "recordId"],
+            "properties": {
+              "system": {"type": "string", "minLength": 1},
+              "recordId": {"type": "string", "minLength": 1},
+              "version": {"type": "string"},
+              "url": {"type": "string", "format": "uri"}
+            }
+          }
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "integrity": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["status", "algorithm", "sha256"],
+          "properties": {
+            "status": {"const": "sha256"},
+            "algorithm": {"const": "sha256"},
+            "sha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+            "sizeBytes": {"type": "integer", "minimum": 0}
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["status", "reason"],
+          "properties": {
+            "status": {"const": "unknown"},
+            "reason": {"type": "string", "minLength": 1, "maxLength": 500}
+          }
+        }
+      ]
+    }
+  }
+}

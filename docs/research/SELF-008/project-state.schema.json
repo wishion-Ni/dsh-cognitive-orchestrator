@@ -1,0 +1,213 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "DCO Scientific Project State (draft 1.0.0)",
+  "description": "The single authoritative structured working state for one scientific project. PROJECT.md and handoffs are derived views. Provenance dimensions are orthogonal: kind, epistemicStatus, lifecycle, review, origin, scope and evidence links.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "project", "revision", "updatedAt", "digest", "records", "evidence", "links", "conflicts"],
+  "properties": {
+    "schemaVersion": {"const": "1.0.0-draft"},
+    "project": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "title", "createdAt", "disclosure"],
+      "properties": {
+        "id": {"type": "string", "pattern": "^[a-z0-9][a-z0-9._-]{1,63}$"},
+        "title": {"type": "string", "minLength": 1, "maxLength": 300},
+        "description": {"type": "string", "maxLength": 4000},
+        "createdAt": {"type": "string", "format": "date-time"},
+        "disclosure": {"enum": ["public", "internal", "private", "restricted"]}
+      }
+    },
+    "revision": {"type": "integer", "minimum": 1},
+    "updatedAt": {"type": "string", "format": "date-time"},
+    "digest": {"$ref": "#/$defs/digest"},
+    "records": {"type": "array", "items": {"$ref": "#/$defs/record"}},
+    "evidence": {"type": "array", "items": {"$ref": "./evidence-reference.schema.json"}},
+    "links": {"type": "array", "items": {"$ref": "#/$defs/link"}},
+    "conflicts": {"type": "array", "items": {"$ref": "#/$defs/conflict"}}
+  },
+  "$defs": {
+    "digest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["algorithm", "canonicalization", "scope", "value"],
+      "properties": {
+        "algorithm": {"const": "sha256"},
+        "canonicalization": {"const": "rfc8785"},
+        "scope": {"const": "state-excluding-digest"},
+        "value": {"type": "string", "pattern": "^[a-f0-9]{64}$"}
+      }
+    },
+    "review": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["status", "kind"],
+      "properties": {
+        "status": {"enum": ["unreviewed", "pending", "reviewed", "rejected"]},
+        "kind": {"enum": ["none", "deterministic", "human"]},
+        "by": {"type": "string", "maxLength": 200},
+        "at": {"type": "string", "format": "date-time"},
+        "scope": {"type": "string", "maxLength": 500},
+        "notes": {"type": "string", "maxLength": 2000}
+      },
+      "allOf": [
+        {
+          "if": {"properties": {"status": {"const": "reviewed"}}, "required": ["status"]},
+          "then": {
+            "properties": {"kind": {"enum": ["deterministic", "human"]}},
+            "required": ["at"]
+          }
+        },
+        {
+          "if": {"properties": {"status": {"const": "rejected"}}, "required": ["status"]},
+          "then": {"required": ["at"]}
+        }
+      ]
+    },
+    "origin": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "at"],
+      "properties": {
+        "kind": {"enum": ["human", "model", "tool", "external", "derived"]},
+        "actor": {"type": "string", "maxLength": 200},
+        "at": {"type": "string", "format": "date-time"},
+        "sessionRef": {"type": "string", "maxLength": 500}
+      }
+    },
+    "scope": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["level"],
+      "properties": {
+        "level": {"enum": ["project", "task", "session", "external"]},
+        "taskId": {"type": "string"},
+        "sessionRef": {"type": "string"},
+        "applicability": {"type": "string", "maxLength": 1000}
+      }
+    },
+    "conditions": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["text"],
+      "properties": {
+        "text": {"type": "string", "minLength": 1, "maxLength": 4000},
+        "units": {"type": "string", "maxLength": 500},
+        "environment": {"type": "string", "maxLength": 1000},
+        "validFrom": {"type": "string", "format": "date-time"},
+        "validUntil": {"type": "string", "format": "date-time"}
+      }
+    },
+    "record": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "kind", "statement", "epistemicStatus", "lifecycle", "origin", "review", "scope", "disclosure", "details", "createdAt", "updatedAt"],
+      "properties": {
+        "id": {"type": "string", "pattern": "^[A-Z][A-Z0-9]{1,7}-[0-9]{3,6}$"},
+        "kind": {
+          "enum": ["objective", "question", "hypothesis", "proposition", "observation", "calculation", "method", "assumption", "decision", "task", "next_action"]
+        },
+        "statement": {"type": "string", "minLength": 1, "maxLength": 8000},
+        "epistemicStatus": {
+          "enum": ["unknown", "proposed", "reported", "supported", "verified", "contested", "refuted", "not_applicable"]
+        },
+        "lifecycle": {"enum": ["active", "superseded", "retracted", "archived"]},
+        "origin": {"$ref": "#/$defs/origin"},
+        "review": {"$ref": "#/$defs/review"},
+        "scope": {"$ref": "#/$defs/scope"},
+        "disclosure": {"enum": ["public", "internal", "private", "restricted"]},
+        "conditions": {"$ref": "#/$defs/conditions"},
+        "confidence": {"enum": ["low", "medium", "high"]},
+        "details": {"type": "object"},
+        "createdAt": {"type": "string", "format": "date-time"},
+        "updatedAt": {"type": "string", "format": "date-time"}
+      },
+      "allOf": [
+        {
+          "if": {"properties": {"kind": {"const": "objective"}}, "required": ["kind"]},
+          "then": {"properties": {"details": {"type": "object", "required": ["status"], "properties": {"status": {"enum": ["active", "achieved", "paused", "abandoned"]}}}}}
+        },
+        {
+          "if": {"properties": {"kind": {"const": "question"}}, "required": ["kind"]},
+          "then": {"properties": {"details": {"type": "object", "required": ["status"], "properties": {"status": {"enum": ["open", "answered", "abandoned"]}, "answeredBy": {"type": "string"}}}}}
+        },
+        {
+          "if": {"properties": {"kind": {"const": "observation"}}, "required": ["kind"]},
+          "then": {"properties": {"details": {"type": "object", "required": ["polarity"], "properties": {"polarity": {"enum": ["positive", "negative", "inconclusive"]}, "methodId": {"type": "string"}}}}}
+        },
+        {
+          "if": {"properties": {"kind": {"const": "calculation"}}, "required": ["kind"]},
+          "then": {"properties": {"details": {"type": "object", "required": ["reproduce"], "properties": {"reproduce": {"type": "string", "minLength": 1}, "methodId": {"type": "string"}, "tolerance": {"type": "string"}}}}}
+        },
+        {
+          "if": {"properties": {"kind": {"const": "method"}}, "required": ["kind"]},
+          "then": {"properties": {"details": {"type": "object", "required": ["procedure", "parameters"], "properties": {"procedure": {"type": "string", "minLength": 1}, "parameters": {"type": "object"}}}}}
+        },
+        {
+          "if": {"properties": {"kind": {"const": "assumption"}}, "required": ["kind"]},
+          "then": {"properties": {"details": {"type": "object", "required": ["basis", "impactIfWrong"], "properties": {"basis": {"type": "string"}, "impactIfWrong": {"type": "string"}}}}}
+        },
+        {
+          "if": {"properties": {"kind": {"const": "decision"}}, "required": ["kind"]},
+          "then": {"properties": {"details": {"type": "object", "required": ["status", "alternatives", "decidedBy", "decidedAt"], "properties": {
+            "status": {"enum": ["proposed", "decided", "reversed"]},
+            "alternatives": {"type": "array", "items": {"type": "string"}},
+            "decidedBy": {"type": "string"},
+            "decidedAt": {"type": "string", "format": "date-time"}
+          }}}}
+        },
+        {
+          "if": {"properties": {"kind": {"const": "task"}}, "required": ["kind"]},
+          "then": {"properties": {"details": {"type": "object", "required": ["workStatus", "dependsOn"], "properties": {
+            "workStatus": {"enum": ["pending", "in_progress", "blocked", "done", "cancelled"]},
+            "owner": {"type": "string"},
+            "dependsOn": {"type": "array", "items": {"type": "string"}},
+            "blocker": {"type": "string"}
+          }}}}
+        },
+        {
+          "if": {"properties": {"kind": {"const": "next_action"}}, "required": ["kind"]},
+          "then": {"properties": {"details": {"type": "object", "required": ["prerequisite"], "properties": {
+            "prerequisite": {"type": "string"},
+            "priority": {"enum": ["low", "medium", "high"]}
+          }}}}
+        }
+      ]
+    },
+    "link": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "from", "to", "relation", "createdAt"],
+      "properties": {
+        "id": {"type": "string", "pattern": "^L-[0-9]{3,6}$"},
+        "from": {"type": "string"},
+        "to": {"type": "string"},
+        "relation": {"enum": ["supports", "contradicts", "constrains", "derived_from", "supersedes", "addresses", "depends_on", "reproduces", "references"]},
+        "note": {"type": "string", "maxLength": 2000},
+        "createdAt": {"type": "string", "format": "date-time"},
+        "origin": {"$ref": "#/$defs/origin"}
+      }
+    },
+    "conflict": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "summary", "recordIds", "status", "createdAt"],
+      "properties": {
+        "id": {"type": "string", "pattern": "^CF-[0-9]{3,6}$"},
+        "summary": {"type": "string", "minLength": 1, "maxLength": 4000},
+        "recordIds": {"type": "array", "items": {"type": "string"}, "minItems": 1},
+        "evidenceIds": {"type": "array", "items": {"type": "string"}},
+        "status": {"enum": ["open", "resolved"]},
+        "resolution": {"type": "string", "maxLength": 4000},
+        "createdAt": {"type": "string", "format": "date-time"}
+      },
+      "allOf": [
+        {
+          "if": {"properties": {"status": {"const": "resolved"}}, "required": ["status"]},
+          "then": {"required": ["resolution"]}
+        }
+      ]
+    }
+  }
+}

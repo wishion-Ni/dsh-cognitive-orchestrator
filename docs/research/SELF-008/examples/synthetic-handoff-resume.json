@@ -1,0 +1,97 @@
+{
+  "schemaVersion": "1.0.0-draft",
+  "handoffId": "HO-001",
+  "kind": "resume_capsule",
+  "projectId": "synthetic-perovskite-stability",
+  "taskId": "SELF-008-synthetic-resume",
+  "objective": "Resume the synthetic humidity-dependent lifetime study without re-reading the full session history.",
+  "createdAt": "2026-12-05T18:10:00+09:00",
+  "author": {"kind": "model", "actor": "coordinator"},
+  "review": {"status": "pending", "kind": "human"},
+  "maxDisclosure": "internal",
+  "stateRef": {
+    "path": "synthetic-project-state.json",
+    "revision": 3,
+    "sha256": "14e93aeb90d672881d81496622cfed84b7e430798703baf739a71dc4336b49c0"
+  },
+  "resumeCore": {
+    "summary": "At 40% RH the measured effect is +4.0% (95% CI -2.1% to +10.3%), below the 20% hypothesis threshold. The 70% RH effect is contested: lab A saw no increase while lab B saw +2.9 ns; cross-lab comparability is an unverified assumption. The independent-lab repeat is blocked by access.",
+    "activeQuestionIds": ["Q-001", "Q-002", "Q-003"],
+    "activeHypothesisIds": ["H-001", "H-002", "H-003"],
+    "constraintIds": ["ASM-001"],
+    "decisionIds": ["DEC-001"],
+    "blockerIds": ["TASK-001"],
+    "nextActionIds": ["NEXT-001"],
+    "evidenceIds": ["EV-001", "EV-004", "EV-005"]
+  },
+  "taskContext": [
+    {
+      "id": "Q-002",
+      "kind": "question",
+      "statement": "Does treatment Y change TRPL lifetime at 70% RH after 1 h equilibration?",
+      "epistemicStatus": "contested",
+      "disclosure": "internal"
+    },
+    {
+      "id": "P-001",
+      "kind": "proposition",
+      "statement": "At 40% RH, the treatment effect is smaller than the 20% threshold stated in H-001.",
+      "epistemicStatus": "supported",
+      "disclosure": "internal"
+    },
+    {
+      "id": "TASK-001",
+      "kind": "task",
+      "statement": "Repeat the 40% RH TRPL measurement in an independent laboratory.",
+      "epistemicStatus": "not_applicable",
+      "disclosure": "internal"
+    }
+  ],
+  "evidenceRefs": [
+    {
+      "id": "EV-001",
+      "type": "file",
+      "locator": {"path": "data/trpl/control-40rh.csv", "root": "project", "mediaType": "text/csv"},
+      "integrity": {"status": "sha256", "algorithm": "sha256", "sha256": "1111111111111111111111111111111111111111111111111111111111111111", "sizeBytes": 18240},
+      "disclosure": "internal"
+    },
+    {
+      "id": "EV-004",
+      "type": "file",
+      "locator": {"path": "D:/instrument/export/treated-70rh.csv", "root": "external"},
+      "integrity": {"status": "unknown", "reason": "Raw trace remains on the instrument PC; no hash was captured and the file is not accessible from this workspace."},
+      "disclosure": "internal"
+    },
+    {
+      "id": "EV-005",
+      "type": "session",
+      "locator": {"sessionId": "synthetic-session-001", "fromSeq": 10, "toSeq": 42, "title": "Synthetic analysis session"},
+      "integrity": {"status": "unknown", "reason": "Session is referenced by id; it is mutable and not a frozen artifact."},
+      "disclosure": "internal"
+    }
+  ],
+  "nextStep": "Request independent-lab access (TASK-001), then repeat the 40% RH control/treated measurement. Do not pool lab A and lab B data until cross-calibration is verified.",
+  "completedWork": [
+    "Recorded 40% RH control and treated TRPL observations.",
+    "Computed +4.0% relative change with a 95% bootstrap interval.",
+    "Rejected heating and drift explanations with OBS-004 and OBS-006."
+  ],
+  "knownFailures": [
+    "The 70% RH comparison is unresolved (CF-001).",
+    "Independent-lab repeat is blocked by access; no substitute data may be fabricated."
+  ],
+  "omitted": [
+    {"id": "OBS-002", "reason": "Full statement available in project state; the summary keeps the computed effect."},
+    {"id": "CALC-002", "reason": "Superseded calculation retained in state for history, not needed to resume."}
+  ],
+  "permissions": {
+    "grants": false,
+    "description": "This handoff describes constraints only. It grants no file, tool, provider, resource, or disclosure authority."
+  },
+  "contextRequirements": {
+    "mustRead": ["PROJECT.md", "synthetic-project-state.json"],
+    "mayRead": ["data/trpl/control-40rh.csv", "analysis/lifetime_delta.py"],
+    "doNotSend": ["private research data", "credentials", "raw session dumps", "external provider without separate authorization"]
+  },
+  "staleAfter": "2026-12-12T18:10:00+09:00"
+}
