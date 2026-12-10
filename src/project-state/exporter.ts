@@ -74,6 +74,7 @@ export function recordView(record: any, projection: Projection, state?: any): an
   };
   if (record.review?.scope) review.scope = record.review.scope;
   if (record.review?.at) review.at = record.review.at;
+  if (record.review?.reviewId) review.reviewId = record.review.reviewId;
   if (record.review?.notes) review.notes = record.review.notes;
   if (record.review?.evidenceId && projection.evidence.some((item: any) => item.id === record.review.evidenceId))
     review.evidenceId = record.review.evidenceId;
@@ -292,7 +293,7 @@ function buildHandoff(state: any, projection: Projection, options: ExportOptions
     stateRef: {path: 'project-state.json', revision: state.revision, sha256: state.digest.value},
     budget: {maxBytes: options.maxBytes, usedBytes: 0, estimatedTokens: 0, tokenEstimate: 'heuristic'},
     taskContext: projection.records.map(record => recordView(record, projection, state)),
-    conflicts: projection.conflicts.map(conflict => ({id: conflict.id, summary: conflict.summary, status: conflict.status, disclosure: conflict.disclosure})),
+    conflicts: projection.conflicts.map(conflict => ({id: conflict.id, summary: conflict.summary, status: conflict.status, disclosure: conflict.disclosure, ...(conflict.resolution ? {resolution: conflict.resolution} : {})})),
     evidenceRefs: evidence.map(item => structuredClone(item)),
     omitted: projection.missingDependencies.map(id => ({id, category: 'not_selected', reason: 'derived_from dependency is not included in this bounded selection'})),
     completeness: projection.missingDependencies.length ? 'bounded' : 'complete',

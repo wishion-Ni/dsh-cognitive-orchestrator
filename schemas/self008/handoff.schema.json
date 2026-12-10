@@ -104,6 +104,7 @@
               "kind": {"enum": ["none", "deterministic", "human"]},
               "attestation": {"enum": ["self_declared", "evidence_backed"]},
               "forContentVersion": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+              "reviewId": {"type": "string", "pattern": "^MR-[A-Z0-9-]{3,40}$"},
               "evidenceId": {"type": "string"},
               "scope": {"type": "string", "maxLength": 500},
               "at": {"type": "string", "format": "date-time"},
@@ -171,6 +172,7 @@
           "id": {"type": "string"},
           "summary": {"type": "string", "minLength": 1, "maxLength": 4000},
           "status": {"enum": ["open", "resolved"]},
+          "resolution": {"type": "string", "maxLength": 4000},
           "disclosure": {"enum": ["public", "internal", "private", "restricted"]}
         }
       }

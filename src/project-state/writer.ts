@@ -50,10 +50,15 @@ function recoveryMarkerPath(paths: ProjectPaths): string {
   return join(paths.root, '.project-state.recovery');
 }
 
-function markRecovery(paths: ProjectPaths, reason: string): void {
+function markRecovery(paths: ProjectPaths, reason: string, details: any = {}): boolean {
   const path = recoveryMarkerPath(paths);
-  if (existsSync(path)) return;
-  try { writeCreate(path, canonicalize({schema: 'self008.recovery.v1', reason, at: new Date().toISOString()})); } catch { /* the unknown result remains explicit */ }
+  if (existsSync(path)) return true;
+  try {
+    writeCreate(path, canonicalize({schema: 'self008.recovery.v1', reason, at: new Date().toISOString(), ...details}));
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export function projectPaths(project: string): ProjectPaths {
@@ -177,19 +182,72 @@ export type HistoryValidation = {
 
 export function declareBaseline(project: string): {ok: boolean; path?: string; issues?: any[]} {
   const paths = projectPaths(project);
-  const current = readState(paths);
-  if (!current.ok) return {ok: false, issues: current.issues};
-  mkdirSync(paths.historyDir, {recursive: true});
-  const path = join(paths.historyDir, 'baseline.json');
-  if (existsSync(path)) return {ok: false, issues: [issue('BASELINE_EXISTS', '$', 'a baseline is already declared')]};
+  const lock = acquireLock(paths);
+  if (!lock.ok) return {ok: false, issues: lock.issues};
   try {
-    writeCreate(path, canonicalize(current.state));
-    const readback = decodeUtf8Strict(readFileSync(path));
-    if (readback !== canonicalize(current.state)) return {ok: false, issues: [issue('BASELINE_WRITE_FAILED', '$', 'baseline readback mismatch')]};
-    return {ok: true, path};
-  } catch (error: any) {
-    return {ok: false, issues: [issue('BASELINE_WRITE_FAILED', '$', error instanceof Error ? error.message : 'could not declare baseline')]};
+    const current = readState(paths);
+    if (!current.ok) return {ok: false, issues: current.issues};
+    mkdirSync(paths.historyDir, {recursive: true});
+    const path = join(paths.historyDir, 'baseline.json');
+    if (existsSync(path)) return {ok: false, issues: [issue('BASELINE_EXISTS', '$', 'a baseline is already declared')]};
+    const historyFiles = readdirSync(paths.historyDir).filter(file => file !== 'baseline.json');
+    const provenanceDir = join(paths.historyDir, 'provenance');
+    if (historyFiles.length || (existsSync(provenanceDir) && readdirSync(provenanceDir).length))
+      return {ok: false, issues: [issue('BASELINE_HISTORY_PRESENT', '$', 'baseline declaration is only allowed before committed update history exists')]};
+    try {
+      writeCreate(path, canonicalize(current.state));
+      const readback = decodeUtf8Strict(readFileSync(path));
+      if (readback !== canonicalize(current.state)) return {ok: false, issues: [issue('BASELINE_WRITE_FAILED', '$', 'baseline readback mismatch')]};
+      return {ok: true, path};
+    } catch (error: any) {
+      return {ok: false, issues: [issue('BASELINE_WRITE_FAILED', '$', error instanceof Error ? error.message : 'could not declare baseline')]};
+    }
+  } finally {
+    if (!releaseLock(paths, lock.token!)) {
+      // A retained lock is safer than silently accepting an unknown owner.
+    }
   }
+}
+
+function validateProvenance(paths: ProjectPaths, current: any, byRevision: Map<number, any>, baseline: any): any[] {
+  const issues: any[] = [];
+  const provenanceDir = join(paths.historyDir, 'provenance');
+  const proposalDir = join(paths.historyDir, 'proposals');
+  const reviewDir = join(paths.historyDir, 'reviews');
+  const files = existsSync(provenanceDir) ? readdirSync(provenanceDir) : [];
+  for (let revision = baseline.revision + 1; revision <= current.revision; revision++) {
+    const state = revision === current.revision ? current : byRevision.get(revision)?.state;
+    if (!state) continue;
+    const file = 'revision-' + String(revision).padStart(6, '0') + '-' + state.digest.value + '.json';
+    if (!files.includes(file)) {
+      issues.push(issue('PROVENANCE_MISSING', file, 'committed revision has no provenance artifact'));
+      continue;
+    }
+    try {
+      const provenance = parseJsonStrict(decodeUtf8Strict(readFileSync(join(provenanceDir, file))));
+      if (provenance.projectId !== current.project.id || provenance.result?.revision !== revision || provenance.result?.digest !== state.digest.value)
+        issues.push(issue('PROVENANCE_BINDING_MISMATCH', file, 'provenance does not bind the committed revision'));
+      if (!state.previous || provenance.base?.revision !== state.previous.revision || provenance.base?.digest !== state.previous.digest)
+        issues.push(issue('PROVENANCE_BASE_MISMATCH', file, 'provenance base does not match the committed previous revision'));
+      const proposalFile = provenance.proposalId + '-' + provenance.proposalDigest + '.json';
+      if (!existsSync(join(proposalDir, proposalFile))) issues.push(issue('PROVENANCE_PROPOSAL_MISSING', proposalFile, 'proposal artifact is missing'));
+      else {
+        const proposal = parseJsonStrict(decodeUtf8Strict(readFileSync(join(proposalDir, proposalFile))));
+        if (sha256Canonical(proposal) !== provenance.proposalDigest) issues.push(issue('PROVENANCE_PROPOSAL_MISMATCH', proposalFile, 'proposal artifact digest does not match'));
+      }
+      if (provenance.review) {
+        const reviewFile = provenance.review.reviewId + '-' + provenance.review.digest + '.json';
+        if (!existsSync(join(reviewDir, reviewFile))) issues.push(issue('PROVENANCE_REVIEW_MISSING', reviewFile, 'review artifact is missing'));
+        else {
+          const review = parseJsonStrict(decodeUtf8Strict(readFileSync(join(reviewDir, reviewFile))));
+          if (sha256Canonical(review) !== provenance.review.digest) issues.push(issue('PROVENANCE_REVIEW_MISMATCH', reviewFile, 'review artifact digest does not match'));
+        }
+      }
+    } catch (error) {
+      issues.push(issue('PROVENANCE_CORRUPT', file, error instanceof Error ? error.message : 'unreadable provenance'));
+    }
+  }
+  return issues;
 }
 
 export function validateHistory(paths: ProjectPaths, current: any): HistoryValidation {
@@ -213,6 +271,8 @@ export function validateHistory(paths: ProjectPaths, current: any): HistoryValid
         }
         if (Number(match[1]) !== value.revision || match[2] !== value.digest.value)
           issues.push(issue('HISTORY_NAME_MISMATCH', file, 'history filename does not match revision/digest'));
+        if (value.revision > current.revision)
+          issues.push(issue('HISTORY_FUTURE_REVISION', file, 'history snapshot is newer than the authoritative state'));
         if (value.project.id !== current.project.id)
           issues.push(issue('HISTORY_PROJECT_MISMATCH', file, 'history project does not match the authoritative project'));
         const prior = byRevision.get(value.revision);
@@ -247,6 +307,8 @@ export function validateHistory(paths: ProjectPaths, current: any): HistoryValid
   }
   if (baseline) {
     if (baseline.revision > current.revision) issues.push(issue('HISTORY_BASELINE_AHEAD', '$.history', 'baseline revision is newer than the authoritative state'));
+    if (byRevision.has(baseline.revision) && byRevision.get(baseline.revision).digest.value !== baseline.digest)
+      issues.push(issue('HISTORY_BASELINE_CONFLICT', '$.history', 'declared baseline and same-revision snapshot disagree'));
     if (current.revision === baseline.revision && current.digest.value !== baseline.digest)
       issues.push(issue('HISTORY_BASELINE_MISMATCH', '$.history', 'current state does not match the declared baseline'));
     for (let revision = baseline.revision; revision < current.revision; revision++) {
@@ -278,6 +340,7 @@ export function validateHistory(paths: ProjectPaths, current: any): HistoryValid
     for (const link of state.links ?? []) ids.add(link.id);
     for (const conflict of state.conflicts ?? []) ids.add(conflict.id);
   }
+  if (baseline) issues.push(...validateProvenance(paths, current, byRevision, baseline));
   return {ok: issues.length === 0, issues, ids, snapshots, baseline, currentSnapshot};
 }
 
@@ -377,6 +440,7 @@ export function applyProposalWithCleanup(project: string, proposal: any, options
   let tempPath: string | undefined;
   let committed = false;
   let uncertain = false;
+  let keepLock = false;
   let result: ApplyResult;
 
   const execute = (): ApplyResult => {
@@ -432,21 +496,27 @@ export function applyProposalWithCleanup(project: string, proposal: any, options
         return {outcome: 'rejected_before_commit', issues: [issue('ATOMIC_REPLACE_FAILED', '$', 'atomic replace failed before replacement; authoritative state is unchanged')], proposalDigest: proposalDigest(proposal), classification: built.classification};
       }
       uncertain = true;
-      markRecovery(paths, 'atomic replace outcome unknown');
+      if (!markRecovery(paths, 'atomic replace outcome unknown', {projectId: proposal.projectId, base: proposal.base, candidate: {revision: candidate.revision, digest: candidate.digest.value}})) keepLock = true;
       return {outcome: 'outcome_unknown', issues: [issue('ATOMIC_REPLACE_UNKNOWN', '$', 'atomic replace outcome cannot be determined; inspect-recovery required')], proposalDigest: proposalDigest(proposal), classification: built.classification};
     }
     try { options.hooks?.afterRename?.(); } catch (error) {
-      return {outcome: 'committed_with_cleanup_warning', revision: candidate.revision, digest: candidate.digest.value, classification: built.classification, proposalDigest: proposalDigest(proposal), message: error instanceof Error ? error.message : 'post-commit hook failed'};
+      const afterHook = readBack(paths, candidate);
+      if (afterHook.ok) {
+        return {outcome: 'committed_with_cleanup_warning', revision: candidate.revision, digest: candidate.digest.value, classification: built.classification, proposalDigest: proposalDigest(proposal), message: error instanceof Error ? error.message : 'post-commit hook failed'};
+      }
+      uncertain = true;
+      if (!markRecovery(paths, 'post-commit hook failed without readback proof', {projectId: proposal.projectId, base: proposal.base, candidate: {revision: candidate.revision, digest: candidate.digest.value}})) keepLock = true;
+      return {outcome: 'outcome_unknown', issues: [issue('POST_COMMIT_READBACK_UNKNOWN', '$', 'post-commit failure could not be reconciled with readback evidence')], proposalDigest: proposalDigest(proposal), classification: built.classification};
     }
     const after = readBack(paths, candidate);
     if (!after.ok) {
       uncertain = true;
-      markRecovery(paths, 'readback mismatch');
+      if (!markRecovery(paths, 'readback mismatch', {projectId: proposal.projectId, base: proposal.base, candidate: {revision: candidate.revision, digest: candidate.digest.value}})) keepLock = true;
       return {outcome: 'outcome_unknown', issues: [issue('READBACK_MISMATCH', '$', 'committed candidate did not read back with the expected revision/digest')], proposalDigest: proposalDigest(proposal), classification: built.classification};
     }
     if (options.hooks?.forceUncertain) {
       uncertain = true;
-      markRecovery(paths, 'forced uncertain outcome');
+      if (!markRecovery(paths, 'forced uncertain outcome', {projectId: proposal.projectId, base: proposal.base, candidate: {revision: candidate.revision, digest: candidate.digest.value}})) keepLock = true;
       return {outcome: 'outcome_unknown', issues: [issue('OUTCOME_UNKNOWN', '$', 'outcome explicitly left uncertain; inspect-recovery required')], proposalDigest: proposalDigest(proposal), classification: built.classification};
     }
     return {outcome: 'committed', revision: candidate.revision, digest: candidate.digest.value, classification: built.classification, proposalDigest: proposalDigest(proposal)};
@@ -455,16 +525,20 @@ export function applyProposalWithCleanup(project: string, proposal: any, options
   try {
     result = execute();
   } catch (error: any) {
-    result = committed
-      ? {outcome: 'outcome_unknown', issues: [issue('COMMIT_EXCEPTION', '$', error instanceof Error ? error.message : 'exception after commit')]}
-      : {outcome: 'rejected_before_commit', issues: [issue('COMMIT_EXCEPTION', '$', error instanceof Error ? error.message : 'exception before commit')]};
+    if (committed) {
+      uncertain = true;
+      if (!markRecovery(paths, 'exception after commit', {projectId: proposal.projectId, base: proposal.base})) keepLock = true;
+      result = {outcome: 'outcome_unknown', issues: [issue('COMMIT_EXCEPTION', '$', error instanceof Error ? error.message : 'exception after commit')]};
+    } else {
+      result = {outcome: 'rejected_before_commit', issues: [issue('COMMIT_EXCEPTION', '$', error instanceof Error ? error.message : 'exception before commit')]};
+    }
   } finally {
     let cleanupIssue: any;
     if (tempPath && existsSync(tempPath) && !committed && !uncertain) {
       try { unlinkSync(tempPath); } catch (error) { cleanupIssue = issue('TEMP_CLEANUP_FAILED', '$', error instanceof Error ? error.message : 'temporary cleanup failed'); }
     }
-    const released = options.hooks?.failLockRelease ? false : releaseLock(paths, token);
-    if (committed && !released) {
+    const released = keepLock ? false : (options.hooks?.failLockRelease ? false : releaseLock(paths, token));
+    if (committed && !released && result.outcome === 'committed') {
       result = {outcome: 'committed_with_cleanup_warning', revision: result.revision, digest: result.digest, classification: result.classification, proposalDigest: result.proposalDigest, message: 'commit succeeded but lock cleanup failed; inspect-recovery required'};
     } else if (!committed && cleanupIssue) {
       result = {outcome: 'rejected_before_commit', issues: [...(result.issues ?? []), cleanupIssue]};
@@ -475,35 +549,59 @@ export function applyProposalWithCleanup(project: string, proposal: any, options
 export function reconcileRecovery(project: string, confirm: boolean): {ok: boolean; removed: string[]; issues: any[]} {
   const paths = projectPaths(project);
   if (!confirm) return {ok: false, removed: [], issues: [issue('CONFIRM_REQUIRED', '$', 'reconciliation requires explicit confirmation')]};
-  if (existsSync(paths.lockPath)) return {ok: false, removed: [], issues: [issue('LOCK_PRESENT', '$', 'a lock is present; inspect and reconcile it explicitly')]};
-  const current = readState(paths);
-  if (!current.ok) return {ok: false, removed: [], issues: current.issues};
-  const history = validateHistory(paths, current.state);
-  if (!history.ok) return {ok: false, removed: [], issues: history.issues};
-  const temporary = existsSync(paths.root) ? readdirSync(paths.root).filter(file => file.startsWith('.project-state.tmp-')) : [];
+  const lock = acquireLock(paths);
+  if (!lock.ok) return {ok: false, removed: [], issues: lock.issues};
   const removed: string[] = [];
   const issues: any[] = [];
-  for (const file of temporary) {
-    const path = join(paths.root, file);
-    try {
-      const value = parseJsonStrict(decodeUtf8Strict(readFileSync(path)));
-      const validation = validateProjectState(value);
-      if (validation.length) {
-        issues.push(issue('TEMP_CORRUPT', file, validation[0].code));
-        continue;
+  try {
+    const current = readState(paths);
+    if (!current.ok) return {ok: false, removed, issues: current.issues};
+    const history = validateHistory(paths, current.state);
+    if (!history.ok) return {ok: false, removed, issues: history.issues};
+    const temporary = existsSync(paths.root) ? readdirSync(paths.root).filter(file => file.startsWith('.project-state.tmp-')) : [];
+    for (const file of temporary) {
+      const path = join(paths.root, file);
+      try {
+        const value = parseJsonStrict(decodeUtf8Strict(readFileSync(path)));
+        const validation = validateProjectState(value);
+        if (validation.length) {
+          issues.push(issue('TEMP_CORRUPT', file, validation[0].code));
+          continue;
+        }
+        const sameCurrent = value.revision === current.state.revision && value.digest.value === current.state.digest.value;
+        const nextCandidate = value.revision === current.state.revision + 1 &&
+          value.previous?.revision === current.state.revision && value.previous?.digest === current.state.digest.value;
+        if (value.project.id !== current.state.project.id || (!sameCurrent && !nextCandidate)) {
+          issues.push(issue('UNRELATED_ARTIFACT', file, 'temporary state is not bound to the current transaction'));
+          continue;
+        }
+        unlinkSync(path);
+        removed.push(file);
+      } catch (error) {
+        issues.push(issue('TEMP_CORRUPT', file, error instanceof Error ? error.message : 'unreadable temporary state'));
       }
-      unlinkSync(path);
-      removed.push(file);
-    } catch (error) {
-      issues.push(issue('TEMP_CORRUPT', file, error instanceof Error ? error.message : 'unreadable temporary state'));
     }
-  }
-  if (existsSync(recoveryMarkerPath(paths))) {
-    try { unlinkSync(recoveryMarkerPath(paths)); removed.push('.project-state.recovery'); } catch { issues.push(issue('RECOVERY_CLEANUP_FAILED', '$', 'could not remove recovery marker')); }
+    if (existsSync(recoveryMarkerPath(paths))) {
+      try {
+        const marker = parseJsonStrict(decodeUtf8Strict(readFileSync(recoveryMarkerPath(paths))));
+        const baseMatches = marker.base?.revision === current.state.revision && marker.base?.digest === current.state.digest.value;
+        const committedMatches = marker.candidate?.revision === current.state.revision && marker.candidate?.digest === current.state.digest.value;
+        const priorMatches = marker.base?.revision === current.state.previous?.revision && marker.base?.digest === current.state.previous?.digest;
+        if (marker.projectId !== current.state.project.id || (!baseMatches && !committedMatches && !priorMatches)) {
+          issues.push(issue('MARKER_UNRELATED', '.project-state.recovery', 'recovery marker is not bound to the current transaction'));
+        } else {
+          unlinkSync(recoveryMarkerPath(paths));
+          removed.push('.project-state.recovery');
+        }
+      } catch (error) {
+        issues.push(issue('MARKER_CORRUPT', '.project-state.recovery', error instanceof Error ? error.message : 'unreadable recovery marker'));
+      }
+    }
+  } finally {
+    if (!releaseLock(paths, lock.token!)) issues.push(issue('RECONCILE_LOCK_RELEASE_FAILED', '$', 'reconciliation lock could not be released'));
   }
   return {ok: issues.length === 0, removed, issues};
 }
-
 export function inspectHistory(project: string): {ok: boolean; snapshots: any[]; baseline: any; currentSnapshot: any; issues: any[]} {
   const paths = projectPaths(project);
   const current = readState(paths);

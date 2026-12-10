@@ -89,11 +89,13 @@
           {
             "type": "object",
             "additionalProperties": false,
-            "required": ["op", "recordId", "rationale"],
+            "required": ["op", "recordId", "rationale", "reviewId", "reviewedAt"],
             "properties": {
               "op": {"const": "rebind_review"},
               "recordId": {"type": "string"},
               "rationale": {"type": "string", "minLength": 1, "maxLength": 2000},
+              "reviewId": {"type": "string", "pattern": "^MR-[A-Z0-9-]{3,40}$"},
+              "reviewedAt": {"type": "string", "format": "date-time"},
               "reviewEvidenceId": {"type": "string"}
             }
           }

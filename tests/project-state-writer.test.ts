@@ -15,7 +15,7 @@ import {exportResume, exportTask} from '../src/project-state/exporter.ts';
 import {buildCandidate, classifyProposal, proposalDigest, reviewContentOf, validateProposal} from '../src/project-state/proposal.ts';
 import {
   applyProposal, applyProposalWithCleanup, initProject, inspectHistory, inspectRecovery,
-  projectPaths, reconcileRecovery, snapshotPath, validateHistory,
+  projectPaths, reconcileRecovery, snapshotPath, validateHistory, declareBaseline,
 } from '../src/project-state/writer.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -162,6 +162,42 @@ test('B2: missing, foreign and conflicting history blocks updates', () => {
 });
 
 
+test('B2: missing or modified committed provenance blocks updates', () => {
+  const {project} = init('provenance-check');
+  assert.equal(applyProposal(project, routine(load(project))).outcome, 'committed');
+  const state = load(project);
+  const provenanceDir = join(project, 'history', 'provenance');
+  const files = readdirSync(provenanceDir);
+  const current = files.find(file => file.includes(state.digest.value))!;
+  const path = join(provenanceDir, current);
+  rmSync(path);
+  const next = proposal(state, 'UP-PROV-001', [{op: 'add_record', record: record('HYP-002')}]);
+  const missing = applyProposal(project, next);
+  assert.equal(missing.outcome, 'rejected_before_commit');
+  assert.ok(missing.issues?.some(entry => entry.code === 'PROVENANCE_MISSING'));
+
+  const second = init('provenance-mod');
+  assert.equal(applyProposal(second.project, routine(load(second.project))).outcome, 'committed');
+  const secondState = load(second.project);
+  const secondDir = join(second.project, 'history', 'provenance');
+  const secondFile = readdirSync(secondDir).find(file => file.includes(secondState.digest.value))!;
+  const provenance = JSON.parse(readFileSync(join(secondDir, secondFile), 'utf8'));
+  provenance.result.revision = 99;
+  writeFileSync(join(secondDir, secondFile), canonicalize(provenance));
+  const modified = applyProposal(second.project, proposal(secondState, 'UP-PROV-002', [{op: 'add_record', record: record('HYP-002')}]));
+  assert.equal(modified.outcome, 'rejected_before_commit');
+  assert.ok(modified.issues?.some(entry => entry.code === 'PROVENANCE_BINDING_MISMATCH'));
+});
+
+test('B2: baseline declaration cannot normalize existing committed history', () => {
+  const {project} = init('baseline-after');
+  assert.equal(applyProposal(project, routine(load(project))).outcome, 'committed');
+  const result = declareBaseline(project);
+  assert.equal(result.ok, false);
+  assert.ok(result.issues?.some(entry => entry.code === 'BASELINE_HISTORY_PRESENT'));
+});
+
+
 test('B2: history validation runs while the cooperating lock is held', () => {
   const {project} = init('lock-history');
   let lockSeen = false;
@@ -214,6 +250,8 @@ test('B1: promotion and significant archival cannot be classified routine', () =
   const fixture = JSON.parse(readFileSync('fixtures/project-state/valid/synthetic-project.json', 'utf8'));
   const archive = proposal(fixture, 'UP-ARCHIVE-001', [{op: 'transition_record', recordId: 'OBS-003', toLifecycle: 'archived', rationale: 'Archive negative finding.'}]);
   assert.equal(classifyProposal(archive, fixture).classification, 'material');
+  const challenge = proposal(fixture, 'UP-CHALLENGE-001', [{op: 'transition_record', recordId: 'OBS-001', toEpistemicStatus: 'contested', rationale: 'Challenge verified observation.'}]);
+  assert.equal(classifyProposal(challenge, fixture).classification, 'material');
   const illegal = proposal(state, 'UP-ILLEGAL-001', [{op: 'transition_record', recordId: 'HYP-001', toLifecycle: 'archived', rationale: 'Illegal after archive.'}]);
   illegal.operations[0].toLifecycle = 'active';
   assert.equal(classifyProposal(illegal, state).classification, 'forbidden');
@@ -256,10 +294,10 @@ test('B4B: adding evidence and rebinding a reviewed record is an explicit materi
   const before = load(project);
   const value = proposal(before, 'UP-REFRESH-001', [
     {op: 'add_link', link: {id: 'L-100', from: 'EV-006', to: 'OBS-001', relation: 'supports', createdAt: AT2}},
-    {op: 'rebind_review', recordId: 'OBS-001', rationale: 'Refresh review after adding legitimate evidence.'},
-    {op: 'rebind_review', recordId: 'CALC-001', rationale: 'Refresh dependent review binding.'},
-    {op: 'rebind_review', recordId: 'CALC-002', rationale: 'Refresh dependent review binding.'},
-    {op: 'rebind_review', recordId: 'P-001', rationale: 'Refresh dependent review binding.'},
+    {op: 'rebind_review', recordId: 'OBS-001', rationale: 'Refresh review after adding legitimate evidence.', reviewId: 'MR-001', reviewedAt: AT2},
+    {op: 'rebind_review', recordId: 'CALC-001', rationale: 'Refresh dependent review binding.', reviewId: 'MR-001', reviewedAt: AT2},
+    {op: 'rebind_review', recordId: 'CALC-002', rationale: 'Refresh dependent review binding.', reviewId: 'MR-001', reviewedAt: AT2},
+    {op: 'rebind_review', recordId: 'P-001', rationale: 'Refresh dependent review binding.', reviewId: 'MR-001', reviewedAt: AT2},
   ], {createdAt: AT2, origin: {kind: 'human', actor: 'test', at: AT2}});
   const built = buildCandidate(before, value);
   assert.equal(built.ok, true, JSON.stringify(built.issues));
@@ -402,6 +440,28 @@ test('I: pre-commit failure preserves authoritative state', () => {
   const retry = applyProposal(project, routine(before));
   assert.equal(retry.outcome, 'committed', JSON.stringify(retry.issues));
   assert.equal(load(project).revision, 2);
+});
+
+test('B3: unknown outcome plus cleanup failure stays unknown and retains the lock', () => {
+  const {project} = init('unknown-lock');
+  const before = load(project);
+  const result = applyProposalWithCleanup(project, routine(before), {hooks: {forceUncertain: true, failLockRelease: true}});
+  assert.equal(result.outcome, 'outcome_unknown');
+  assert.equal(existsSync(projectPaths(project).lockPath), true);
+  assert.equal(inspectRecovery(project).recoveryMarker, true);
+  rmSync(projectPaths(project).lockPath);
+});
+
+test('B3: reconciliation refuses unrelated temporary artifacts', () => {
+  const {project} = init('related-a');
+  const other = init('related-b');
+  const foreign = readFileSync(projectPaths(other.project).statePath);
+  writeFileSync(join(project, '.project-state.tmp-unrelated'), foreign);
+  const result = reconcileRecovery(project, true);
+  assert.equal(result.ok, false);
+  assert.ok(result.issues?.some(entry => entry.code === 'UNRELATED_ARTIFACT'));
+  assert.equal(existsSync(join(project, '.project-state.tmp-unrelated')), true);
+  rmSync(join(project, '.project-state.tmp-unrelated'));
 });
 
 test('B3: rename completion followed by an exception is still a verified commit', () => {

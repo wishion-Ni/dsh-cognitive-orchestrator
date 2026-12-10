@@ -129,6 +129,27 @@ All writes require an explicit project path. There is no digest-repair
 command and no import path that silently accepts a directly edited state.
 
 ## R2B-R1 closures
+## R3A preflight closures
+
+- A rename that completed is not automatically a verified commit: readback is
+  required. `afterRename` failures also read back before warning. Unknown
+  outcomes retain a project/base/candidate-bound recovery marker; if that
+  marker cannot be written, the lock is retained. `reconcile-recovery`
+  acquires the same lock and removes only artifacts bound to the current
+  transaction.
+- History rejects future revisions, baseline/snapshot disagreement, foreign
+  projects, conflicting same-revision snapshots, missing chain elements and
+  missing/modified committed proposal/review/provenance artifacts. Baseline
+  declaration is serialized and only allowed before committed update history.
+- Classification treats supported/verified promotions and
+  supported/verified → contested/refuted changes as material, and returns
+  `forbidden` for illegal transitions. `rebind_review` records the actual
+  review event (`reviewId`, `reviewedAt`) and content binding.
+- Task completion uses `done`; question closure uses `answered`/`abandoned`.
+  Provenance is create-only and bound to proposal, base, classification,
+  review digest and resulting revision.
+
+## R2B-R1 closures
 
 - Classification now inspects the source record and the actual candidate
   transition. Promotion to `supported`/`verified`, archiving significant
@@ -162,7 +183,7 @@ command and no import path that silently accepts a directly edited state.
 
 `node --no-warnings scripts/project-state.ts module-digest` computes a
 SHA-256 over the explicit project-state implementation/schema/skill manifest.
-Current candidate: `019a0f4f1be64d6b1464f6f0c7b33cf3ed0226011b474939afbc344c1b9e1271`.
+Current candidate: `ff2ca5468931cfac3520dd575fe8f0d451fe3f75e9679b249fb4018cfcf1f51f`.
 It is separate from the production consultation `implementationDigest` and
 does not claim integrity of the DSH installation.
 
@@ -175,7 +196,7 @@ explicit target project.
 ## Tests
 
 - R2A read-only suite: 35 pass.
-- R2B writer suite: 28 pass, including create-only init, routine/material
+- R2B writer suite: 32 pass, including create-only init, routine/material
   proposals, review reuse rejection, two actual child processes with one
   commit, history conflict, injected pre-commit failure, post-commit cleanup
   warning, uncertain outcome without retry, actual child-process termination,

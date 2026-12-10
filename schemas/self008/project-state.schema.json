@@ -57,6 +57,7 @@
         "kind": {"enum": ["none", "deterministic", "human"]},
         "attestation": {"enum": ["self_declared", "evidence_backed"]},
         "forContentVersion": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+        "reviewId": {"type": "string", "pattern": "^MR-[A-Z0-9-]{3,40}$"},
         "evidenceId": {"type": "string", "pattern": "^EV-[0-9]{3,6}$"},
         "by": {"type": "string", "maxLength": 200},
         "at": {"type": "string", "format": "date-time"},

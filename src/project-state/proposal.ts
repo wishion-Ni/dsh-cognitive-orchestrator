@@ -45,6 +45,8 @@ export function validateProposal(proposal: any, state: any, historyIds = new Set
   if (Date.parse(proposal.createdAt) < Date.parse(state.updatedAt))
     issues.push(issue('PROPOSAL_TIME_ORDER', '$.createdAt', 'proposal predates the current authoritative state'));
   const ids = idSets(state, historyIds);
+  const addedRecords = new Map((proposal.operations ?? []).filter((operation: any) => operation.op === 'add_record').map((operation: any) => [operation.record.id, operation.record]));
+  const lookupRecord = (id: string) => state.records.find((entry: any) => entry.id === id) ?? addedRecords.get(id);
   const seen = new Set<string>();
   for (const [index, operation] of (proposal.operations ?? []).entries()) {
     const path = '$.operations[' + index + ']';
@@ -67,7 +69,7 @@ export function validateProposal(proposal: any, state: any, historyIds = new Set
     if (operation.op === 'add_evidence' && (rank[operation.evidence.disclosure] ?? 99) > (rank[state.project.disclosure] ?? -1))
       issues.push(issue('DISCLOSURE_ESCALATION', path, 'new evidence disclosure exceeds the project disclosure'));
     if (operation.op === 'transition_record') {
-      const record = state.records.find((entry: any) => entry.id === operation.recordId);
+      const record = lookupRecord(operation.recordId);
       if (!record) issues.push(issue('UNKNOWN_RECORD', path, 'transition target does not exist'));
       else {
         const illegal = transitionLegality(operation, record);
@@ -77,9 +79,8 @@ export function validateProposal(proposal: any, state: any, historyIds = new Set
         issues.push(issue('EMPTY_TRANSITION', path, 'transition needs at least one target field'));
     }
     if (operation.op === 'rebind_review') {
-      const record = state.records.find((entry: any) => entry.id === operation.recordId);
+      const record = lookupRecord(operation.recordId);
       if (!record) issues.push(issue('UNKNOWN_RECORD', path, 'review target does not exist'));
-      else if (record.review?.status !== 'reviewed') issues.push(issue('REVIEW_NOT_REVIEWED', path, 'only a reviewed record can be rebound'));
       if (operation.reviewEvidenceId && !state.evidence.some((entry: any) => entry.id === operation.reviewEvidenceId))
         issues.push(issue('UNKNOWN_EVIDENCE', path, 'review evidence does not exist'));
     }
@@ -118,12 +119,16 @@ function transitionLegality(operation: any, record: any): string | null {
 
 export function classifyProposal(proposal: any, state: any, candidate?: any): {classification: ChangeClass; reasons: string[]} {
   const reasons: string[] = [];
+  const addedRecords = new Map((proposal.operations ?? []).filter((operation: any) => operation.op === 'add_record').map((operation: any) => [operation.record.id, operation.record]));
   for (const operation of proposal.operations ?? []) {
     if (operation.op === 'transition_record') {
-      const source = state.records.find((record: any) => record.id === operation.recordId);
+      const source = state.records.find((record: any) => record.id === operation.recordId) ?? addedRecords.get(operation.recordId);
+      if (!source) return {classification: 'forbidden', reasons: ['transition target does not exist']};
       const illegal = transitionLegality(operation, source);
       if (illegal) return {classification: 'forbidden', reasons: [illegal]};
       if (['supported', 'verified'].includes(operation.toEpistemicStatus)) reasons.push('scientific status promotion to ' + operation.toEpistemicStatus);
+      if (['contested', 'refuted'].includes(operation.toEpistemicStatus) && ['supported', 'verified'].includes(source.epistemicStatus))
+        reasons.push('scientific status challenge from ' + source.epistemicStatus + ' to ' + operation.toEpistemicStatus);
       if (operation.toLifecycle && isSignificantRecord(source, state)) reasons.push('archives or retires significant record ' + source.id);
       if (operation.toLifecycle === 'retracted') reasons.push('retracts scientific record');
       continue;
@@ -234,8 +239,14 @@ export function buildCandidate(state: any, proposal: any, historyIds = new Set<s
   for (const operation of rebinds) {
     const record = candidate.records.find((entry: any) => entry.id === operation.recordId);
     if (!record) continue;
-    record.review.forContentVersion = contentVersionOf(candidate, record);
+    record.review.status = 'reviewed';
+    record.review.kind = record.review.kind === 'deterministic' ? 'deterministic' : 'human';
+    record.review.attestation = operation.reviewEvidenceId ? 'evidence_backed' : record.review.attestation;
+    record.review.at = operation.reviewedAt;
+    record.review.reviewId = operation.reviewId;
+    record.updatedAt = operation.reviewedAt;
     if (operation.reviewEvidenceId) record.review.evidenceId = operation.reviewEvidenceId;
+    record.review.forContentVersion = contentVersionOf(candidate, record);
   }
   const classification = classifyProposal(proposal, state, candidate);
   if (classification.classification === 'forbidden')
@@ -278,6 +289,14 @@ export function validateMaterialReview(review: any, proposal: any, candidate: an
     issues.push(issue('REVIEW_BASE_MISMATCH', '$', 'review base does not match proposal base'));
   if (Date.parse(review.reviewedAt) < Date.parse(proposal.createdAt))
     issues.push(issue('REVIEW_TIME_ORDER', '$', 'review predates the proposal'));
+  for (const operation of proposal.operations ?? []) {
+    if (operation.op !== 'rebind_review') continue;
+    if (operation.reviewId !== review.reviewId || operation.reviewedAt !== review.reviewedAt)
+      issues.push(issue('REVIEW_EVENT_MISMATCH', '$', 'rebind does not record the applicable review event'));
+    const record = candidate.records.find((entry: any) => entry.id === operation.recordId);
+    if (!record || record.review?.reviewId !== review.reviewId || record.review?.at !== review.reviewedAt)
+      issues.push(issue('REVIEW_EVENT_MISMATCH', '$', 'record does not carry the refreshed review event'));
+  }
   if (review.decision !== 'approved') issues.push(issue('REVIEW_NOT_APPROVED', '$', 'material review was not approved'));
   const expected = new Map(reviewContentOf(candidate, affectedRecordIds).map(entry => [entry.recordId, entry.contentDigest]));
   const declared = new Map(review.content.map((entry: any) => [entry.recordId, entry.contentDigest]));
