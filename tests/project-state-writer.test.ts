@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync,
+  existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync, mkdirSync, renameSync,
 } from 'node:fs';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
@@ -9,12 +9,13 @@ import {spawn} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {dirname} from 'node:path';
 import {canonicalize} from '../src/project-state/jcs.ts';
+import {contentVersionOf} from '../src/project-state/content.ts';
 import {digestOf, validateHandoff, validateStateFile} from '../src/project-state/validator.ts';
 import {exportResume, exportTask} from '../src/project-state/exporter.ts';
-import {buildCandidate, proposalDigest, reviewContentOf, validateProposal} from '../src/project-state/proposal.ts';
+import {buildCandidate, classifyProposal, proposalDigest, reviewContentOf, validateProposal} from '../src/project-state/proposal.ts';
 import {
   applyProposal, applyProposalWithCleanup, initProject, inspectHistory, inspectRecovery,
-  projectPaths, snapshotPath,
+  projectPaths, reconcileRecovery, snapshotPath, validateHistory,
 } from '../src/project-state/writer.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -133,6 +134,60 @@ test('B: routine proposal creates exactly one revision and one history snapshot'
   assert.equal(history.snapshots[0].revision, 1);
 });
 
+test('B2: missing, foreign and conflicting history blocks updates', () => {
+  const {project} = init('history-missing');
+  assert.equal(applyProposal(project, routine(load(project))).outcome, 'committed');
+  const state = load(project);
+  const next = proposal(state, 'UP-NEXT-001', [{op: 'add_record', record: record('HYP-002')}]);
+  for (const file of readdirSync(join(project, 'history'))) {
+    if (file.startsWith('revision-')) rmSync(join(project, 'history', file));
+  }
+  const missing = applyProposal(project, next);
+  assert.equal(missing.outcome, 'rejected_before_commit');
+  assert.ok(missing.issues?.some(entry => entry.code === 'HISTORY_MISSING'));
+
+  const foreign = init('foreign');
+  assert.equal(applyProposal(foreign.project, routine(load(foreign.project))).outcome, 'committed');
+  const foreignFile = readdirSync(join(foreign.project, 'history')).find(file => file.startsWith('revision-'))!;
+  mkdirSync(join(project, 'history'), {recursive: true});
+  writeFileSync(join(project, 'history', foreignFile), readFileSync(join(foreign.project, 'history', foreignFile)));
+  const foreignResult = applyProposal(project, next);
+  assert.equal(foreignResult.outcome, 'rejected_before_commit');
+  assert.ok(foreignResult.issues?.some(entry => entry.code === 'HISTORY_PROJECT_MISMATCH' || entry.code === 'HISTORY_CURRENT_CONFLICT'));
+
+  const conflicting = structuredClone(state);
+  const paths = projectPaths(project);
+  const history = validateHistory(paths, conflicting);
+  assert.equal(history.ok, false);
+});
+
+
+test('B2: history validation runs while the cooperating lock is held', () => {
+  const {project} = init('lock-history');
+  let lockSeen = false;
+  const result = applyProposal(project, routine(load(project)), {hooks: {beforeHistory: () => { lockSeen = existsSync(projectPaths(project).lockPath); }}});
+  assert.equal(result.outcome, 'committed');
+  assert.equal(lockSeen, true);
+});
+
+test('B3: a failed rename before replacement is a clean rejection', () => {
+  const {project} = init('rename-fail');
+  const before = load(project);
+  const result = applyProposal(project, routine(before), {hooks: {rename: () => { throw new Error('rename failed'); }}});
+  assert.equal(result.outcome, 'rejected_before_commit');
+  assert.ok(result.issues?.some(entry => entry.code === 'ATOMIC_REPLACE_FAILED'));
+  assert.equal(load(project).digest.value, before.digest.value);
+});
+
+test('B3: afterRename failure reports a cleanup warning after a real commit', () => {
+  const {project} = init('after-rename');
+  const before = load(project);
+  const result = applyProposal(project, routine(before), {hooks: {afterRename: () => { throw new Error('report failed'); }}});
+  assert.equal(result.outcome, 'committed_with_cleanup_warning');
+  assert.equal(load(project).revision, 2);
+});
+
+
 test('C: invalid and forbidden operations leave the source unchanged', () => {
   const {project} = init('invalid');
   const before = load(project);
@@ -149,6 +204,39 @@ test('C: invalid and forbidden operations leave the source unchanged', () => {
   assert.equal(load(project).digest.value, before.digest.value);
 });
 
+test('B1: promotion and significant archival cannot be classified routine', () => {
+  const {project} = init('classify');
+  assert.equal(applyProposal(project, routine(load(project))).outcome, 'committed');
+  const state = load(project);
+  const promotion = proposal(state, 'UP-PROMOTE-001', [{op: 'transition_record', recordId: 'HYP-001', toEpistemicStatus: 'supported', rationale: 'Promote.'}]);
+  assert.equal(classifyProposal(promotion, state).classification, 'material');
+
+  const fixture = JSON.parse(readFileSync('fixtures/project-state/valid/synthetic-project.json', 'utf8'));
+  const archive = proposal(fixture, 'UP-ARCHIVE-001', [{op: 'transition_record', recordId: 'OBS-003', toLifecycle: 'archived', rationale: 'Archive negative finding.'}]);
+  assert.equal(classifyProposal(archive, fixture).classification, 'material');
+  const illegal = proposal(state, 'UP-ILLEGAL-001', [{op: 'transition_record', recordId: 'HYP-001', toLifecycle: 'archived', rationale: 'Illegal after archive.'}]);
+  illegal.operations[0].toLifecycle = 'active';
+  assert.equal(classifyProposal(illegal, state).classification, 'forbidden');
+});
+
+
+test('B4A: task completion and question closure use the authoritative enums', () => {
+  const {project} = init('workflow');
+  let state = load(project);
+  assert.equal(applyProposal(project, proposal(state, 'UP-TASK-ADD', [{op: 'add_record', record: record('TASK-001', 'task', {epistemicStatus: 'not_applicable', details: {workStatus: 'pending'}})}])).outcome, 'committed');
+  state = load(project);
+  assert.equal(applyProposal(project, proposal(state, 'UP-TASK-START', [{op: 'transition_record', recordId: 'TASK-001', toWorkStatus: 'in_progress', rationale: 'Start.'}])).outcome, 'committed');
+  state = load(project);
+  assert.equal(applyProposal(project, proposal(state, 'UP-TASK-DONE', [{op: 'transition_record', recordId: 'TASK-001', toWorkStatus: 'done', rationale: 'Done.'}])).outcome, 'committed');
+  state = load(project);
+  assert.equal(state.records.find((entry: any) => entry.id === 'TASK-001').details.workStatus, 'done');
+
+  assert.equal(applyProposal(project, proposal(state, 'UP-Q-ADD', [{op: 'add_record', record: record('Q-001', 'question', {epistemicStatus: 'proposed', details: {status: 'open'}})}])).outcome, 'committed');
+  state = load(project);
+  assert.equal(applyProposal(project, proposal(state, 'UP-Q-ANSWER', [{op: 'transition_record', recordId: 'Q-001', toQuestionStatus: 'answered', rationale: 'Answer.'}])).outcome, 'committed');
+  assert.equal(load(project).records.find((entry: any) => entry.id === 'Q-001').details.status, 'answered');
+});
+
 test('D: material proposal without review is rejected', () => {
   const {project} = init('noreview');
   const before = load(project);
@@ -156,6 +244,86 @@ test('D: material proposal without review is rejected', () => {
   assert.equal(result.outcome, 'rejected_before_commit');
   assert.ok(result.issues?.some(entry => entry.code === 'MATERIAL_REVIEW_REQUIRED'));
   assert.equal(load(project).digest.value, before.digest.value);
+});
+
+test('B4B: adding evidence and rebinding a reviewed record is an explicit material refresh', () => {
+  const fixture = readFileSync('fixtures/project-state/valid/synthetic-project.json', 'utf8');
+  const root = projectRoot('refresh');
+  const project = join(root, 'project');
+  mkdirSync(join(project, 'history'), {recursive: true});
+  writeFileSync(join(project, 'project-state.json'), fixture);
+  writeFileSync(join(project, 'history', 'baseline.json'), fixture);
+  const before = load(project);
+  const value = proposal(before, 'UP-REFRESH-001', [
+    {op: 'add_link', link: {id: 'L-100', from: 'EV-006', to: 'OBS-001', relation: 'supports', createdAt: AT2}},
+    {op: 'rebind_review', recordId: 'OBS-001', rationale: 'Refresh review after adding legitimate evidence.'},
+    {op: 'rebind_review', recordId: 'CALC-001', rationale: 'Refresh dependent review binding.'},
+    {op: 'rebind_review', recordId: 'CALC-002', rationale: 'Refresh dependent review binding.'},
+    {op: 'rebind_review', recordId: 'P-001', rationale: 'Refresh dependent review binding.'},
+  ], {createdAt: AT2, origin: {kind: 'human', actor: 'test', at: AT2}});
+  const built = buildCandidate(before, value);
+  assert.equal(built.ok, true, JSON.stringify(built.issues));
+  assert.equal(built.classification, 'material');
+  const review = reviewFor(project, value);
+  const result = applyProposal(project, value, {review});
+  assert.equal(result.outcome, 'committed', JSON.stringify(result.issues));
+  const after = load(project);
+  const record = after.records.find((entry: any) => entry.id === 'OBS-001');
+  assert.equal(record.review.forContentVersion, contentVersionOf(after, record));
+});
+
+test('B4D: a proposal cannot weaken the project disclosure classification', () => {
+  const {project} = init('disclosure');
+  const before = load(project);
+  const value = proposal(before, 'UP-DISC-001', [{op: 'add_record', record: record('OBS-001', 'observation', {epistemicStatus: 'proposed', details: {polarity: 'positive'}, disclosure: 'restricted'})}]);
+  assert.ok(validateProposal(value, before).some(entry => entry.code === 'DISCLOSURE_ESCALATION'));
+  const result = applyProposal(project, value);
+  assert.equal(result.outcome, 'rejected_before_commit');
+  assert.equal(load(project).digest.value, before.digest.value);
+
+  const fixture = JSON.parse(readFileSync('fixtures/project-state/valid/synthetic-project.json', 'utf8'));
+  const fixtureBefore = JSON.parse(JSON.stringify(fixture));
+  const evidence = structuredClone(fixture.evidence[0]);
+  evidence.id = 'EV-999';
+  evidence.disclosure = 'restricted';
+  const evidenceProposal = proposal(fixtureBefore, 'UP-DISC-002', [{op: 'add_evidence', evidence}]);
+  assert.ok(validateProposal(evidenceProposal, fixtureBefore).some(entry => entry.code === 'DISCLOSURE_ESCALATION'));
+});
+
+test('B1: archiving a significant fixture record requires material review', () => {
+  const fixture = readFileSync('fixtures/project-state/valid/synthetic-project.json', 'utf8');
+  const root = projectRoot('archive-review');
+  const project = join(root, 'project');
+  mkdirSync(join(project, 'history'), {recursive: true});
+  writeFileSync(join(project, 'project-state.json'), fixture);
+  writeFileSync(join(project, 'history', 'baseline.json'), fixture);
+  const before = load(project);
+  const value = proposal(before, 'UP-ARCHIVE-002', [{op: 'transition_record', recordId: 'OBS-003', toLifecycle: 'archived', rationale: 'Archive.'}], {createdAt: '2026-12-10T13:20:00.000Z'});
+  const result = applyProposal(project, value);
+  assert.equal(result.outcome, 'rejected_before_commit');
+  assert.ok(result.issues?.some(entry => entry.code === 'MATERIAL_REVIEW_REQUIRED'));
+});
+
+
+test('B4C: committed material update preserves provenance artifacts', () => {
+  const {project} = init('provenance');
+  const before = load(project);
+  const value = material(before);
+  const review = reviewFor(project, value);
+  const result = applyProposal(project, value, {review});
+  assert.equal(result.outcome, 'committed', JSON.stringify(result.issues));
+  const history = inspectHistory(project);
+  assert.equal(history.ok, true, JSON.stringify(history.issues));
+  const proposalArtifacts = readdirSync(join(project, 'history', 'proposals'));
+  const reviewArtifacts = readdirSync(join(project, 'history', 'reviews'));
+  const provenanceArtifacts = readdirSync(join(project, 'history', 'provenance'));
+  assert.equal(proposalArtifacts.length, 1);
+  assert.equal(reviewArtifacts.length, 1);
+  assert.equal(provenanceArtifacts.length, 1);
+  const provenance = JSON.parse(readFileSync(join(project, 'history', 'provenance', provenanceArtifacts[0]), 'utf8'));
+  assert.equal(provenance.proposalDigest, proposalDigest(value));
+  assert.equal(provenance.review.reviewId, review.reviewId);
+  assert.equal(provenance.result.revision, 2);
 });
 
 test('E: review cannot be reused after proposal or reviewed content changes', () => {
@@ -219,7 +387,7 @@ test('H: an existing history snapshot with different content is never overwritte
   writeFileSync(snapshotPath(paths, before), canonicalize(fake));
   const result = applyProposal(project, routine(before));
   assert.equal(result.outcome, 'rejected_before_commit');
-  assert.ok(result.issues?.some(entry => entry.code === 'HISTORY_CONFLICT'));
+  assert.ok(result.issues?.some(entry => entry.code === 'HISTORY_CURRENT_CONFLICT' || entry.code === 'HISTORY_REVISION_CONFLICT'));
   assert.equal(load(project).digest.value, before.digest.value);
 });
 
@@ -231,6 +399,19 @@ test('I: pre-commit failure preserves authoritative state', () => {
   assert.equal(load(project).digest.value, before.digest.value);
   assert.equal(inspectHistory(project).snapshots.length, 1);
   assert.equal(inspectRecovery(project).temporaryFiles.length, 0);
+  const retry = applyProposal(project, routine(before));
+  assert.equal(retry.outcome, 'committed', JSON.stringify(retry.issues));
+  assert.equal(load(project).revision, 2);
+});
+
+test('B3: rename completion followed by an exception is still a verified commit', () => {
+  const {project} = init('rename-complete');
+  const before = load(project);
+  const result = applyProposalWithCleanup(project, routine(before), {
+    hooks: {rename: (from: string, to: string) => { renameSync(from, to); throw new Error('post-rename exception'); }},
+  });
+  assert.equal(result.outcome, 'committed', JSON.stringify(result.issues));
+  assert.equal(load(project).revision, 2);
 });
 
 test('J: post-commit cleanup failure is a warning, not a pre-commit rejection', () => {
@@ -246,11 +427,16 @@ test('J: post-commit cleanup failure is a warning, not a pre-commit rejection', 
 test('K: uncertain atomic outcome is not retried or rolled back', () => {
   const {project} = init('unknown');
   const before = load(project);
-  const result = applyProposalWithCleanup(project, routine(before), {hooks: {rename: () => { throw new Error('injected uncertain outcome'); }}});
+  const result = applyProposalWithCleanup(project, routine(before), {hooks: {forceUncertain: true}});
   assert.equal(result.outcome, 'outcome_unknown');
-  assert.equal(load(project).digest.value, before.digest.value);
-  assert.ok(inspectRecovery(project).temporaryFiles.length > 0);
-  for (const file of inspectRecovery(project).temporaryFiles) rmSync(join(project, file));
+  assert.equal(load(project).revision, 2);
+  assert.equal(inspectRecovery(project).recoveryMarker, true);
+  const blocked = applyProposal(project, routine(before));
+  assert.equal(blocked.outcome, 'rejected_before_commit');
+  assert.ok(blocked.issues?.some(entry => entry.code === 'RECOVERY_REQUIRED'));
+  const reconciled = reconcileRecovery(project, true);
+  assert.equal(reconciled.ok, true, JSON.stringify(reconciled.issues));
+  assert.equal(inspectRecovery(project).recoveryMarker, false);
 });
 
 test('L: corrupted state and history are detected without repair', () => {
@@ -268,7 +454,7 @@ test('L: corrupted state and history are detected without repair', () => {
   writeFileSync(join(paths.historyDir, 'bad.json'), '{not-json');
   const historyResult = applyProposal(second.project, routine(secondBefore));
   assert.equal(historyResult.outcome, 'rejected_before_commit');
-  assert.ok(historyResult.issues?.some(entry => entry.code === 'HISTORY_CORRUPT'));
+  assert.ok(historyResult.issues?.some(entry => entry.code === 'HISTORY_CORRUPT' || entry.code === 'HISTORY_NAME_MISMATCH'));
   assert.equal(load(second.project).digest.value, secondBefore.digest.value);
 });
 
@@ -288,6 +474,8 @@ test('N: negative results, refutations and superseded records survive updates', 
   mkdirSync(project, {recursive: true});
   writeFileSync(join(project, 'project-state.json'), fixture);
   const before = load(project);
+  mkdirSync(join(project, 'history'), {recursive: true});
+  writeFileSync(join(project, 'history', 'baseline.json'), fixture);
   const value = proposal(before, 'UP-FIXTURE-001', [{op: 'add_record', record: record('NEXT-999', 'next_action', {epistemicStatus: 'not_applicable'})}], {createdAt: '2026-12-10T13:10:00+09:00', origin: {kind: 'human', actor: 'synthetic-test', at: '2026-12-10T13:10:00+09:00'}});
   const result = applyProposal(project, value);
   assert.equal(result.outcome, 'committed', JSON.stringify(result.issues));

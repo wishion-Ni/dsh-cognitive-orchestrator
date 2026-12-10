@@ -146,10 +146,10 @@ delta manifest, and the valid fixture.
 
 Current CLI metrics on the 24-record fixture:
 
-- `validate`: revision 3, digest `69a65eb2…65c3`.
+- `validate`: revision 3, digest `93415c27…5efb`.
 - `export-resume` default: 14,420 bytes, bounded, with `CALC-001` reported as
   a `not_selected` derivation dependency.
-- `export-resume --record OBS-001 --record TASK-001`: 5,240 bytes, complete,
+- `export-resume --record OBS-001 --record TASK-001`: 5,357 bytes, complete,
   includes `METH-001` parameters.
 - `export-task --record OBS-001 --record TASK-001 --record NEXT-001`:
   6,097 bytes, includes the explicit `NEXT-001 → TASK-001 depends_on` edge.

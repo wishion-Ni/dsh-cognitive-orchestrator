@@ -354,6 +354,9 @@ test('scientific content version ignores updatedAt but binds statement and evide
   const changed = structuredClone(state);
   changed.records.find((record: any) => record.id === 'OBS-001').statement = 'A modified observation.';
   assert.notEqual(contentVersionOf(changed, changed.records.find((record: any) => record.id === 'OBS-001')), original);
+  const roleChanged = structuredClone(state);
+  roleChanged.links.find((link: any) => link.id === 'L-001').relation = 'contradicts';
+  assert.notEqual(contentVersionOf(roleChanged, roleChanged.records.find((record: any) => record.id === 'OBS-001')), original);
   const staleBinding = fresh(value => { value.records.find((record: any) => record.id === 'OBS-001').review.forContentVersion = 'a'.repeat(64); });
   assert.ok(codes(validateProjectState(staleBinding)).has('REVIEW_CONTENT_STALE'));
 });

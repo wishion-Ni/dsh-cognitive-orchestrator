@@ -69,8 +69,19 @@ export function validateProposal(proposal: any, state: any, historyIds = new Set
     if (operation.op === 'transition_record') {
       const record = state.records.find((entry: any) => entry.id === operation.recordId);
       if (!record) issues.push(issue('UNKNOWN_RECORD', path, 'transition target does not exist'));
-      if (!operation.toLifecycle && !operation.toEpistemicStatus && !operation.toWorkStatus)
+      else {
+        const illegal = transitionLegality(operation, record);
+        if (illegal) issues.push(issue('FORBIDDEN_TRANSITION', path, illegal));
+      }
+      if (!operation.toLifecycle && !operation.toEpistemicStatus && !operation.toWorkStatus && !operation.toQuestionStatus)
         issues.push(issue('EMPTY_TRANSITION', path, 'transition needs at least one target field'));
+    }
+    if (operation.op === 'rebind_review') {
+      const record = state.records.find((entry: any) => entry.id === operation.recordId);
+      if (!record) issues.push(issue('UNKNOWN_RECORD', path, 'review target does not exist'));
+      else if (record.review?.status !== 'reviewed') issues.push(issue('REVIEW_NOT_REVIEWED', path, 'only a reviewed record can be rebound'));
+      if (operation.reviewEvidenceId && !state.evidence.some((entry: any) => entry.id === operation.reviewEvidenceId))
+        issues.push(issue('UNKNOWN_EVIDENCE', path, 'review evidence does not exist'));
     }
     if (operation.op === 'resolve_conflict') {
       const conflict = state.conflicts.find((entry: any) => entry.id === operation.conflictId);
@@ -83,40 +94,63 @@ export function validateProposal(proposal: any, state: any, historyIds = new Set
   return issues;
 }
 
-function isMaterialRecord(record: any): boolean {
-  if (record.kind === 'objective') return true;
-  if (record.epistemicStatus === 'verified') return true;
-  if (record.lifecycle === 'retracted') return true;
+function isSignificantRecord(record: any, state: any): boolean {
+  if (!record) return false;
+  if (['supported', 'verified', 'refuted'].includes(record.epistemicStatus)) return true;
+  if (['assumption', 'objective'].includes(record.kind)) return true;
   if (record.negativeResult === true || record.details?.polarity === 'negative') return true;
-  if (['observation', 'calculation'].includes(record.kind) && ['supported', 'verified'].includes(record.epistemicStatus)) return true;
-  if (['proposition', 'hypothesis'].includes(record.kind) && ['supported', 'verified'].includes(record.epistemicStatus)) return true;
-  return false;
+  if (record.review?.status === 'reviewed') return true;
+  return state.links.some((link: any) => link.to === record.id && link.relation === 'constrains');
 }
 
-export function classifyProposal(proposal: any, state: any): {classification: ChangeClass; reasons: string[]} {
+function transitionLegality(operation: any, record: any): string | null {
+  if (!record) return 'transition target does not exist';
+  if (operation.toWorkStatus && (record.kind !== 'task' || !allowedWorkTransition(record.details?.workStatus, operation.toWorkStatus)))
+    return 'work status transition is not allowed';
+  if (operation.toQuestionStatus && (record.kind !== 'question' || !allowedQuestionTransition(record.details?.status, operation.toQuestionStatus)))
+    return 'question status transition is not allowed';
+  if (operation.toLifecycle && !allowedLifecycleTransition(record.lifecycle, operation.toLifecycle))
+    return 'lifecycle transition is not allowed';
+  if (operation.toEpistemicStatus && !allowedEpistemicTransition(record.epistemicStatus, operation.toEpistemicStatus))
+    return 'epistemic transition is not allowed';
+  return null;
+}
+
+export function classifyProposal(proposal: any, state: any, candidate?: any): {classification: ChangeClass; reasons: string[]} {
   const reasons: string[] = [];
   for (const operation of proposal.operations ?? []) {
-    if (operation.op === 'add_record' && isMaterialRecord(operation.record)) reasons.push('adds material scientific record ' + operation.record.id);
+    if (operation.op === 'transition_record') {
+      const source = state.records.find((record: any) => record.id === operation.recordId);
+      const illegal = transitionLegality(operation, source);
+      if (illegal) return {classification: 'forbidden', reasons: [illegal]};
+      if (['supported', 'verified'].includes(operation.toEpistemicStatus)) reasons.push('scientific status promotion to ' + operation.toEpistemicStatus);
+      if (operation.toLifecycle && isSignificantRecord(source, state)) reasons.push('archives or retires significant record ' + source.id);
+      if (operation.toLifecycle === 'retracted') reasons.push('retracts scientific record');
+      continue;
+    }
+    if (operation.op === 'add_record' && (isSignificantRecord(operation.record, state) || operation.record.kind === 'objective')) {
+      reasons.push('adds significant scientific record ' + operation.record.id);
+    }
     if (operation.op === 'add_link' && ['supersedes', 'contradicts'].includes(operation.link?.relation)) reasons.push('adds material relation ' + operation.link?.relation);
     if (operation.op === 'add_conflict') reasons.push('adds a scientific conflict');
     if (operation.op === 'resolve_conflict') reasons.push('resolves a scientific conflict');
-    if (operation.op === 'transition_record') {
-      if (['verified', 'refuted', 'contested'].includes(operation.toEpistemicStatus)) reasons.push('scientific status transition to ' + operation.toEpistemicStatus);
-      if (['retracted', 'superseded'].includes(operation.toLifecycle)) reasons.push('lifecycle transition to ' + operation.toLifecycle);
-    }
+    if (operation.op === 'rebind_review') reasons.push('rebinds a review declaration to changed scientific content');
   }
   return {classification: reasons.length ? 'material' : 'routine', reasons};
 }
-
 function allowedWorkTransition(from: string, to: string): boolean {
   const map: Record<string, string[]> = {
     pending: ['in_progress', 'blocked', 'cancelled'],
-    in_progress: ['blocked', 'complete', 'cancelled'],
+    in_progress: ['blocked', 'done', 'cancelled'],
     blocked: ['in_progress', 'cancelled'],
-    complete: [],
+    done: [],
     cancelled: [],
   };
   return (map[from] ?? []).includes(to);
+}
+
+function allowedQuestionTransition(from: string, to: string): boolean {
+  return from === 'open' && ['answered', 'abandoned'].includes(to);
 }
 
 function allowedLifecycleTransition(from: string, to: string): boolean {
@@ -139,11 +173,11 @@ function allowedEpistemicTransition(from: string, to: string): boolean {
 
 export function buildCandidate(state: any, proposal: any, historyIds = new Set<string>()): CandidateResult {
   const issues = validateProposal(proposal, state, historyIds);
-  if (issues.length) return {ok: false, issues};
-  const classification = classifyProposal(proposal, state);
+  if (issues.length) return {ok: false, issues, classification: 'forbidden', reasons: ['proposal failed validation']};
   const candidate = structuredClone(state);
   candidate.previous = {revision: state.revision, digest: state.digest.value};
   const affected = new Set<string>();
+  const rebinds: any[] = [];
   for (const operation of proposal.operations) {
     if (operation.op === 'add_record') {
       candidate.records.push(structuredClone(operation.record));
@@ -174,7 +208,15 @@ export function buildCandidate(state: any, proposal: any, historyIds = new Set<s
           issues.push(issue('FORBIDDEN_TRANSITION', '$', 'epistemic transition is not allowed'));
         else record.epistemicStatus = operation.toEpistemicStatus;
       }
+      if (operation.toQuestionStatus) {
+        if (!record || record.kind !== 'question' || !allowedQuestionTransition(record.details?.status, operation.toQuestionStatus))
+          issues.push(issue('FORBIDDEN_TRANSITION', '$', 'question status transition is not allowed'));
+        else record.details.status = operation.toQuestionStatus;
+      }
       if (record) affected.add(record.id);
+    } else if (operation.op === 'rebind_review') {
+      rebinds.push(operation);
+      affected.add(operation.recordId);
     } else if (operation.op === 'resolve_conflict') {
       const conflict = candidate.conflicts.find((entry: any) => entry.id === operation.conflictId);
       if (conflict) {
@@ -188,7 +230,16 @@ export function buildCandidate(state: any, proposal: any, historyIds = new Set<s
       }
     }
   }
-  if (issues.length) return {ok: false, issues, classification: 'forbidden', reasons: classification.reasons};
+  if (issues.length) return {ok: false, issues, classification: 'forbidden', reasons: ['transition failed']};
+  for (const operation of rebinds) {
+    const record = candidate.records.find((entry: any) => entry.id === operation.recordId);
+    if (!record) continue;
+    record.review.forContentVersion = contentVersionOf(candidate, record);
+    if (operation.reviewEvidenceId) record.review.evidenceId = operation.reviewEvidenceId;
+  }
+  const classification = classifyProposal(proposal, state, candidate);
+  if (classification.classification === 'forbidden')
+    return {ok: false, issues: [issue('FORBIDDEN_CHANGE', '$', classification.reasons.join('; '))], classification: 'forbidden', reasons: classification.reasons};
   candidate.revision = state.revision + 1;
   candidate.updatedAt = proposal.createdAt;
   delete candidate.digest;

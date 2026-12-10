@@ -66,7 +66,7 @@ Canonicalization is RFC 8785 JCS (UTF-8, sorted UTF-16 keys, no insignificant
 whitespace, ECMAScript number serialization). Duplicate keys, unpaired
 surrogates, invalid UTF-8 and unsafe integer literals are rejected before
 canonicalization. The fixture digest is
-`69a65eb2227d202ce2398d34980831131f077229a12ea1d50d0e3fa8506965c3`.
+`93415c27eaa40eaa2f4843c80af5e87c4e4bbf68c3903cad1f60a4a183475efb`.
 JCS test vectors in `tests/project-state.test.ts` cover key ordering, Unicode
 keys and values, number serialization, `-0`, non-finite rejection and the
 RFC input/output example with `1e+30`, `0.002` and `1e-27`.

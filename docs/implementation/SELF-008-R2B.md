@@ -75,7 +75,8 @@ A material proposal needs an explicit, approved review record bound to:
 
 The review is created create-only via `review-proposal`; it is not a
 cryptographic reviewer identity and does not reuse Claude execution grants.
-A changed proposal, base, or scientific content invalidates the review.
+The approval decision is mandatory (no silent default). A changed proposal,
+base, or scientific content invalidates the review.
 
 ## Candidate and writer
 
@@ -116,20 +117,52 @@ the proposal or overwrite history with an old snapshot.
 ```text
 validate-proposal <project> <proposal.json>
 preview <project> <proposal.json> [--review <review.json>]
-review-proposal <project> <proposal.json> --reviewer NAME --out <review.json>
+review-proposal <project> <proposal.json> --reviewer NAME --decision approved|rejected --out <review.json>
 apply-proposal <project> <proposal.json> [--review <review.json>]
 inspect-history <project>
+declare-baseline <project>
 inspect-recovery <project>
+reconcile-recovery <project> --confirm
 ```
 
 All writes require an explicit project path. There is no digest-repair
 command and no import path that silently accepts a directly edited state.
 
+## R2B-R1 closures
+
+- Classification now inspects the source record and the actual candidate
+  transition. Promotion to `supported`/`verified`, archiving significant
+  verified/negative/assumption/constraint/refuted records, conflict changes and
+  review rebinding are material. Illegal transitions return `forbidden`
+  rather than being silently routine.
+- History has one shared validator: filename/project/content checks, duplicate
+  revision conflicts, baseline declaration, revision/digest continuity,
+  `previous` chains, missing-history rejection, current-revision pre-commit
+  snapshot distinction, and historical IDs derived from the validated disk
+  chain. A synthetic fixture must declare a `history/baseline.json` baseline.
+- Transaction execution now has one result exit and an explicit phase. A
+  failed replace before replacement is a clean rejection; a replace followed
+  by an exception is committed after readback; readback mismatch becomes
+  `outcome_unknown`; afterRename/report and lock cleanup failures become
+  `committed_with_cleanup_warning`; unresolved outcomes write a recovery
+  marker and block subsequent updates until explicit `reconcile-recovery`.
+- Task completion uses `done`; questions use `open → answered/abandoned`.
+  Scientific content binding includes evidence relation/direction/integrity,
+  record derivation dependencies and method references. `rebind_review` is the
+  explicit material refresh operation for legitimate new evidence; it requires
+  a material review and does not claim reviewer identity.
+- Provenance is written before the authoritative commit as create-only
+  proposal, review and provenance artifacts; it binds proposal digest, base,
+  classification, review digest and resulting revision without a circular
+  digest.
+- Higher-class records/evidence are rejected rather than weakening the project
+  disclosure; the limited project-class model is documented.
+
 ## Reproducible identity and deployment
 
 `node --no-warnings scripts/project-state.ts module-digest` computes a
 SHA-256 over the explicit project-state implementation/schema/skill manifest.
-Current candidate: `d46ff20f6dbca20b322f5be5a9a5f9ee0a2f44bff2c587299191fcf018f167aa`.
+Current candidate: `019a0f4f1be64d6b1464f6f0c7b33cf3ed0226011b474939afbc344c1b9e1271`.
 It is separate from the production consultation `implementationDigest` and
 does not claim integrity of the DSH installation.
 
@@ -142,7 +175,7 @@ explicit target project.
 ## Tests
 
 - R2A read-only suite: 35 pass.
-- R2B writer suite: 17 pass, including create-only init, routine/material
+- R2B writer suite: 28 pass, including create-only init, routine/material
   proposals, review reuse rejection, two actual child processes with one
   commit, history conflict, injected pre-commit failure, post-commit cleanup
   warning, uncertain outcome without retry, actual child-process termination,
@@ -158,5 +191,9 @@ explicit target project.
 - File fsync is used; directory fsync and power-loss durability are not
   proven on Windows.
 - No direct-edit import/reconciliation command in this round.
+- Project disclosure is the export ceiling: higher-class records/evidence are
+  rejected rather than stored locally under a higher class. The limited
+  project-class model is explicit; data classification never grants provider
+  authority.
 - No database, FTS/vector index, merge engine, distributed lock, reviewer
   cryptography, runtime hook, or cross-provider scheduler.

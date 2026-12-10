@@ -9,7 +9,7 @@ import {exportEvidence, exportResume, exportTask} from '../src/project-state/exp
 import {projectStateModuleDigest} from '../src/project-state/module-digest.ts';
 import {buildCandidate, classifyProposal, proposalDigest, reviewContentOf, validateProposal} from '../src/project-state/proposal.ts';
 import {
-  applyProposalWithCleanup, historyIds, initProject, inspectHistory, inspectRecovery, previewProposal, projectPaths,
+  applyProposalWithCleanup, declareBaseline, historyIds, initProject, inspectHistory, inspectRecovery, previewProposal, projectPaths, reconcileRecovery,
 } from '../src/project-state/writer.ts';
 
 type Parsed = {command: string; positional: string[]; options: Map<string, string[]>};
@@ -23,10 +23,12 @@ const usage = `Usage:
   project-state export-evidence <state.json> --evidence <id> [--evidence <id> ...] [--out <file>] [--max-bytes N] [--max-disclosure LEVEL] [--task-id ID]
   project-state validate-proposal <project> <proposal.json>
   project-state preview <project> <proposal.json> [--review <review.json>]
-  project-state review-proposal <project> <proposal.json> --reviewer NAME --out <review.json> [--scope TEXT] [--decision approved|rejected]
+  project-state review-proposal <project> <proposal.json> --reviewer NAME --decision approved|rejected --out <review.json> [--reviewed-at DATE-TIME] [--scope TEXT]
   project-state apply-proposal <project> <proposal.json> [--review <review.json>]
   project-state inspect-history <project>
+  project-state declare-baseline <project>
   project-state inspect-recovery <project>
+  project-state reconcile-recovery <project> --confirm
   project-state module-digest
 
 Read-only commands only read. Writer commands require an explicit project path and use a
@@ -41,6 +43,7 @@ function parseArgs(argv: string[]): Parsed {
     const token = argv[index];
     if (!token.startsWith('--')) { positional.push(token); continue; }
     const name = token.slice(2);
+    if (name === 'confirm') { options.set(name, ['true']); continue; }
     const value = argv[index + 1];
     if (value === undefined || value.startsWith('--')) throw new Error('missing value for --' + name);
     const list = options.get(name) ?? [];
@@ -126,6 +129,21 @@ function main(): void {
   const project = parsed.positional[0];
   if (!project) throw new Error('project path is required');
 
+  if (parsed.command === 'declare-baseline') {
+    const result = declareBaseline(project);
+    process.stdout.write(JSON.stringify(result, null, 2) + '\n');
+    if (!result.ok) process.exit(1);
+    return;
+  }
+
+  if (parsed.command === 'reconcile-recovery') {
+    if (!parsed.positional[0]) throw new Error('project path is required');
+    const result = reconcileRecovery(parsed.positional[0], parsed.options.has('confirm'));
+    process.stdout.write(JSON.stringify(result, null, 2) + '\n');
+    if (!result.ok) process.exit(1);
+    return;
+  }
+
   if (parsed.command === 'inspect-history' || parsed.command === 'inspect-recovery') {
     const result = parsed.command === 'inspect-history' ? inspectHistory(project) : inspectRecovery(project);
     process.stdout.write(JSON.stringify(result, null, 2) + '\n');
@@ -163,7 +181,8 @@ function main(): void {
       if (built.classification !== 'material') fail([{code: 'REVIEW_NOT_REQUIRED', path: '$', message: 'routine proposals do not require a material review'}]);
       const reviewer = one(parsed, 'reviewer');
       if (!reviewer) throw new Error('--reviewer is required');
-      const decision = one(parsed, 'decision') ?? 'approved';
+      const decision = one(parsed, 'decision');
+      if (!decision) throw new Error('--decision approved|rejected is required');
       if (!['approved', 'rejected'].includes(decision)) throw new Error('invalid --decision');
       const reviewId = one(parsed, 'review-id') ?? 'MR-' + Date.now().toString(36).toUpperCase();
       const review = {
@@ -174,7 +193,7 @@ function main(): void {
         proposalDigest: proposalDigest(proposal),
         base: {revision: state.revision, digest: state.digest.value},
         reviewer: {kind: 'human', name: reviewer},
-        reviewedAt: new Date().toISOString(),
+        reviewedAt: one(parsed, 'reviewed-at') ?? new Date().toISOString(),
         scope: one(parsed, 'scope') ?? 'material proposal ' + proposal.proposalId,
         decision,
         content: reviewContentOf(built.candidate, built.affectedRecordIds ?? []),
@@ -185,7 +204,7 @@ function main(): void {
       return;
     }
     const review = one(parsed, 'review') ? readJson(one(parsed, 'review')!) : undefined;
-    const result = applyProposalWithCleanup(project, proposal, {review, historyIds: ids});
+    const result = applyProposalWithCleanup(project, proposal, {review});
     process.stdout.write(JSON.stringify(result, null, 2) + '\n');
     if (result.outcome !== 'committed' && result.outcome !== 'committed_with_cleanup_warning') process.exit(1);
     return;

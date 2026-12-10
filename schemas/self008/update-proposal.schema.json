@@ -70,7 +70,8 @@
               "rationale": {"type": "string", "minLength": 1, "maxLength": 2000},
               "toLifecycle": {"enum": ["active", "superseded", "retracted", "archived"]},
               "toEpistemicStatus": {"enum": ["proposed", "supported", "contested", "refuted", "verified"]},
-              "toWorkStatus": {"enum": ["pending", "in_progress", "blocked", "complete", "cancelled"]}
+              "toWorkStatus": {"enum": ["pending", "in_progress", "blocked", "done", "cancelled"]},
+              "toQuestionStatus": {"enum": ["open", "answered", "abandoned"]}
             }
           },
           {
@@ -83,6 +84,17 @@
               "resolution": {"type": "string", "minLength": 1, "maxLength": 4000},
               "rationale": {"type": "string", "minLength": 1, "maxLength": 2000},
               "evidenceIds": {"type": "array", "maxItems": 100, "uniqueItems": true, "items": {"type": "string"}}
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["op", "recordId", "rationale"],
+            "properties": {
+              "op": {"const": "rebind_review"},
+              "recordId": {"type": "string"},
+              "rationale": {"type": "string", "minLength": 1, "maxLength": 2000},
+              "reviewEvidenceId": {"type": "string"}
             }
           }
         ]
