@@ -1,0 +1,196 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "DCO Scientific Handoff v1",
+  "description": "A bounded, provider-independent derived view. It is not authority and grants no permission. A state_delta is a change manifest and cannot reconstruct state without its base.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "handoffId", "kind", "projectId", "taskId", "createdAt", "author", "review", "maxDisclosure", "stateRef", "completeness", "budget", "permissions", "contextRequirements"],
+  "properties": {
+    "schemaVersion": {"const": "1.0.0"},
+    "handoffId": {"type": "string", "pattern": "^HO-[A-Za-z0-9-]{1,64}$"},
+    "kind": {"enum": ["resume_capsule", "state_delta", "evidence_request"]},
+    "projectId": {"type": "string"},
+    "taskId": {"type": "string", "minLength": 1, "maxLength": 200},
+    "objective": {"type": "string", "maxLength": 4000},
+    "createdAt": {"type": "string", "format": "date-time"},
+    "author": {"type": "object", "additionalProperties": false, "required": ["kind"], "properties": {"kind": {"enum": ["human", "model", "tool"]}, "actor": {"type": "string", "maxLength": 200}}},
+    "review": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["status", "kind", "attestation"],
+      "properties": {
+        "status": {"enum": ["unreviewed", "pending", "reviewed", "rejected"]},
+        "kind": {"enum": ["none", "human"]},
+        "attestation": {"enum": ["self_declared", "evidence_backed"]},
+        "evidenceId": {"type": "string", "pattern": "^EV-[0-9]{3,6}$"},
+        "by": {"type": "string", "maxLength": 200},
+        "at": {"type": "string", "format": "date-time"}
+      }
+    },
+    "maxDisclosure": {"enum": ["public", "internal", "private", "restricted"]},
+    "stateRef": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "revision", "sha256"],
+      "properties": {
+        "path": {"type": "string", "minLength": 1, "maxLength": 2000},
+        "revision": {"type": "integer", "minimum": 1},
+        "sha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"}
+      }
+    },
+    "completeness": {"enum": ["complete", "bounded", "incomplete"]},
+    "budget": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["maxBytes", "usedBytes", "estimatedTokens", "tokenEstimate"],
+      "properties": {
+        "maxBytes": {"type": "integer", "minimum": 1},
+        "usedBytes": {"type": "integer", "minimum": 0},
+        "estimatedTokens": {"type": "integer", "minimum": 0},
+        "tokenEstimate": {"const": "heuristic"}
+      }
+    },
+    "base": {"$ref": "#/$defs/revisionRef"},
+    "target": {"$ref": "#/$defs/revisionRef"},
+    "resumeCore": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["summary", "activeQuestionIds", "activeHypothesisIds", "observationIds", "calculationIds", "methodIds", "constraintIds", "decisionIds", "blockerIds", "nextActionIds", "evidenceIds", "conflictIds"],
+      "properties": {
+        "summary": {"type": "string", "minLength": 1, "maxLength": 4000},
+        "activeQuestionIds": {"type": "array", "items": {"type": "string"}},
+        "activeHypothesisIds": {"type": "array", "items": {"type": "string"}},
+        "observationIds": {"type": "array", "items": {"type": "string"}},
+        "calculationIds": {"type": "array", "items": {"type": "string"}},
+        "methodIds": {"type": "array", "items": {"type": "string"}},
+        "constraintIds": {"type": "array", "items": {"type": "string"}},
+        "decisionIds": {"type": "array", "items": {"type": "string"}},
+        "blockerIds": {"type": "array", "items": {"type": "string"}},
+        "nextActionIds": {"type": "array", "items": {"type": "string"}},
+        "evidenceIds": {"type": "array", "items": {"type": "string"}},
+        "conflictIds": {"type": "array", "items": {"type": "string"}}
+      }
+    },
+    "taskContext": {
+      "type": "array",
+      "maxItems": 100,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "kind", "statement", "epistemicStatus", "lifecycle", "reviewStatus", "evidenceIds", "disclosure"],
+        "properties": {
+          "id": {"type": "string"},
+          "kind": {"type": "string"},
+          "statement": {"type": "string", "minLength": 1, "maxLength": 4000},
+          "epistemicStatus": {"type": "string"},
+          "lifecycle": {"type": "string"},
+          "reviewStatus": {"type": "string"},
+          "scope": {"type": "string"},
+          "conditions": {"type": "string", "maxLength": 4000},
+          "negativeResult": {"type": "boolean"},
+          "refuted": {"type": "boolean"},
+          "evidenceIds": {"type": "array", "items": {"type": "string"}},
+          "disclosure": {"enum": ["public", "internal", "private", "restricted"]}
+        }
+      }
+    },
+    "conflicts": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "summary", "status", "disclosure"],
+        "properties": {
+          "id": {"type": "string"},
+          "summary": {"type": "string", "minLength": 1, "maxLength": 4000},
+          "status": {"enum": ["open", "resolved"]},
+          "disclosure": {"enum": ["public", "internal", "private", "restricted"]}
+        }
+      }
+    },
+    "evidenceRefs": {"type": "array", "items": {"$ref": "./evidence-reference.schema.json"}},
+    "delta": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["base", "target", "addedRecordIds", "addedEvidenceIds", "addedLinkIds", "updatedRecordIds", "supersededRecordIds", "conflictIds"],
+      "properties": {
+        "base": {"$ref": "#/$defs/revisionRef"},
+        "target": {"$ref": "#/$defs/revisionRef"},
+        "addedRecordIds": {"type": "array", "items": {"type": "string"}},
+        "addedEvidenceIds": {"type": "array", "items": {"type": "string"}},
+        "addedLinkIds": {"type": "array", "items": {"type": "string"}},
+        "updatedRecordIds": {"type": "array", "items": {"type": "string"}},
+        "supersededRecordIds": {"type": "array", "items": {"type": "string"}},
+        "conflictIds": {"type": "array", "items": {"type": "string"}}
+      }
+    },
+    "evidenceRequests": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["evidenceId", "reason"],
+        "properties": {"evidenceId": {"type": "string"}, "reason": {"type": "string", "minLength": 1, "maxLength": 1000}}
+      }
+    },
+    "nextStep": {"type": "string", "maxLength": 4000},
+    "completedWork": {"type": "array", "items": {"type": "string", "maxLength": 1000}},
+    "knownFailures": {"type": "array", "items": {"type": "string", "maxLength": 1000}},
+    "omitted": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["category", "reason"],
+        "properties": {
+          "id": {"type": "string", "maxLength": 100},
+          "category": {"enum": ["budget", "disclosure", "not_selected"]},
+          "reason": {"type": "string", "minLength": 1, "maxLength": 500}
+        }
+      }
+    },
+    "permissions": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["grants", "description"],
+      "properties": {"grants": {"const": false}, "description": {"type": "string", "minLength": 1, "maxLength": 1000}}
+    },
+    "contextRequirements": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["mustRead", "mayRead", "doNotSend"],
+      "properties": {
+        "mustRead": {"type": "array", "items": {"type": "string"}},
+        "mayRead": {"type": "array", "items": {"type": "string"}},
+        "doNotSend": {"type": "array", "items": {"type": "string"}}
+      }
+    },
+    "staleAfter": {"type": "string", "format": "date-time"}
+  },
+  "$defs": {
+    "revisionRef": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["revision", "sha256"],
+      "properties": {"revision": {"type": "integer", "minimum": 1}, "sha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"}}
+    }
+  },
+  "allOf": [
+    {
+      "if": {"properties": {"kind": {"const": "resume_capsule"}}, "required": ["kind"]},
+      "then": {"required": ["resumeCore"]}
+    },
+    {
+      "if": {"properties": {"kind": {"const": "state_delta"}}, "required": ["kind"]},
+      "then": {"required": ["base", "target", "delta"]}
+    },
+    {
+      "if": {"properties": {"kind": {"const": "evidence_request"}}, "required": ["kind"]},
+      "then": {"required": ["evidenceRequests"]}
+    },
+    {
+      "if": {"properties": {"review": {"properties": {"attestation": {"const": "evidence_backed"}}, "required": ["attestation"]}}, "required": ["review"]},
+      "then": {"properties": {"review": {"required": ["evidenceId"]}}}
+    }
+  ]
+}
