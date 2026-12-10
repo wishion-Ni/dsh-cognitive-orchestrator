@@ -1,0 +1,50 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "DCO Material Review Record v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "reviewId", "projectId", "proposalId", "proposalDigest", "base", "reviewer", "reviewedAt", "scope", "decision", "content"],
+  "properties": {
+    "schemaVersion": {"const": "1.0.0"},
+    "reviewId": {"type": "string", "pattern": "^MR-[A-Z0-9-]{3,40}$"},
+    "projectId": {"type": "string", "pattern": "^[a-z0-9][a-z0-9._-]{1,63}$"},
+    "proposalId": {"type": "string", "pattern": "^UP-[A-Z0-9-]{3,40}$"},
+    "proposalDigest": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+    "base": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["revision", "digest"],
+      "properties": {
+        "revision": {"type": "integer", "minimum": 1, "maximum": 9007199254740991},
+        "digest": {"type": "string", "pattern": "^[a-f0-9]{64}$"}
+      }
+    },
+    "reviewer": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "name"],
+      "properties": {
+        "kind": {"const": "human"},
+        "name": {"type": "string", "minLength": 1, "maxLength": 200}
+      }
+    },
+    "reviewedAt": {"type": "string", "format": "date-time"},
+    "scope": {"type": "string", "minLength": 1, "maxLength": 500},
+    "decision": {"enum": ["approved", "rejected"]},
+    "content": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 200,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["recordId", "contentDigest"],
+        "properties": {
+          "recordId": {"type": "string"},
+          "contentDigest": {"type": "string", "pattern": "^[a-f0-9]{64}$"}
+        }
+      }
+    },
+    "notes": {"type": "string", "maxLength": 4000}
+  }
+}

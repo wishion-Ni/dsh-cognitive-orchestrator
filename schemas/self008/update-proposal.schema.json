@@ -1,0 +1,92 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "DCO Scientific Project Update Proposal v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "proposalId", "projectId", "base", "origin", "createdAt", "rationale", "operations"],
+  "properties": {
+    "schemaVersion": {"const": "1.0.0"},
+    "proposalId": {"type": "string", "pattern": "^UP-[A-Z0-9-]{3,40}$"},
+    "projectId": {"type": "string", "pattern": "^[a-z0-9][a-z0-9._-]{1,63}$"},
+    "base": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["revision", "digest"],
+      "properties": {
+        "revision": {"type": "integer", "minimum": 1, "maximum": 9007199254740991},
+        "digest": {"type": "string", "pattern": "^[a-f0-9]{64}$"}
+      }
+    },
+    "origin": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "at"],
+      "properties": {
+        "kind": {"enum": ["human", "model", "tool"]},
+        "actor": {"type": "string", "maxLength": 200},
+        "at": {"type": "string", "format": "date-time"}
+      }
+    },
+    "createdAt": {"type": "string", "format": "date-time"},
+    "rationale": {"type": "string", "minLength": 1, "maxLength": 4000},
+    "reviewRef": {"type": "string", "maxLength": 500},
+    "operations": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 100,
+      "items": {
+        "oneOf": [
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["op", "record"],
+            "properties": {"op": {"const": "add_record"}, "record": {"$ref": "./project-state.schema.json#/$defs/record"}}
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["op", "evidence"],
+            "properties": {"op": {"const": "add_evidence"}, "evidence": {"$ref": "./evidence-reference.schema.json"}}
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["op", "link"],
+            "properties": {"op": {"const": "add_link"}, "link": {"$ref": "./project-state.schema.json#/$defs/link"}}
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["op", "conflict"],
+            "properties": {"op": {"const": "add_conflict"}, "conflict": {"$ref": "./project-state.schema.json#/$defs/conflict"}}
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["op", "recordId", "rationale"],
+            "properties": {
+              "op": {"const": "transition_record"},
+              "recordId": {"type": "string"},
+              "rationale": {"type": "string", "minLength": 1, "maxLength": 2000},
+              "toLifecycle": {"enum": ["active", "superseded", "retracted", "archived"]},
+              "toEpistemicStatus": {"enum": ["proposed", "supported", "contested", "refuted", "verified"]},
+              "toWorkStatus": {"enum": ["pending", "in_progress", "blocked", "complete", "cancelled"]}
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["op", "conflictId", "resolution", "rationale"],
+            "properties": {
+              "op": {"const": "resolve_conflict"},
+              "conflictId": {"type": "string"},
+              "resolution": {"type": "string", "minLength": 1, "maxLength": 4000},
+              "rationale": {"type": "string", "minLength": 1, "maxLength": 2000},
+              "evidenceIds": {"type": "array", "maxItems": 100, "uniqueItems": true, "items": {"type": "string"}}
+            }
+          }
+        ]
+      }
+    }
+  }
+}

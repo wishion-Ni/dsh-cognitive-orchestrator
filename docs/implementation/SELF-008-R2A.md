@@ -66,7 +66,7 @@ Canonicalization is RFC 8785 JCS (UTF-8, sorted UTF-16 keys, no insignificant
 whitespace, ECMAScript number serialization). Duplicate keys, unpaired
 surrogates, invalid UTF-8 and unsafe integer literals are rejected before
 canonicalization. The fixture digest is
-`a2637fe318e81a5cc2c28cdc2dabd42e0249492408206ff1176fdef0cae563a7`.
+`69a65eb2227d202ce2398d34980831131f077229a12ea1d50d0e3fa8506965c3`.
 JCS test vectors in `tests/project-state.test.ts` cover key ordering, Unicode
 keys and values, number serialization, `-0`, non-finite rejection and the
 RFC input/output example with `1e+30`, `0.002` and `1e-27`.
@@ -123,18 +123,17 @@ field, duplicate ID, dangling link, missing conditions, missing evidence,
 unsupported verification, digest mismatch, supersession cycle, dependency
 cycle, disclosure block, budget overflow). Tests execute the validator,
 exporter and CLI; they do not only inspect documentation. The focused test
-file currently contains 34 executing tests, including RFC 8785 vectors, CLI
+file currently contains 35 executing tests, including RFC 8785 vectors, CLI
 read-only/overwrite checks, disclosure and budget failures.
 
-## Not implemented (R2B)
+## R2B follow-on
 
-- authoritative state writer or proposal application;
-- update locks, atomic replacement, crash recovery and stale-base handling;
-- material-change review workflow;
-- automatic delta apply;
-- runtime hooks, automatic injection, summarization, database or FTS;
-- installation of `dco-project-state` into the live profile;
-- cross-provider handoff automation.
+R2B now implements the controlled writer and proposal flow in
+`SELF-008-R2B.md`. R2A's read-only validator/exporter remains the baseline.
+Still out of scope: automatic delta apply, runtime hooks or automatic
+injection, summarization, database/FTS/vector indexing, Skill installation
+into the live profile, cross-provider handoff automation, and a generalized
+merge engine.
 
 ## implementationDigest impact
 

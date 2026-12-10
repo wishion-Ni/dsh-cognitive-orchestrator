@@ -103,7 +103,7 @@
               "status": {"enum": ["unreviewed", "pending", "reviewed", "rejected"]},
               "kind": {"enum": ["none", "deterministic", "human"]},
               "attestation": {"enum": ["self_declared", "evidence_backed"]},
-              "forContentVersion": {"type": "string", "format": "date-time"},
+              "forContentVersion": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
               "evidenceId": {"type": "string"},
               "scope": {"type": "string", "maxLength": 500},
               "at": {"type": "string", "format": "date-time"},

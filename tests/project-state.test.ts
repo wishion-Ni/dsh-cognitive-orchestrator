@@ -8,6 +8,7 @@ import {decodeUtf8Strict, parseJsonStrict} from '../src/project-state/json.ts';
 import {canonicalize, sha256Canonical} from '../src/project-state/jcs.ts';
 import {digestOf, validateHandoff, validateProjectState} from '../src/project-state/validator.ts';
 import {auditSchemaKeywords, loadSchemas, validateSchemaValue} from '../src/project-state/schema.ts';
+import {contentVersionOf} from '../src/project-state/content.ts';
 import {buildProjection, exportEvidence, exportResume, exportTask} from '../src/project-state/exporter.ts';
 
 const fixture = () => resolve('fixtures/project-state/valid/synthetic-project.json');
@@ -198,7 +199,7 @@ test('handoff schema and state binding are validated', () => {
   delta.target = {revision: 3, sha256: state.digest.value};
   delta.delta = {base: delta.base, target: delta.target, addedRecordIds: [], addedEvidenceIds: [], addedLinkIds: [], updatedRecordIds: [], supersededRecordIds: [], conflictIds: []};
   stabilizeBudget(delta);
-  assert.deepEqual(validateHandoff(delta, state), []);
+  assert.deepEqual(codes(validateHandoff(delta, state)), new Set(['HANDOFF_DELTA_MANIFEST_UNVERIFIED']));
   delete delta.base;
   assert.ok(codes(validateHandoff(delta, state)).has('SCHEMA_REQUIRED'));
 });
@@ -213,11 +214,11 @@ test('disclosure escalation and lowering below project metadata are rejected', (
   if (!narrow.ok) assert.equal(narrow.issues[0].code, 'PROJECT_DISCLOSURE_EXCEEDED');
 });
 
-test('project-state skill is read-only and does not install itself', () => {
+test('project-state skill documents controlled updates and does not install itself', () => {
   const text = readFileSync(resolve('skills/dco-project-state/SKILL.md'), 'utf8');
   assert.match(text, /name: dco-project-state/);
-  assert.match(text, /read-only/i);
-  assert.match(text, /Do not edit `project-state.json` directly/);
+  assert.match(text, /controlled versioned update|controlled update/i);
+  assert.match(text, /Direct editing of `project-state\.json` is not an accepted import path/);
   assert.match(text, /grants no tool, file, provider, resource, or disclosure authority/);
   assert.doesNotMatch(text, /install it into the live profile/i);
 });
@@ -275,7 +276,7 @@ test('task export preserves method parameters, units, scope, review and task pro
   assert.equal(calculation.details.tolerance, '0.1 percentage point');
   assert.deepEqual(observation.relations.find((relation: any) => relation.relation === 'uses_method'), {from: 'OBS-001', to: 'METH-001', relation: 'uses_method'});
   assert.ok(observation.evidenceRoles.references.includes('EV-007'));
-  assert.equal(observation.review.forContentVersion, '2026-12-02T16:00:00+09:00');
+  assert.match(observation.review.forContentVersion, /^[a-f0-9]{64}$/);
   assert.deepEqual(nextAction.relations.find((relation: any) => relation.relation === 'depends_on'), {from: 'NEXT-001', to: 'TASK-001', relation: 'depends_on'});
 });
 
@@ -342,6 +343,19 @@ test('modified statement, epistemic label, evidence, conflict, disclosure and bu
   extra.freeText = 'unexpected';
   assert.ok(validateHandoff(extra, state).length > 0);
   assert.ok(codes(validateHandoff(base)).has('HANDOFF_STRUCTURE_ONLY'));
+});
+
+test('scientific content version ignores updatedAt but binds statement and evidence basis', () => {
+  const state = load();
+  const original = contentVersionOf(state, state.records.find((record: any) => record.id === 'OBS-001'));
+  const clockOnly = structuredClone(state);
+  clockOnly.records.find((record: any) => record.id === 'OBS-001').updatedAt = '2027-01-01T00:00:00Z';
+  assert.equal(contentVersionOf(clockOnly, clockOnly.records.find((record: any) => record.id === 'OBS-001')), original);
+  const changed = structuredClone(state);
+  changed.records.find((record: any) => record.id === 'OBS-001').statement = 'A modified observation.';
+  assert.notEqual(contentVersionOf(changed, changed.records.find((record: any) => record.id === 'OBS-001')), original);
+  const staleBinding = fresh(value => { value.records.find((record: any) => record.id === 'OBS-001').review.forContentVersion = 'a'.repeat(64); });
+  assert.ok(codes(validateProjectState(staleBinding)).has('REVIEW_CONTENT_STALE'));
 });
 
 test('conflict coverage, objective invariant and retraction rules are enforced', () => {
@@ -474,6 +488,9 @@ test('public digest rejects non-finite and cyclic inputs instead of normalizing'
   const cyclic: any = {value: 1};
   cyclic.self = cyclic;
   assert.throws(() => canonicalize(cyclic), /cyclic/);
+  const sparse: any[] = [];
+  sparse.length = 1;
+  assert.throws(() => canonicalize(sparse), /sparse/);
 });
 
 test('unsupported schema keywords are audited in unused definitions', () => {

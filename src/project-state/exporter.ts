@@ -1,4 +1,5 @@
 import {sha256Canonical, canonicalize} from './jcs.ts';
+import {contentVersionOf} from './content.ts';
 import type {ValidationIssue} from './schema.ts';
 
 export type ExportMode = 'resume' | 'task' | 'evidence';
@@ -52,7 +53,7 @@ function linkEvidenceRole(link: any, recordId: string): {role: string; evidenceI
   return null;
 }
 
-export function recordView(record: any, projection: Projection): any {
+export function recordView(record: any, projection: Projection, state?: any): any {
   const maxRank = disclosureRank(projection.maxDisclosure);
   const evidenceRoles: any = {supports: [], contradicts: [], constrains: [], derivedFrom: [], references: []};
   const relations: any[] = [];
@@ -69,7 +70,7 @@ export function recordView(record: any, projection: Projection): any {
     status: record.review?.status ?? 'unreviewed',
     kind: record.review?.kind ?? 'none',
     attestation: record.review?.attestation ?? 'self_declared',
-    forContentVersion: record.updatedAt,
+    forContentVersion: record.review?.forContentVersion ?? contentVersionOf(state ?? {records: [], evidence: [], links: []}, record),
   };
   if (record.review?.scope) review.scope = record.review.scope;
   if (record.review?.at) review.at = record.review.at;
@@ -289,9 +290,8 @@ function buildHandoff(state: any, projection: Projection, options: ExportOptions
     review: {status: 'unreviewed', kind: 'none', attestation: 'self_declared'},
     maxDisclosure: projection.maxDisclosure,
     stateRef: {path: 'project-state.json', revision: state.revision, sha256: state.digest.value},
-    completeness: 'complete',
     budget: {maxBytes: options.maxBytes, usedBytes: 0, estimatedTokens: 0, tokenEstimate: 'heuristic'},
-    taskContext: projection.records.map(record => recordView(record, projection)),
+    taskContext: projection.records.map(record => recordView(record, projection, state)),
     conflicts: projection.conflicts.map(conflict => ({id: conflict.id, summary: conflict.summary, status: conflict.status, disclosure: conflict.disclosure})),
     evidenceRefs: evidence.map(item => structuredClone(item)),
     omitted: projection.missingDependencies.map(id => ({id, category: 'not_selected', reason: 'derived_from dependency is not included in this bounded selection'})),

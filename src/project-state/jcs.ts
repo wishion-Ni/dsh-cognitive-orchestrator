@@ -52,7 +52,11 @@ function canon(value: JsonValue, stack: WeakSet<object>): string {
     if (stack.has(value)) throw new CanonicalizationError('CYCLIC_VALUE', 'cyclic object graph is not JSON');
     stack.add(value);
     try {
-      if (Array.isArray(value)) return '[' + value.map(entry => canon(entry, stack)).join(',') + ']';
+      if (Array.isArray(value)) {
+        if (Object.keys(value).length !== value.length)
+          throw new CanonicalizationError('SPARSE_ARRAY', 'sparse arrays are not JSON');
+        return '[' + value.map(entry => canon(entry, stack)).join(',') + ']';
+      }
       const prototype = Object.getPrototypeOf(value);
       if (prototype !== Object.prototype && prototype !== null)
         throw new CanonicalizationError('UNSUPPORTED_VALUE', 'only plain objects are canonicalized');

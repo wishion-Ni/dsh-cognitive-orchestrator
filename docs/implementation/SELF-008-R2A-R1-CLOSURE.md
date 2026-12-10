@@ -1,6 +1,6 @@
 # SELF-008-R2A-R1: read-only state integrity closure
 
-Status: focused closure candidate. No authoritative writer, runtime hook,
+Status: R2A read-only closure baseline; R2B now adds the controlled writer. No runtime hook,
 profile, policy, ledger, telemetry, Skill installation, or deployment change.
 
 Base: R2A at `79225bb4ebaf4a0b7be3913f9531d81301c534b1`.
@@ -112,7 +112,7 @@ treated as a complete resume state or applied automatically.
 
 ## Focused tests
 
-`node --no-warnings --test tests/project-state.test.ts` — **34 pass / 0 fail**
+`node --no-warnings --test tests/project-state.test.ts` — **35 pass / 0 fail**
 with synthetic data only. It covers the required A–M regressions: restricted
 objective/task evidence/conflict, locator/ID leakage, parameters/units/scope/
 review/task progress, content tampering, contradiction-only support, review
@@ -146,13 +146,13 @@ delta manifest, and the valid fixture.
 
 Current CLI metrics on the 24-record fixture:
 
-- `validate`: revision 3, digest `a2637fe3…63a7`.
-- `export-resume` default: 13,835 bytes, bounded, with `CALC-001` reported as
+- `validate`: revision 3, digest `69a65eb2…65c3`.
+- `export-resume` default: 14,420 bytes, bounded, with `CALC-001` reported as
   a `not_selected` derivation dependency.
-- `export-resume --record OBS-001 --record TASK-001`: 5,201 bytes, complete,
+- `export-resume --record OBS-001 --record TASK-001`: 5,240 bytes, complete,
   includes `METH-001` parameters.
 - `export-task --record OBS-001 --record TASK-001 --record NEXT-001`:
-  5,902 bytes, includes the explicit `NEXT-001 → TASK-001 depends_on` edge.
+  6,097 bytes, includes the explicit `NEXT-001 → TASK-001 depends_on` edge.
 - `export-evidence --evidence EV-006`: 1,585 bytes, integrity `unknown`.
 
 ## Remaining limitations
@@ -163,7 +163,7 @@ Current CLI metrics on the 24-record fixture:
 - Disclosure is explicit classification, not semantic content detection.
 - The exporter cannot protect against arbitrary same-user processes or direct
   human edits of the state file.
-- No authoritative update, lock, atomic replace or crash recovery: R2B.
+- R2B adds the controlled writer, lock, atomic replace, history and recovery semantics.
 - No automatic delta apply or cross-provider transfer.
 
 ## implementationDigest impact

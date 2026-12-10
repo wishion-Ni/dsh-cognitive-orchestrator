@@ -13,7 +13,7 @@
     "algorithm": "sha256",
     "canonicalization": "rfc8785",
     "scope": "state-excluding-digest",
-    "value": "a2637fe318e81a5cc2c28cdc2dabd42e0249492408206ff1176fdef0cae563a7"
+    "value": "69a65eb2227d202ce2398d34980831131f077229a12ea1d50d0e3fa8506965c3"
   },
   "records": [
     {
@@ -32,7 +32,8 @@
         "kind": "human",
         "attestation": "self_declared",
         "at": "2026-12-01T09:05:00+09:00",
-        "by": "owner"
+        "by": "owner",
+        "forContentVersion": "de7020dc0b5ad1fe75ec92ea7146a255feefdcd0cc7733e97b5d4293115661f1"
       },
       "scope": {
         "level": "project"
@@ -166,7 +167,8 @@
         "kind": "human",
         "attestation": "self_declared",
         "at": "2026-12-03T10:00:00+09:00",
-        "by": "owner"
+        "by": "owner",
+        "forContentVersion": "99936251d0dddd4472ec1beb5d66c742d8a3b77ffb1a4494f44ade8e32f96959"
       },
       "scope": {
         "level": "project"
@@ -196,7 +198,8 @@
         "kind": "human",
         "attestation": "self_declared",
         "at": "2026-12-04T09:00:00+09:00",
-        "by": "owner"
+        "by": "owner",
+        "forContentVersion": "122e5c4eb73a7f74fe09846c0c89d1ec2799e670f70376ffed02f51635359f71"
       },
       "scope": {
         "level": "project"
@@ -226,7 +229,8 @@
         "kind": "deterministic",
         "attestation": "self_declared",
         "by": "reproduce-check",
-        "at": "2026-12-02T16:00:00+09:00"
+        "at": "2026-12-02T16:00:00+09:00",
+        "forContentVersion": "668c4b2cb76d98f59870d883d5be3749ad66a3e6f404eb34e5c5a4f1d0800b17"
       },
       "scope": {
         "level": "project"
@@ -258,7 +262,8 @@
         "kind": "deterministic",
         "attestation": "self_declared",
         "by": "reproduce-check",
-        "at": "2026-12-02T16:00:00+09:00"
+        "at": "2026-12-02T16:00:00+09:00",
+        "forContentVersion": "652d1a8700b3f6af0c2e1e5147f8d14caf1f1d750d54db87dd13c3519febf099"
       },
       "scope": {
         "level": "project"
@@ -290,7 +295,8 @@
         "kind": "human",
         "attestation": "self_declared",
         "at": "2026-12-03T17:00:00+09:00",
-        "by": "owner"
+        "by": "owner",
+        "forContentVersion": "50b56274a7036aa06381e79727a538a14c4088e0e1d5c4d2612f17332dd09ff1"
       },
       "scope": {
         "level": "project"
@@ -351,7 +357,8 @@
         "status": "reviewed",
         "kind": "deterministic",
         "attestation": "self_declared",
-        "at": "2026-12-03T10:00:00+09:00"
+        "at": "2026-12-03T10:00:00+09:00",
+        "forContentVersion": "30636a22e02c16ab2bce3636b4d9caaf3d1d3a3d5425fcd54b185b078481ae41"
       },
       "scope": {
         "level": "project"
@@ -383,7 +390,8 @@
         "kind": "deterministic",
         "attestation": "self_declared",
         "by": "reproduce-check",
-        "at": "2026-12-04T09:00:00+09:00"
+        "at": "2026-12-04T09:00:00+09:00",
+        "forContentVersion": "53677a4ec84734297ee3b6082f3aec22d91e7650450d8e08b80c86cbf7b72a9a"
       },
       "scope": {
         "level": "project"
@@ -414,7 +422,8 @@
         "status": "reviewed",
         "kind": "deterministic",
         "attestation": "self_declared",
-        "at": "2026-12-04T13:05:00+09:00"
+        "at": "2026-12-04T13:05:00+09:00",
+        "forContentVersion": "a3ac411cc4e4730571b5d5ffbdc9d1b283acca3bf28f8b1fb501a0a9e6f2f415"
       },
       "scope": {
         "level": "project"
@@ -446,7 +455,8 @@
         "status": "reviewed",
         "kind": "deterministic",
         "attestation": "self_declared",
-        "at": "2026-12-03T18:05:00+09:00"
+        "at": "2026-12-03T18:05:00+09:00",
+        "forContentVersion": "7c678231a9f560d1620b817a3a89832220411821669214352518d631293ac780"
       },
       "scope": {
         "level": "project"
@@ -479,7 +489,8 @@
         "kind": "human",
         "attestation": "self_declared",
         "at": "2026-12-01T10:00:00+09:00",
-        "by": "owner"
+        "by": "owner",
+        "forContentVersion": "a4a09916c5d67ec407a02800ec5c7033e79ae417819ddaf9adff6d9da46d499e"
       },
       "scope": {
         "level": "project"
@@ -529,7 +540,8 @@
         "kind": "human",
         "attestation": "self_declared",
         "at": "2026-12-04T12:00:00+09:00",
-        "by": "owner"
+        "by": "owner",
+        "forContentVersion": "d2450f63d1e93767713a2cce5299180a7b1379a0fde8ebb06b7fb27e27479b48"
       },
       "scope": {
         "level": "project"
@@ -571,7 +583,8 @@
         "kind": "human",
         "attestation": "self_declared",
         "at": "2026-12-03T09:00:00+09:00",
-        "by": "owner"
+        "by": "owner",
+        "forContentVersion": "a2f3dbaa4a80e906241bb4a476b07f5136a1d62686e168ada95e72254b655974"
       },
       "scope": {
         "level": "project"
@@ -606,7 +619,8 @@
         "kind": "human",
         "attestation": "self_declared",
         "at": "2026-12-01T10:30:00+09:00",
-        "by": "owner"
+        "by": "owner",
+        "forContentVersion": "e4f093382ba19e2dd36260f7d6ed8a5d51a49bdd0dd3f8a2062d63a464f985d4"
       },
       "scope": {
         "level": "project"
@@ -635,7 +649,8 @@
         "kind": "human",
         "attestation": "self_declared",
         "at": "2026-12-04T14:00:00+09:00",
-        "by": "owner"
+        "by": "owner",
+        "forContentVersion": "81787ed189899104175baf4349ba3a640a6b901fdba19fa945a678cdd4c2c668"
       },
       "scope": {
         "level": "project"
@@ -670,7 +685,8 @@
         "kind": "human",
         "attestation": "self_declared",
         "at": "2026-12-04T15:30:00+09:00",
-        "by": "owner"
+        "by": "owner",
+        "forContentVersion": "12a73b91343f7151a530f1493084162e86833dc0ff1cbc23fc20aea01e145ca6"
       },
       "scope": {
         "level": "project"
@@ -700,7 +716,8 @@
         "kind": "human",
         "attestation": "self_declared",
         "at": "2026-12-05T10:05:00+09:00",
-        "by": "owner"
+        "by": "owner",
+        "forContentVersion": "14a6c1fb455dc1b5fd655f6d99bf90cdc850b294569b262f415f77abb02b2d81"
       },
       "scope": {
         "level": "task",
@@ -730,7 +747,8 @@
         "attestation": "evidence_backed",
         "at": "2026-12-04T15:00:00+09:00",
         "evidenceId": "EV-005",
-        "by": "owner"
+        "by": "owner",
+        "forContentVersion": "0e6cf7aed3b47e5e2931c25fcf551dddc361ce2b45f739771489f9a69cc968ab"
       },
       "scope": {
         "level": "project"

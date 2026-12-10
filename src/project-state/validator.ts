@@ -4,6 +4,7 @@ import {canonicalize} from './jcs.ts';
 import {decodeUtf8Strict, parseJsonStrict, JsonSyntaxError} from './json.ts';
 import {auditSchemaKeywords, loadSchemas, validateSchemaValue, type ValidationIssue} from './schema.ts';
 import {buildProjection, evidenceIdsForProjection, recordView, regenerateHandoff, resumeCoreOf} from './exporter.ts';
+import {contentVersionOf} from './content.ts';
 
 export type ValidationResult = {
   ok: boolean;
@@ -159,6 +160,12 @@ export function validateProjectState(value: any, schemas = loadSchemas()): Valid
       if (Number.isFinite(reviewed) && Number.isFinite(created) && reviewed < created)
         push(issues, 'INVALID_TIMESTAMP', path + '.review.at', 'review time precedes record createdAt');
     }
+    if (record.review?.status === 'reviewed') {
+      if (!record.review.forContentVersion)
+        push(issues, 'MISSING_REVIEW_BINDING', path + '.review.forContentVersion', 'reviewed record must bind the scientific content version reviewed');
+      else if (record.review.forContentVersion !== contentVersionOf(value, record))
+        push(issues, 'REVIEW_CONTENT_STALE', path + '.review.forContentVersion', 'review binding does not match the current scientific content');
+    }
     if (record.review?.evidenceId && !evidenceById.has(record.review.evidenceId))
       push(issues, 'REVIEW_EVIDENCE_MISSING', path + '.review.evidenceId', 'review evidence reference is dangling');
     if (record.review?.attestation === 'evidence_backed') {
@@ -276,6 +283,8 @@ export function validateProjectState(value: any, schemas = loadSchemas()): Valid
           push(issues, 'INVALID_SUPERSESSION', path, 'superseded target must have lifecycle superseded');
       }
     }
+    if (link.relation === 'supersedes' && toRecord && toRecord.lifecycle !== 'superseded')
+      push(issues, 'INVALID_SUPERSESSION', path, 'superseded target must have lifecycle superseded');
     if (link.relation === 'contradicts') {
       const target = toRecord;
       if (target && ['supported', 'verified', 'contested'].includes(target.epistemicStatus)) {
@@ -335,6 +344,12 @@ export function validateProjectState(value: any, schemas = loadSchemas()): Valid
   checkCycles(dependencyEdges, issues, 'dependency', 'DEPENDENCY_CYCLE');
 
   // Digest.
+  if (value.previous) {
+    if (value.previous.revision >= value.revision)
+      push(issues, 'INVALID_PREVIOUS', '$.previous', 'previous revision must be older than the current revision');
+    if (typeof value.previous.digest !== 'string' || !/^[a-f0-9]{64}$/.test(value.previous.digest))
+      push(issues, 'INVALID_PREVIOUS', '$.previous.digest', 'previous digest is not a SHA-256 value');
+  }
   if (value.digest?.algorithm !== 'sha256' || value.digest?.canonicalization !== 'rfc8785' || value.digest?.scope !== 'state-excluding-digest')
     push(issues, 'INVALID_DIGEST_DECLARATION', '$.digest', 'digest declaration is not supported');
   else {
@@ -417,6 +432,7 @@ export function validateHandoff(value: any, state: any, schemas = loadSchemas())
       if (!same(value.delta.base, value.base) || !same(value.delta.target, value.target))
         push(issues, 'HANDOFF_DELTA_BINDING', '$.delta', 'delta base/target do not match the handoff');
     }
+    push(issues, 'HANDOFF_DELTA_MANIFEST_UNVERIFIED', '$', 'delta is a change manifest only; base state was not loaded or compared');
     return issues;
   }
   if (value.kind !== (mode === 'evidence' ? 'evidence_request' : 'resume_capsule'))

@@ -7,6 +7,8 @@ export type SchemaBundle = {
   project: any;
   evidence: any;
   handoff: any;
+  proposal: any;
+  review: any;
 };
 
 export type ValidationIssue = {
@@ -23,6 +25,8 @@ export function loadSchemas(): SchemaBundle {
     project: read('project-state.schema.json'),
     evidence: read('evidence-reference.schema.json'),
     handoff: read('handoff.schema.json'),
+    proposal: read('update-proposal.schema.json'),
+    review: read('material-review.schema.json'),
   };
 }
 
@@ -76,6 +80,21 @@ function resolveRef(ref: string, root: any, schemas: SchemaBundle): {schema: any
   }
   if (ref === '#') return {schema: root, root};
   if (ref === './evidence-reference.schema.json') return {schema: schemas.evidence, root: schemas.evidence};
+  if (ref === './update-proposal.schema.json') return {schema: schemas.proposal, root: schemas.proposal};
+  if (ref === './material-review.schema.json') return {schema: schemas.review, root: schemas.review};
+  const external = ref.match(/^\.\/(project-state|evidence-reference|handoff|update-proposal|material-review)\.schema\.json(#.*)?$/);
+  if (external) {
+    const root = external[1] === 'project-state' ? schemas.project
+      : external[1] === 'evidence-reference' ? schemas.evidence
+      : external[1] === 'handoff' ? schemas.handoff
+      : external[1] === 'update-proposal' ? schemas.proposal : schemas.review;
+    if (!external[2]) return {schema: root, root};
+    if (external[2].startsWith('#/')) {
+      let node: any = root;
+      for (const part of external[2].slice(2).split('/')) { node = node?.[part]; if (node === undefined) return null; }
+      return {schema: node, root};
+    }
+  }
   return null;
 }
 
