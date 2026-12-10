@@ -40,8 +40,23 @@ function typeMatches(value: unknown, type: string): boolean {
 }
 
 const isDateTime = (value: string): boolean => {
-  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/.test(value)) return false;
-  return Number.isFinite(Date.parse(value));
+  const match = value.match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d+))?(Z|[+-](\d{2}):(\d{2}))$/);
+  if (!match) return false;
+  const [, yearText, monthText, dayText, hourText, minuteText, secondText, , , offsetHourText, offsetMinuteText] = match;
+  const year = Number(yearText), month = Number(monthText), day = Number(dayText);
+  const hour = Number(hourText), minute = Number(minuteText), second = Number(secondText);
+  if (month < 1 || month > 12 || hour > 23 || minute > 59 || second > 59) return false;
+  const calendar = new Date(0);
+  calendar.setUTCFullYear(year, month - 1, day);
+  calendar.setUTCHours(hour, minute, second, 0);
+  if (calendar.getUTCFullYear() !== year || calendar.getUTCMonth() !== month - 1 ||
+    calendar.getUTCDate() !== day || calendar.getUTCHours() !== hour ||
+    calendar.getUTCMinutes() !== minute || calendar.getUTCSeconds() !== second) return false;
+  if (offsetHourText !== undefined) {
+    const offsetHour = Number(offsetHourText), offsetMinute = Number(offsetMinuteText);
+    if (offsetHour > 23 || offsetMinute > 59) return false;
+  }
+  return true;
 };
 
 const isUri = (value: string): boolean => {
@@ -72,6 +87,13 @@ function childPath(path: string, key: string | number): string {
   return typeof key === 'number' ? path + '[' + key + ']' : path + '.' + key;
 }
 
+const SUPPORTED_KEYWORDS = new Set([
+  '$schema', '$ref', '$defs', 'title', 'description', 'type', 'const', 'enum',
+  'required', 'properties', 'additionalProperties', 'items', 'minItems', 'maxItems',
+  'uniqueItems', 'minLength', 'maxLength', 'pattern', 'format', 'minimum', 'maximum',
+  'allOf', 'oneOf', 'if', 'then',
+]);
+
 export function validateSchemaValue(
   value: unknown,
   schema: any,
@@ -86,6 +108,12 @@ export function validateSchemaValue(
     return errors;
   }
   if (!schema || typeof schema !== 'object') return errors;
+
+  for (const keyword of Object.keys(schema)) {
+    if (!SUPPORTED_KEYWORDS.has(keyword))
+      errors.push({code: 'SCHEMA_UNSUPPORTED_KEYWORD', path, message: 'unsupported schema keyword: ' + keyword});
+  }
+  if (errors.some(error => error.code === 'SCHEMA_UNSUPPORTED_KEYWORD')) return errors;
 
   if (typeof schema.$ref === 'string') {
     const resolved = resolveRef(schema.$ref, root, schemas);
@@ -125,6 +153,8 @@ export function validateSchemaValue(
 
   if (typeof value === 'number' && typeof schema.minimum === 'number' && value < schema.minimum)
     errors.push({code: 'SCHEMA_MINIMUM', path, message: 'number is below ' + schema.minimum});
+  if (typeof value === 'number' && typeof schema.maximum === 'number' && value > schema.maximum)
+    errors.push({code: 'SCHEMA_MAXIMUM', path, message: 'number is above ' + schema.maximum});
 
   if (Array.isArray(value)) {
     if (typeof schema.minItems === 'number' && value.length < schema.minItems)

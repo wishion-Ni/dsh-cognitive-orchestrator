@@ -19,7 +19,7 @@
         "disclosure": {"enum": ["public", "internal", "private", "restricted"]}
       }
     },
-    "revision": {"type": "integer", "minimum": 1},
+    "revision": {"type": "integer", "minimum": 1, "maximum": 9007199254740991},
     "updatedAt": {"type": "string", "format": "date-time"},
     "digest": {"$ref": "#/$defs/digest"},
     "records": {"type": "array", "items": {"$ref": "#/$defs/record"}},

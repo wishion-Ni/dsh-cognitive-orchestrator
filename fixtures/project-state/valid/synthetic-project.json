@@ -13,7 +13,7 @@
     "algorithm": "sha256",
     "canonicalization": "rfc8785",
     "scope": "state-excluding-digest",
-    "value": "30c3ac3fdf6b4ddc0fbff9bd5e06fad81e21e51bd605a8cf5320a908ddb1e6a9"
+    "value": "a2637fe318e81a5cc2c28cdc2dabd42e0249492408206ff1176fdef0cae563a7"
   },
   "records": [
     {
@@ -223,10 +223,10 @@
       },
       "review": {
         "status": "reviewed",
-        "kind": "human",
+        "kind": "deterministic",
         "attestation": "self_declared",
-        "at": "2026-12-02T16:00:00+09:00",
-        "by": "owner"
+        "by": "reproduce-check",
+        "at": "2026-12-02T16:00:00+09:00"
       },
       "scope": {
         "level": "project"
@@ -255,10 +255,10 @@
       },
       "review": {
         "status": "reviewed",
-        "kind": "human",
+        "kind": "deterministic",
         "attestation": "self_declared",
-        "at": "2026-12-02T16:00:00+09:00",
-        "by": "owner"
+        "by": "reproduce-check",
+        "at": "2026-12-02T16:00:00+09:00"
       },
       "scope": {
         "level": "project"
@@ -380,10 +380,10 @@
       },
       "review": {
         "status": "reviewed",
-        "kind": "human",
+        "kind": "deterministic",
         "attestation": "self_declared",
-        "at": "2026-12-04T09:00:00+09:00",
-        "by": "owner"
+        "by": "reproduce-check",
+        "at": "2026-12-04T09:00:00+09:00"
       },
       "scope": {
         "level": "project"
@@ -467,7 +467,7 @@
       "id": "METH-001",
       "kind": "method",
       "statement": "TRPL measurement protocol.",
-      "epistemicStatus": "verified",
+      "epistemicStatus": "supported",
       "lifecycle": "active",
       "origin": {
         "kind": "human",
@@ -517,7 +517,7 @@
       "id": "METH-002",
       "kind": "method",
       "statement": "Bootstrap analysis of paired lifetime differences.",
-      "epistemicStatus": "verified",
+      "epistemicStatus": "supported",
       "lifecycle": "active",
       "origin": {
         "kind": "human",
@@ -559,7 +559,7 @@
       "id": "METH-003",
       "kind": "method",
       "statement": "Thermocouple temperature-rise check during TRPL.",
-      "epistemicStatus": "verified",
+      "epistemicStatus": "supported",
       "lifecycle": "active",
       "origin": {
         "kind": "human",

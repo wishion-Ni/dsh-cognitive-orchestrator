@@ -66,8 +66,7 @@ Canonicalization is RFC 8785 JCS (UTF-8, sorted UTF-16 keys, no insignificant
 whitespace, ECMAScript number serialization). Duplicate keys, unpaired
 surrogates, invalid UTF-8 and unsafe integer literals are rejected before
 canonicalization. The fixture digest is
-`30c3ac3fdf6b4ddc0fbff9bd5e06fad81e21e51bd605a8cf5320a908ddb1e6a9`.
-
+`a2637fe318e81a5cc2c28cdc2dabd42e0249492408206ff1176fdef0cae563a7`.
 JCS test vectors in `tests/project-state.test.ts` cover key ordering, Unicode
 keys and values, number serialization, `-0`, non-finite rejection and the
 RFC input/output example with `1e+30`, `0.002` and `1e-27`.
@@ -95,9 +94,11 @@ credential, ledger, telemetry, or evidence-locator command is executed.
   tasks, next actions, open conflicts, and evidence IDs.
 - Task Context includes the explicitly selected records and related open
   conflicts/evidence.
-- Selected records preserve statement, kind, status, lifecycle, review status,
-  scope, conditions with units, negative-result/refuted indicators, and
-  evidence IDs. Superseded records are not presented as current.
+- Selected records preserve statement, kind, status, lifecycle, review
+  status/kind/attestation, scope, conditions with units, kind-specific details,
+  typed evidence roles, relations, and negative-result/refuted indicators.
+  Superseded records are not presented as current. The R2A-R1 closure document
+  records the full projection and validation fixes.
 - Must-read content that does not fit fails with `CONTEXT_BUDGET_EXCEEDED`;
   there is no arbitrary string truncation. Optional evidence omissions are
   recorded in `omitted` and set `completeness: "bounded"`.
@@ -120,7 +121,7 @@ field, duplicate ID, dangling link, missing conditions, missing evidence,
 unsupported verification, digest mismatch, supersession cycle, dependency
 cycle, disclosure block, budget overflow). Tests execute the validator,
 exporter and CLI; they do not only inspect documentation. The focused test
-file currently contains 17 executing tests, including RFC 8785 vectors, CLI
+file currently contains 27 executing tests, including RFC 8785 vectors, CLI
 read-only/overwrite checks, disclosure and budget failures.
 
 ## Not implemented (R2B)

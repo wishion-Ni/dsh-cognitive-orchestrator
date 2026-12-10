@@ -7,6 +7,7 @@ import {spawnSync} from 'node:child_process';
 import {decodeUtf8Strict, parseJsonStrict} from '../src/project-state/json.ts';
 import {canonicalize, sha256Canonical} from '../src/project-state/jcs.ts';
 import {digestOf, validateHandoff, validateProjectState} from '../src/project-state/validator.ts';
+import {validateSchemaValue} from '../src/project-state/schema.ts';
 import {exportEvidence, exportResume, exportTask} from '../src/project-state/exporter.ts';
 
 const fixture = () => resolve('fixtures/project-state/valid/synthetic-project.json');
@@ -105,14 +106,17 @@ test('resume export preserves conditions, negative results, refutations, conflic
   const records = handoff.taskContext;
   assert.equal(records.find((record: any) => record.id === 'OBS-003').negativeResult, true);
   assert.equal(records.find((record: any) => record.id === 'H-002').refuted, true);
-  assert.match(records.find((record: any) => record.id === 'OBS-001').conditions, /40% RH/);
-  assert.match(records.find((record: any) => record.id === 'OBS-001').conditions, /ns/);
-  assert.equal(records.find((record: any) => record.id === 'OBS-001').reviewStatus, 'reviewed');
-  assert.equal(records.find((record: any) => record.id === 'OBS-001').scope, 'project');
+  assert.match(records.find((record: any) => record.id === 'OBS-001').conditions.text, /40% RH/);
+  assert.equal(records.find((record: any) => record.id === 'OBS-001').conditions.units, 'ns');
+  assert.equal(records.find((record: any) => record.id === 'OBS-001').review.status, 'reviewed');
+  assert.equal(records.find((record: any) => record.id === 'OBS-001').scope.level, 'project');
+  assert.ok(records.find((record: any) => record.id === 'OBS-001').evidenceRoles.supports.includes('EV-001'));
   assert.equal(records.some((record: any) => record.id === 'CALC-002'), false);
   assert.equal(handoff.conflicts.some((conflict: any) => conflict.id === 'CF-001'), true);
   assert.equal(handoff.resumeCore.observationIds.includes('OBS-003'), true);
   assert.equal(handoff.resumeCore.calculationIds.includes('CALC-002'), false);
+  assert.equal(handoff.resumeCore.blockerIds.includes('TASK-001'), true);
+  assert.equal(records.find((record: any) => record.id === 'TASK-001').details.workStatus, 'blocked');
   assert.equal(Buffer.byteLength(canonicalize(handoff), 'utf8'), handoff.budget.usedBytes);
 });
 
@@ -135,6 +139,11 @@ test('disclosure blocks required records and hides optional restricted evidence 
   assert.equal(JSON.stringify(result.handoff).includes('EV-005'), false);
   assert.equal(result.handoff.omitted.some((entry: any) => entry.category === 'disclosure'), true);
   assert.equal(result.handoff.completeness, 'bounded');
+
+  const evidenceHidden = fresh(value => { value.evidence.find((item: any) => item.id === 'EV-006').disclosure = 'restricted'; });
+  const evidenceResult = exportEvidence(evidenceHidden, {statePath: fixture(), taskId: 'evidence', maxBytes: 16384, evidence: ['EV-006']});
+  assert.equal(evidenceResult.ok, false);
+  if (!evidenceResult.ok) assert.equal(evidenceResult.issues[0].code, 'SELECTED_DISCLOSURE_BLOCKED');
 });
 
 test('task and evidence export reject unknown selections and bind the source state', () => {
@@ -144,7 +153,9 @@ test('task and evidence export reject unknown selections and bind the source sta
   if (task.ok) {
     assert.equal(task.handoff.stateRef.revision, state.revision);
     assert.equal(task.handoff.stateRef.sha256, state.digest.value);
-    assert.equal(task.handoff.taskContext.length, 2);
+    assert.ok(task.handoff.taskContext.length >= 2);
+    assert.ok(task.handoff.taskContext.some((entry: any) => entry.id === 'OBS-003'));
+    assert.ok(task.handoff.taskContext.some((entry: any) => entry.id === 'OBS-004'));
   }
   const missingRecord = exportTask(state, {statePath: fixture(), taskId: 'task', maxBytes: 32768, records: ['NOPE-001']});
   assert.equal(missingRecord.ok, false);
@@ -168,6 +179,7 @@ test('handoff schema and state binding are validated', () => {
   assert.ok(codes(validateHandoff(tampered, state)).has('HANDOFF_STATE_MISMATCH'));
 
   const delta = clone(result.handoff);
+  delta.exportMode = 'delta';
   delta.kind = 'state_delta';
   delete delta.resumeCore;
   delta.base = {revision: 2, sha256: 'a'.repeat(64)};
@@ -202,6 +214,171 @@ test('exporter does not mutate the source state', () => {
   exportResume(load(), {statePath: fixture(), taskId: 'resume-test', maxBytes: 16384});
   exportTask(load(), {statePath: fixture(), taskId: 'task', maxBytes: 32768, records: ['OBS-003']});
   assert.deepEqual(readFileSync(fixture()), before);
+});
+
+test('restricted objective cannot leak through export-task', () => {
+  const state = fresh(value => { value.records.find((record: any) => record.id === 'OBJ-001').disclosure = 'restricted'; });
+  const result = exportTask(state, {statePath: fixture(), taskId: 'task', maxBytes: 32768, records: ['OBS-003']});
+  assert.equal(result.ok, false);
+  if (!result.ok) {
+    assert.equal(result.issues[0].code, 'MUST_READ_DISCLOSURE_BLOCKED');
+    assert.equal(JSON.stringify(result.issues).includes('humidity-dependent carrier lifetime'), false);
+  }
+});
+
+test('restricted task conflict blocks, while restricted optional evidence is a generic bounded omission', () => {
+  const conflictHidden = fresh(value => { value.conflicts[0].disclosure = 'restricted'; });
+  const blocked = exportTask(conflictHidden, {statePath: fixture(), taskId: 'task', maxBytes: 32768, records: ['OBS-003', 'OBS-004']});
+  assert.equal(blocked.ok, false);
+  if (!blocked.ok) assert.equal(blocked.issues[0].code, 'MUST_READ_DISCLOSURE_BLOCKED');
+
+  const evidenceHidden = fresh(value => { value.evidence.find((item: any) => item.id === 'EV-001').disclosure = 'restricted'; });
+  const result = exportTask(evidenceHidden, {statePath: fixture(), taskId: 'task', maxBytes: 32768, records: ['OBS-001']});
+  assert.equal(result.ok, true);
+  if (!result.ok) return;
+  const text = JSON.stringify(result.handoff);
+  assert.equal(text.includes('EV-001'), false);
+  assert.equal(text.includes('control-40rh.csv'), false);
+  assert.equal(result.handoff.completeness, 'bounded');
+  assert.equal(result.handoff.omitted.some((entry: any) => entry.category === 'disclosure'), true);
+});
+
+test('task export preserves method parameters, units, scope, review and task progress', () => {
+  const result = exportTask(load(), {statePath: fixture(), taskId: 'task', maxBytes: 32768, records: ['OBS-001', 'TASK-001', 'CALC-001']});
+  assert.equal(result.ok, true);
+  if (!result.ok) return;
+  const observation = result.handoff.taskContext.find((entry: any) => entry.id === 'OBS-001');
+  const method = result.handoff.taskContext.find((entry: any) => entry.id === 'METH-001');
+  const task = result.handoff.taskContext.find((entry: any) => entry.id === 'TASK-001');
+  const calculation = result.handoff.taskContext.find((entry: any) => entry.id === 'CALC-001');
+  assert.equal(observation.conditions.units, 'ns');
+  assert.equal(observation.scope.level, 'project');
+  assert.equal(observation.review.status, 'reviewed');
+  assert.equal(method.details.parameters.find((entry: any) => entry.name === 'excitationNm').value, 470);
+  assert.equal(task.details.workStatus, 'blocked');
+  assert.match(task.details.blocker, /access/);
+  assert.match(calculation.details.reproduce, /lifetime_delta/);
+  assert.equal(calculation.details.tolerance, '0.1 percentage point');
+});
+
+test('modified statement, epistemic label, evidence, conflict, disclosure and budget are rejected by validateHandoff', () => {
+  const state = load();
+  const result = exportResume(state, {statePath: fixture(), taskId: 'resume-test', maxBytes: 16384});
+  assert.equal(result.ok, true);
+  if (!result.ok) return;
+  const base = clone(result.handoff);
+
+  const statement = clone(base);
+  statement.taskContext.find((entry: any) => entry.id === 'OBS-001').statement = 'A changed statement';
+  assert.ok(codes(validateHandoff(statement, state)).has('HANDOFF_CONTENT_MISMATCH'));
+
+  const epistemic = clone(base);
+  epistemic.taskContext.find((entry: any) => entry.id === 'OBS-001').epistemicStatus = 'proposed';
+  assert.ok(codes(validateHandoff(epistemic, state)).has('HANDOFF_CONTENT_MISMATCH'));
+
+  const evidence = clone(base);
+  evidence.evidenceRefs[0].locator.path = 'data/forged.csv';
+  assert.ok(codes(validateHandoff(evidence, state)).has('HANDOFF_EVIDENCE_MISMATCH'));
+
+  const conflict = clone(base);
+  conflict.conflicts[0].summary = 'A forged conflict summary';
+  assert.ok(codes(validateHandoff(conflict, state)).has('HANDOFF_CONFLICT_MISMATCH'));
+
+  const disclosure = clone(base);
+  disclosure.maxDisclosure = 'restricted';
+  assert.ok(codes(validateHandoff(disclosure, state)).has('HANDOFF_DISCLOSURE_MISMATCH'));
+
+  const budget = clone(base);
+  budget.budget.usedBytes += 1;
+  assert.ok(codes(validateHandoff(budget, state)).has('HANDOFF_BUDGET_MISMATCH'));
+
+  const core = clone(base);
+  core.resumeCore.observationIds = [];
+  assert.ok(codes(validateHandoff(core, state)).has('HANDOFF_RESUME_CORE_MISMATCH'));
+
+  const incomplete = clone(base);
+  incomplete.completeness = 'bounded';
+  assert.ok(codes(validateHandoff(incomplete, state)).has('HANDOFF_COMPLETENESS_MISMATCH'));
+
+  const project = clone(base);
+  project.projectId = 'another-project';
+  assert.ok(codes(validateHandoff(project, state)).has('HANDOFF_PROJECT_MISMATCH'));
+});
+
+test('conflict coverage, objective invariant and retraction rules are enforced', () => {
+  const partialConflict = fresh(value => { value.conflicts[0].recordIds = ['OBS-003']; });
+  assert.ok(codes(validateProjectState(partialConflict)).has('UNDECLARED_CONFLICT'));
+
+  const noObjective = fresh(value => { value.records.find((record: any) => record.id === 'OBJ-001').details.status = 'achieved'; });
+  assert.ok(codes(validateProjectState(noObjective)).has('OBJECTIVE_INVARIANT'));
+
+  const retracted = fresh(value => { value.records.find((record: any) => record.id === 'OBS-001').lifecycle = 'retracted'; });
+  assert.ok(codes(validateProjectState(retracted)).has('RETRACTION_WITHOUT_REVIEW'));
+});
+
+test('contradiction-only evidence cannot satisfy a verified observation', () => {
+  const state = fresh(value => {
+    value.links = value.links.filter((link: any) => link.id !== 'L-001');
+    value.links.push({id: 'L-042', from: 'EV-004', to: 'OBS-001', relation: 'contradicts', createdAt: '2026-12-05T12:00:00+09:00'});
+    value.conflicts.push({id: 'CF-002', summary: 'OBS-001 is contradicted by lab B evidence.', recordIds: ['OBS-001', 'OBS-004'], evidenceIds: ['EV-004'], status: 'open', disclosure: 'internal', createdAt: '2026-12-05T12:00:00+09:00'});
+  });
+  const codesFound = codes(validateProjectState(state));
+  assert.ok(codesFound.has('MISSING_EVIDENCE') || codesFound.has('UNGROUNDED_CLAIM'));
+});
+
+test('self-declared and unrelated review evidence are not independent verification', () => {
+  const selfDeclared = fresh(value => {
+    const p = value.records.find((record: any) => record.id === 'P-001');
+    p.epistemicStatus = 'verified';
+    p.review.attestation = 'self_declared';
+  });
+  assert.ok(codes(validateProjectState(selfDeclared)).has('UNSUPPORTED_VERIFICATION'));
+
+  const unrelated = fresh(value => {
+    const p = value.records.find((record: any) => record.id === 'P-001');
+    p.epistemicStatus = 'verified';
+    p.review.attestation = 'evidence_backed';
+    p.review.evidenceId = 'EV-003';
+  });
+  assert.ok(codes(validateProjectState(unrelated)).has('REVIEW_EVIDENCE_UNRELATED'));
+
+  const backed = fresh(value => { value.records.find((record: any) => record.id === 'P-001').epistemicStatus = 'verified'; });
+  assert.deepEqual(validateProjectState(backed), []);
+});
+
+test('structural schema failure stops semantic traversal and unsupported schema keywords are rejected', () => {
+  const state = fresh(value => {
+    value.records[0].unknownField = true;
+    value.links[0].to = 'EV-999';
+  });
+  const found = codes(validateProjectState(state));
+  assert.ok(found.has('SCHEMA_UNKNOWN_FIELD'));
+  assert.equal(found.has('DANGLING_REFERENCE'), false);
+  const schemaIssues = validateSchemaValue('x', {type: 'string', unsupportedKeyword: true}, {type: 'string', unsupportedKeyword: true}, {project: {}, evidence: {}, handoff: {}} as any);
+  assert.ok(schemaIssues.some(issue => issue.code === 'SCHEMA_UNSUPPORTED_KEYWORD'));
+});
+
+test('non-safe exact integers lexical forms and invalid calendar dates are rejected', () => {
+  const large = load();
+  large.revision = 1e20;
+  assert.ok(codes(validateProjectState(large)).has('SCHEMA_MAXIMUM') || codes(validateProjectState(large)).has('SCHEMA_TYPE'));
+  const badDate = fresh(value => { value.records[0].updatedAt = '2026-02-30T00:00:00Z'; });
+  assert.ok(codes(validateProjectState(badDate)).has('SCHEMA_FORMAT'));
+  const badMonth = fresh(value => { value.records[0].createdAt = '2026-13-01T00:00:00Z'; });
+  assert.ok(codes(validateProjectState(badMonth)).has('SCHEMA_FORMAT'));
+});
+
+test('final canonical output respects the exact byte boundary', () => {
+  const state = load();
+  const full = exportResume(state, {statePath: fixture(), taskId: 'resume-test', maxBytes: 16384});
+  assert.equal(full.ok, true);
+  if (!full.ok) return;
+  const exact = exportResume(state, {statePath: fixture(), taskId: 'resume-test', maxBytes: full.bytes});
+  assert.equal(exact.ok, true);
+  if (exact.ok) assert.equal(Buffer.byteLength(canonicalize(exact.handoff), 'utf8'), exact.handoff.budget.usedBytes);
+  const short = exportResume(state, {statePath: fixture(), taskId: 'resume-test', maxBytes: full.bytes - 1});
+  assert.equal(short.ok, false);
+  if (!short.ok) assert.equal(short.issues[0].code, 'CONTEXT_BUDGET_EXCEEDED');
 });
 
 test('CLI validate, verify-digest and export are read-only and refuse overwrite', () => {
